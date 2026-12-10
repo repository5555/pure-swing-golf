@@ -1,7 +1,7 @@
 // Shots: turn the swing into launch conditions (ball speed, launch angle, spin, spin axis),
 // run the physics simulation once, then play the resulting timeline back frame by frame.
-import { surfaceAt } from './course.js';
-import { clamp, lerp, rad, dist } from './util.js';
+import { surfaceAt, lieSurface } from './course.js';
+import { clamp, lerp, rad, dist, gauss } from './util.js';
 import { simulateShot, carryOf, SURF, YD } from './physics.js';
 
 // ballMph = full-swing ball speed (calibrated so a pure strike carries `carry` in still air),
@@ -19,14 +19,40 @@ export const CLUBS = [
 
 export const PUTT_MAX = 30; // yards of roll on the green for a full putting stroke
 
-const LIE_CARRY = { tee: 1, fairway: 1, fringe: 0.97, green: 0.97, rough: 0.86, bunker: 0.62 };
+/**
+ * What each lie does to a shot.
+ *   carry   share of the club's full distance you can get
+ *   spin    backspin kept (grass between the face and ball kills it, so the ball runs on landing)
+ *   launch  extra launch (degrees): the ball pops up out of grass
+ *   scatter how unpredictable it comes out (degrees of random start line and curve)
+ *   grab    deep grass wraps the hosel and shuts the face: pulls it left with a hook
+ *   comp    trims the swing speed so the extra launch and lower spin don't win the distance back
+ */
+export const LIES = {
+  tee: { carry: 1, spin: 1, launch: 0, scatter: 0 },
+  fairway: { carry: 0.97, spin: 1, launch: 0, scatter: 0 },
+  fringe: { carry: 0.96, spin: 0.95, launch: 0, scatter: 0.2 },
+  green: { carry: 0.96, spin: 0.95, launch: 0, scatter: 0.2 },
+  firstcut: { carry: 0.95, spin: 0.92, launch: 0.5, scatter: 0.6, comp: 0.99 },
+  rough: { carry: 0.9, spin: 0.78, launch: 1, scatter: 1.4, comp: 0.98 },
+  deep: { carry: 0.8, spin: 0.62, launch: 2.5, scatter: 2.6, grab: 3, comp: 0.975 },
+  bunker: { carry: 0.62, spin: 0.7, launch: 0, scatter: 1.2 },
+};
+const SAND_SHOT = { carry: 0.86, spin: 0.85, launch: 0, scatter: 0.6 }; // sand wedge out of a bunker
+const WOOD_PENALTY = { fairway: 0.94, fringe: 0.92, green: 0.92, firstcut: 0.9, rough: 0.85, deep: 0.7, bunker: 0.75 };
+
+export function lieEffect(club, lie) {
+  const e = lie === 'bunker' && club.sand ? SAND_SHOT : LIES[lie] || LIES.fairway;
+  // Woods are built to sweep off a tee: off the deck (and worse, out of grass or sand) they lose more.
+  const wood = club.id === 'DR' ? 1 : club.id === '3W' ? 0.5 : 0;
+  const wp = 1 - (1 - (WOOD_PENALTY[lie] ?? 1)) * wood;
+  return { ...e, carry: e.carry * wp };
+}
 
 /** Full-power, pure-strike carry for display (aim ring, auto club choice). */
 export function expectedCarry(club, lie) {
   if (club.putter) return 0;
-  let m = LIE_CARRY[lie] ?? 1;
-  if (lie === 'bunker' && club.sand) m = 0.86;
-  return club.carry * m;
+  return club.carry * lieEffect(club, lie).carry;
 }
 
 export const powerToCarry = (club, p) => club.carry * Math.pow(Math.max(0, p), 1.08);
@@ -95,7 +121,19 @@ function treeTest(hole, ball) {
  * return a playback object for advance().
  */
 export function createShot({ ball, aim, club, lie, spin, wind, swing, hole }) {
-  const heading = aim + rad(swing.startDeg);
+  const le = lieEffect(club, lie);
+  let startDeg = swing.startDeg;
+  let curveDeg = swing.curveDeg;
+  if (!club.putter) {
+    startDeg += gauss() * le.scatter * 0.5;
+    curveDeg += gauss() * le.scatter;
+    if (le.grab) {
+      const g = le.grab * (0.4 + 0.6 * Math.random());
+      startDeg -= g;
+      curveDeg -= g * 0.8;
+    }
+  }
+  const heading = aim + rad(startDeg);
   const common = {
     x: ball.x,
     y: ball.y,
@@ -110,11 +148,10 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole }) {
   if (club.putter) {
     // Roll distance from the stroke, then the speed that rolls that far on this surface.
     const d = powerToPutt(swing.power) * swing.paceMult * (0.9 + 0.1 * swing.contact) * (swing.strikeMult ?? 1);
-    const decel = (SURF[lie] || SURF.green).roll;
+    const decel = (SURF[lieSurface(lie)] || SURF.green).roll;
     sim = simulateShot({ ...common, speed: 0, launchDeg: 0, rollSpeed: Math.sqrt(2 * decel * d * YD) });
   } else {
-    const lieM = lie === 'bunker' && club.sand ? 0.86 : LIE_CARRY[lie] ?? 1;
-    const target = powerToCarry(club, swing.power) * lieM * swing.paceMult;
+    const target = powerToCarry(club, swing.power) * le.carry * (le.comp ?? 1) * swing.paceMult;
     let f = speedFracFor(club, target) * swing.contactMult * (swing.strikeMult ?? 1);
     let launch = club.launch;
     let spinRpm = spinAt(club, f);
@@ -153,13 +190,11 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole }) {
     const back = Math.max(0, -spin);
     spinRpm *= 1 + 0.4 * back - 0.55 * top;
     launch += 1.5 * back - 2 * top;
-    if (lie === 'rough') {
-      spinRpm *= 0.55; // grass between face and ball: a "flyer"
-      launch += 1;
-    } else if (lie === 'bunker' && !club.sand) spinRpm *= 0.7;
+    spinRpm *= le.spin;
+    launch += le.launch;
 
     // Face-to-path tilts the spin axis: that's what curves the ball.
-    const axisDeg = clamp(swing.curveDeg * 2.2 * club.curveK, -45, 45);
+    const axisDeg = clamp(curveDeg * 2.2 * club.curveK, -45, 45);
     const speed = speedTable(club).full * f;
     sim = simulateShot({
       ...common,

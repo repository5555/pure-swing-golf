@@ -1,5 +1,8 @@
 // DOM overlay: hole card, wind, club picker, spin, shot report, toasts, overlays.
 import { LIE_NAMES } from './course.js';
+import { drawLie } from './ballart.js';
+import { lieEffect } from './shot.js';
+import { TUNING, strikeColor } from './swing.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -48,9 +51,28 @@ export function setClub(club, carry) {
   $('clubCarry').textContent = club.putter ? `up to ${Math.round(30 * 3)} ft` : `${Math.round(carry)} y carry`;
 }
 
+let shownLie = null;
+/** The lie under the spin ball: a picture of how the ball sits, and what it costs. */
+export function setLie(lie, club) {
+  if (lie !== shownLie) {
+    shownLie = lie;
+    drawLie($('lieBack'), $('lieFront'), lie, { cx: 42, cy: 40, r: 32 });
+  }
+  $('lieLabel').textContent = LIE_NAMES[lie] || lie;
+  const cost = $('lieCost');
+  if (club.putter) {
+    cost.textContent = lie === 'green' ? 'Putting' : '';
+    cost.classList.remove('bad');
+    return;
+  }
+  const pct = Math.round((1 - lieEffect(club, lie).carry) * 100);
+  cost.textContent = pct <= 0 ? 'Full distance' : `−${pct}% distance`;
+  cost.classList.toggle('bad', pct >= 15);
+}
+
 export function setSpin(s) {
   const dot = $('spinDot');
-  dot.style.transform = `translate(-50%, -50%) translateY(${-s * 17}px)`;
+  dot.style.transform = `translate(-50%, -50%) translateY(${-s * 23}px)`;
   const pct = Math.round(Math.abs(s) * 100);
   $('spinLabel').textContent = pct < 8 ? 'Normal' : s < 0 ? `Back ${pct}%` : `Top ${pct}%`;
 }
@@ -106,8 +128,10 @@ const strikeTxt = (r) => (r.strikeOff < 0.05 ? 'Center of the face' : `${r.strik
 
 /** A little club face with a dot where the ball was struck (toe on the left, heel on the right). */
 function strikeMeter(r) {
-  const pct = 50 + Math.max(-1, Math.min(1, r.strikePx / 17)) * 42;
-  return `<div class="strike"><i class="face"></i><i class="sweet"></i><i class="dot" style="left:${pct}%"></i><small>toe</small><small>heel</small></div>`;
+  const pct = 50 + Math.max(-1, Math.min(1, r.strikePx / TUNING.strikeRadius)) * 42;
+  const sw = (TUNING.sweetSpot / TUNING.strikeRadius) * 84;
+  const col = strikeColor(r.strikeOff).join(',');
+  return `<div class="strike"><i class="face"></i><i class="sweet" style="left:${50 - sw / 2}%;width:${sw}%"></i><i class="dot" style="left:${pct}%;background:rgb(${col});box-shadow:0 0 0 2px rgba(0,0,0,0.35),0 0 10px rgba(${col},0.8)"></i><small>toe</small><small>heel</small></div>`;
 }
 
 let resultPending = 0;

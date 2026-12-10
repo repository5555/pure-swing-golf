@@ -68,6 +68,19 @@
     .stat b { font-size: 15px; font-variant-numeric: tabular-nums; font-weight: 650; }
 
     /* Wind + map */
+    #readChip {
+      top: calc(var(--safe-t) + 12px); left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 9px; transition: opacity 0.3s;
+    }
+    #readChip.hidden { opacity: 0; pointer-events: none; }
+    #readDial { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; background: rgba(255,255,255,0.04); }
+    #readArrow { width: 18px; height: 18px; transition: transform 0.5s ease; }
+    #readChip label { display: block; font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+    #readText { font-size: 13px; white-space: nowrap; }
+    #readText b { color: var(--brass); font-weight: 650; }
+    @media (max-width: 700px) {
+      #readChip { left: calc(var(--safe-l) + 12px); transform: none; top: calc(var(--safe-t) + 140px); }
+    }
     #topRight { top: calc(var(--safe-t) + 12px); right: calc(var(--safe-r) + 12px); display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
     #wind { display: flex; align-items: center; gap: 10px; padding: 9px 13px 9px 10px; }
     #windDial { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; background: rgba(255,255,255,0.04); }
@@ -92,17 +105,28 @@
     #clubCarry { font-size: 11.5px; color: var(--brass); font-variant-numeric: tabular-nums; margin-top: 1px; }
 
     #spinCtl { display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 8px; transition: opacity 0.2s; }
-    #spinCtl.disabled { opacity: 0.35; pointer-events: none; }
+    #spinCtl.disabled { pointer-events: none; }
+    #spinCtl.disabled #spinBall, #spinCtl.disabled #spinDot, #spinCtl.disabled #spinText > label:first-child, #spinCtl.disabled #spinLabel { opacity: 0.35; }
     #spinBall {
-      position: relative; width: 48px; height: 48px; border-radius: 50%; touch-action: none; cursor: ns-resize;
-      background: radial-gradient(circle at 35% 30%, #fff 0%, #eceee8 60%, #aeb4a8 100%);
-      box-shadow: inset 0 -3px 6px rgba(0,0,0,0.15), 0 2px 6px rgba(0,0,0,0.3);
+      position: relative; width: 64px; height: 64px; border-radius: 50%; touch-action: none; cursor: ns-resize;
+      background: radial-gradient(circle at 35% 30%, #fff 0%, #eceee8 60%, #aeb4a8 100%) center / cover;
+      box-shadow: 0 3px 8px rgba(0,0,0,0.35);
     }
     #spinBall::before { content: ''; position: absolute; left: 6px; right: 6px; top: 50%; border-top: 1px dashed rgba(0,0,0,0.18); }
     #spinDot {
-      position: absolute; left: 50%; top: 50%; width: 13px; height: 13px; border-radius: 50%;
-      background: #c9412f; box-shadow: 0 0 0 2px rgba(255,255,255,0.8); transform: translate(-50%, -50%);
+      position: absolute; left: 50%; top: 50%; width: 17px; height: 17px; border-radius: 50%;
+      background: #c9412f; box-shadow: 0 0 0 2.5px rgba(255,255,255,0.85), 0 1px 4px rgba(0,0,0,0.4); transform: translate(-50%, -50%);
     }
+    #lieWrap { position: relative; width: 64px; height: 64px; flex: none; }
+    .lieArt { position: absolute; left: -10px; top: -8px; width: 84px; height: 80px; pointer-events: none; }
+    #lieBack { z-index: 0; }
+    #spinBall { z-index: 1; }
+    #lieFront { z-index: 2; }
+    #spinDot { z-index: 3; pointer-events: none; }
+    #spinText .lieHead { margin-top: 6px; }
+    #lieLabel { display: block; font-size: 13px; font-weight: 600; }
+    #lieCost { display: block; font-size: 11px; color: var(--brass); font-variant-numeric: tabular-nums; }
+    #lieCost.bad { color: #e8896f; }
     #spinText label { display: block; font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
     #spinLabel { font-size: 13px; font-weight: 600; }
 
@@ -181,6 +205,7 @@
     #repTip { font-size: 13px; line-height: 1.35; color: var(--cream); opacity: 0.9; }
     #mulligan { font-size: 14px; font-weight: 600; padding: 0 16px; border-radius: 14px; background: rgba(255,255,255,0.08); white-space: nowrap; }
     #mulligan.hidden { display: none; }
+    #ffBtn.hidden { display: none; }
 
     /* Toast */
     .toast {
@@ -329,6 +354,9 @@
     <button id="mapBtn" class="card icon-btn" title="Whole hole view">
       <svg viewBox="0 0 24 24" fill="none" stroke="#f3ecdb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>
     </button>
+    <button id="ffBtn" class="card icon-btn hidden" title="Fast forward" aria-label="Fast forward" aria-pressed="false">
+      <svg viewBox="0 0 24 24" fill="#f3ecdb" stroke="#f3ecdb" stroke-width="1.5" stroke-linejoin="round"><path d="M3 6l8 6-8 6zM12 6l8 6-8 6z"/></svg>
+    </button>
   </div>
 
   <div id="report" class="overlay hidden">
@@ -348,10 +376,23 @@
     </div>
   </div>
 
+  <div id="readChip" class="hud card hidden" aria-live="polite">
+    <div id="readDial"><svg id="readArrow" viewBox="0 0 24 24" fill="none" stroke="#f2c14e" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4M5 11l7-7 7 7"/></svg></div>
+    <div><label>Read · slope runs</label><span id="readText"></span></div>
+  </div>
+
   <div id="bottomLeft" class="hud">
     <div id="spinCtl" class="card">
-      <div id="spinBall" title="Drag up for topspin, down for backspin. Double-click to reset."><div id="spinDot"></div></div>
-      <div id="spinText"><label>Spin</label><span id="spinLabel">Normal</span></div>
+      <div id="lieWrap">
+        <canvas id="lieBack" class="lieArt"></canvas>
+        <div id="spinBall" title="Drag up for topspin, down for backspin. Double-click to reset."></div>
+        <canvas id="lieFront" class="lieArt"></canvas>
+        <div id="spinDot"></div>
+      </div>
+      <div id="spinText">
+        <label>Spin</label><span id="spinLabel">Normal</span>
+        <label class="lieHead">Lie</label><span id="lieLabel">Tee</span><span id="lieCost">Full distance</span>
+      </div>
     </div>
     <div id="club" class="card">
       <button id="clubPrev" aria-label="Previous club">‹</button>
@@ -375,7 +416,7 @@
         <li><div class="n">3</div><div><b>Swing up through the ball</b><span>Tempo, pace and how straight you swing decide how pure it is.</span></div></li>
       </ul>
       <div class="tips">
-        <b>Shape it:</b> swing up-and-right (in-to-out) to draw it, up-and-left (out-to-in) to fade it.
+        <b>Shape it:</b> come down from inside the curved guide and out to the right (in-to-out) to draw it; from outside, cutting across to the left (out-to-in), to fade it.
         <b>Rushing</b> shuts the face (left); <b>decelerating</b> leaves it open (right).
         Drag on the course to aim. Use the spin ball for backspin or topspin.
       </div>

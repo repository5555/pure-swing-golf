@@ -163,10 +163,50 @@ export function surfaceAt(hole, x, y) {
   return 'rough';
 }
 
+/**
+ * The lie: the surface plus how deep the grass is. Rough next to the fairway or green is a light
+ * first cut; further out it's rough, with patches of deep stuff that get thicker the wilder you go.
+ */
+export function lieAt(hole, x, y) {
+  const s = surfaceAt(hole, x, y);
+  if (s !== 'rough') return s;
+  const within = (w) => {
+    hitCtx.lineWidth = w * 2;
+    if (hitCtx.isPointInStroke(hole.greenPath, x, y) || hitCtx.isPointInStroke(hole.teePath, x, y)) return true;
+    return hole.fairwayPaths.some((p) => hitCtx.isPointInStroke(p, x, y));
+  };
+  if (within(2.5)) return 'firstcut';
+  const n = valueNoise(x / 10, y / 10, hole.seed);
+  return n > (within(14) ? 0.72 : 0.4) ? 'deep' : 'rough';
+}
+
+/** Smooth 0–1 noise, the same every time for a given hole. */
+function valueNoise(x, y, seed) {
+  const h = (i, j) => {
+    let t = Math.imul(i * 374761393 + j * 668265263 + seed * 2246822519, 3266489917);
+    t ^= t >>> 15;
+    return ((Math.imul(t, 2654435761) >>> 0) % 10000) / 10000;
+  };
+  const i = Math.floor(x);
+  const j = Math.floor(y);
+  const fx = x - i;
+  const fy = y - j;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = h(i, j) + (h(i + 1, j) - h(i, j)) * sx;
+  const b = h(i, j + 1) + (h(i + 1, j + 1) - h(i, j + 1)) * sx;
+  return a + (b - a) * sy;
+}
+
+/** The base surface for a lie (the ball rolls the same through any rough). */
+export const lieSurface = (lie) => (lie === 'firstcut' || lie === 'deep' ? 'rough' : lie);
+
 export const LIE_NAMES = {
   tee: 'Tee',
   fairway: 'Fairway',
+  firstcut: 'First cut',
   rough: 'Rough',
+  deep: 'Deep rough',
   bunker: 'Bunker',
   green: 'Green',
   fringe: 'Fringe',

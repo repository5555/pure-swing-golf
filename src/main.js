@@ -1,12 +1,13 @@
-import { HOLES, buildHole, buildRange, surfaceAt, LIE_NAMES } from './course.js';
+import { HOLES, buildHole, buildRange, surfaceAt, lieAt, LIE_NAMES } from './course.js';
 import { Renderer } from './render.js';
 import { SwingPad } from './swing.js';
 import { CLUBS, createShot, advance, shotLanding, prepareClubs, expectedCarry, powerToCarry, powerToPutt, PUTT_MAX } from './shot.js';
 import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { clamp, lerp, dist, fwd, headingTo, rad } from './util.js';
-import { ShotView } from './view3d.js';
+import { ShotView, CUP_DEPTH } from './view3d.js';
 import { Tutorial } from './tutorial.js';
+import { golfBallURL } from './ballart.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('world');
@@ -105,6 +106,7 @@ function loadHole(hole, maxWind) {
   G.trail = [];
   G.landMark = null;
   G.sink = 1;
+  G.cupDrop = 0;
   G.overview = false;
   const mph = Math.round(Math.random() * maxWind);
   const angle = Math.random() * Math.PI * 2;
@@ -152,10 +154,13 @@ function nextBall() {
 function prepareShot() {
   G.state = 'aim';
   G.shot = null;
+  setFast(false);
+  $('ffBtn').classList.add('hidden');
+  G.cupDrop = 0;
   G.followBall = false;
   G.trail = [];
   G.ball.z = 0;
-  G.lie = surfaceAt(G.hole, G.ball.x, G.ball.y);
+  G.lie = lieAt(G.hole, G.ball.x, G.ball.y);
   if (G.mode === 'range') {
     // Keep whatever club and aim the player was using.
     if (G.rangeFresh) {
@@ -201,12 +206,73 @@ function takeShot(r) {
     fitCamera([[G.ball.x, G.ball.y], [end.x, end.y]], 25);
   }
   G.followBall = true;
-  // Watch the start of the flight from behind the golfer, then cut to the map.
-  // Putts and short pitches stay in the 3D view the whole way.
+  // Watch the start of the flight from behind the golfer, then cut to a camera by the landing spot.
+  // Putts and short pitches stay behind the golfer the whole way.
   shotView.startShot();
   G.shotClock = 0;
-  G.handoff = G.shot.phase === 'flight' && G.shot.T > 2.4 ? 2.1 : Infinity;
+  G.handoff = G.shot.phase === 'flight' && G.shot.T > 2.4 ? clamp(G.shot.T * 0.45, 1.5, 2.6) : Infinity;
+  G.landCam = false;
+  setFast(false);
+  $('ffBtn').classList.remove('hidden');
   G.cam = { ...G.camTarget, x: G.ball.x, y: G.ball.y };
+}
+
+/** Ball drops into the cup: slides to the middle, falls, a little rattle on the bottom. */
+function dropInCup(dt) {
+  const from = G.cupFrom;
+  if (!from) return;
+  G.cupT += dt;
+  // Ends up resting against the far side of the cup, beside the flagstick.
+  const p0 = G.hole.pin;
+  const dd = Math.max(1e-6, dist(from.x, from.y, p0.x, p0.y));
+  const pin = { x: p0.x + ((p0.x - from.x) / dd) * 0.04, y: p0.y + ((p0.y - from.y) / dd) * 0.04 };
+  const k = clamp(G.cupT / 0.12, 0, 1);
+  const e = 1 - (1 - k) * (1 - k);
+  G.ball.x = lerp(from.x, pin.x, e);
+  G.ball.y = lerp(from.y, pin.y, e);
+  const g = 10.7; // yd/s²
+  const D = CUP_DEPTH;
+  const tf = Math.sqrt((2 * D) / g);
+  const td = G.cupT - 0.04;
+  if (td <= 0) G.cupDrop = 0;
+  else if (td < tf) G.cupDrop = -0.5 * g * td * td;
+  else {
+    const h = 0.012;
+    const v0 = Math.sqrt(2 * g * h);
+    const tb = td - tf;
+    G.cupDrop = tb < (2 * v0) / g ? -D + v0 * tb - 0.5 * g * tb * tb : -D;
+  }
+}
+
+// The read: which way the green slopes along this putt, shown as a chip while putting.
+let readKey = '';
+function updateRead() {
+  const el = $('readChip');
+  const sl = G.hole?.slope;
+  const show = !!(G.club?.putter && G.mode === 'course' && sl && Math.hypot(sl.x, sl.y) > 0 && (G.state === 'aim' || G.state === 'moving'));
+  if (!show) {
+    el.classList.add('hidden');
+    readKey = '';
+    return;
+  }
+  if (G.state === 'aim') {
+    const d = Math.max(0.1, distToPin());
+    const f = { x: (G.hole.pin.x - G.ball.x) / d, y: (G.hole.pin.y - G.ball.y) / d };
+    const along = sl.x * f.x + sl.y * f.y; // + = falls towards the hole (downhill putt)
+    const cross = sl.x * -f.y + sl.y * f.x; // + = falls to the right (breaks right)
+    const size = (v) => (Math.abs(v) < 0.05 ? 0 : Math.abs(v) < 0.15 ? 1 : Math.abs(v) < 0.27 ? 2 : 3);
+    const pace = size(along) === 0 ? 'Level' : along > 0 ? (size(along) > 1 ? 'Fast downhill' : 'Downhill') : size(along) > 1 ? 'Steep uphill' : 'Uphill';
+    const bs = size(cross);
+    const brk = bs === 0 ? 'straight' : ['', 'slight', 'breaks', 'big break'][bs] + ' ' + (cross > 0 ? 'right' : 'left');
+    const ang = Math.atan2(cross, along);
+    const key = `${pace}|${brk}|${ang.toFixed(2)}`;
+    if (key !== readKey) {
+      readKey = key;
+      $('readArrow').style.transform = `rotate(${ang}rad)`;
+      $('readText').innerHTML = `<b>${pace}</b> · ${brk}`;
+    }
+  }
+  el.classList.remove('hidden');
 }
 
 /** The swing missed the ball: it counts (like real golf), but the ball doesn't move. */
@@ -259,6 +325,8 @@ function onShotEvent(ev, now) {
       G.state = 'holed';
       G.followBall = false;
       G.timer = 1.8;
+      G.cupFrom = G.prevBall || { x: G.ball.x, y: G.ball.y };
+      G.cupT = 0;
       const name = hud.scoreName(G.strokes, G.hole.par);
       if (G.strokes <= G.hole.par - 1) setTimeout(sfx.chime, 250);
       hud.toast(name, G.strokes < G.hole.par ? 'good' : '', 2200);
@@ -278,6 +346,7 @@ function onShotEvent(ev, now) {
     }
     case 'rest': {
       const surf = surfaceAt(G.hole, G.ball.x, G.ball.y);
+      G.lie = lieAt(G.hole, G.ball.x, G.ball.y); // so the 3D ball settles into its new lie
       if (G.mode === 'range') {
         rangeResult({});
         break;
@@ -287,7 +356,7 @@ function onShotEvent(ev, now) {
       hud.showResult({
         outcome: [
           ...shotOutcome(),
-          ['Lie', LIE_NAMES[surf]],
+          ['Lie', LIE_NAMES[lieAt(G.hole, G.ball.x, G.ball.y)]],
           ['To pin', onGreen ? Math.round(toPin * 3) : Math.round(toPin), onGreen ? 'ft' : 'y'],
         ],
       });
@@ -369,7 +438,8 @@ function pickClub() {
   const d = distToPin();
   if (G.lie === 'green' || (G.lie === 'fringe' && d < 15)) return setClub(CLUBS.findIndex((c) => c.putter));
   const usable = CLUBS.map((c, i) => ({ c, i }))
-    .filter((o) => !o.c.putter && (o.c.id !== 'DR' || G.lie === 'tee'))
+    // No driver off the deck, and no fairway wood out of deep rough or sand.
+    .filter((o) => !o.c.putter && (o.c.id !== 'DR' || G.lie === 'tee') && (o.c.id !== '3W' || (G.lie !== 'deep' && G.lie !== 'bunker')))
     .sort((a, b) => a.c.carry - b.c.carry);
   let pick = usable[usable.length - 1];
   for (const o of usable) {
@@ -387,6 +457,7 @@ function setClub(i) {
   pad.isPutter = !!G.club.putter;
   shotView.setClub(G.club);
   hud.setClub(G.club, expectedCarry(G.club, G.lie));
+  hud.setLie(G.lie, G.club);
   $('spinCtl').classList.toggle('disabled', !!G.club.putter);
   updateAimDist();
 }
@@ -495,11 +566,15 @@ function updateCamera(dt) {
 function update(dt, now) {
   if (G.state === 'moving') {
     G.shotClock += dt;
-    if (G.view === '3d' && G.shotClock > G.handoff) setView('map');
-    // Real time while watching from behind the golfer; quicker once we cut to the map.
-    const rate = G.view === 'map' && !G.shot.putt ? 1.6 : 1;
+    if (!G.landCam && G.shotClock > G.handoff) {
+      G.landCam = true;
+      shotView.startLanding(G);
+    }
+    // Real time in 3D; quicker on the map; fast-forward on top.
+    const rate = (G.view === 'map' && !G.shot.putt ? 1.6 : 1) * (G.fast ? 4 : 1);
     const px = G.ball.x;
     const py = G.ball.y;
+    G.prevBall = { x: px, y: py };
     const ev = advance(G.shot, dt * rate);
     G.ball.x = G.shot.x;
     G.ball.y = G.shot.y;
@@ -511,9 +586,16 @@ function update(dt, now) {
     const groundSpeed = G.ball.z < 0.01 && dt > 0 ? dist(px, py, G.ball.x, G.ball.y) / dt : 0;
     sfx.rolling(groundSpeed * 0.9144, surfaceAt(G.hole, G.ball.x, G.ball.y));
     if (ev) onShotEvent(ev, now);
-    if (G.state !== 'moving') sfx.rolling(0);
+    if (G.state !== 'moving') {
+      sfx.rolling(0);
+      setFast(false);
+      $('ffBtn').classList.add('hidden');
+    }
   } else if (G.state === 'settle' || G.state === 'holed') {
-    if (G.state === 'holed') G.sink = Math.max(0, G.sink - dt * 2.5);
+    if (G.state === 'holed') {
+      G.sink = Math.max(0, G.sink - dt * 2.5);
+      dropInCup(dt);
+    }
     G.timer -= dt;
     // Wait for the result card to be closed before moving on.
     if (G.timer <= 0 && G.after && !hud.reportOpen()) {
@@ -523,6 +605,7 @@ function update(dt, now) {
     }
   }
   updateCamera(dt);
+  updateRead();
 }
 
 let last = performance.now();
@@ -633,25 +716,40 @@ $('soundBtn').addEventListener('click', () => {
   }
 });
 
-// Aim in the 3D view: drag sideways to turn.
+// Fast-forward the rest of a shot.
+function setFast(on) {
+  G.fast = on;
+  $('ffBtn').classList.toggle('on', on);
+  $('ffBtn').setAttribute('aria-pressed', String(on));
+}
+$('ffBtn').addEventListener('click', () => G.state === 'moving' && setFast(!G.fast));
+
+// 3D view: while aiming, drag sideways to turn; while watching the landing, drag to swivel the camera.
 const view3d = $('view3d');
 let turnPointer = null;
 let turnX = 0;
+let turnY = 0;
+let swiveling = false;
 view3d.addEventListener('pointerdown', (e) => {
-  if (G.state !== 'aim') return;
+  swiveling = shotView.mode === 'land' && G.state !== 'aim';
+  if (G.state !== 'aim' && !swiveling) return;
   turnPointer = e.pointerId;
   turnX = e.clientX;
+  turnY = e.clientY;
   view3d.setPointerCapture(e.pointerId);
 });
 view3d.addEventListener('pointermove', (e) => {
-  if (e.pointerId !== turnPointer || G.state !== 'aim') return;
-  G.aim += (e.clientX - turnX) * 0.0035;
+  if (e.pointerId !== turnPointer) return;
+  if (swiveling) shotView.swivel(e.clientX - turnX, e.clientY - turnY);
+  else if (G.state === 'aim') G.aim += (e.clientX - turnX) * 0.0035;
   turnX = e.clientX;
+  turnY = e.clientY;
 });
 const endTurn = (e) => {
   if (e.pointerId !== turnPointer) return;
   turnPointer = null;
-  frameShot();
+  if (!swiveling) frameShot();
+  swiveling = false;
 };
 view3d.addEventListener('pointerup', endTurn);
 view3d.addEventListener('pointercancel', endTurn);
@@ -659,6 +757,7 @@ $('mulligan').addEventListener('click', mulligan);
 
 // Spin: drag the dot up for topspin (more roll), down for backspin (stops / spins back).
 const spinBall = $('spinBall');
+spinBall.style.backgroundImage = `url(${golfBallURL(160)})`;
 let spinPointer = null;
 const setSpinFrom = (e) => {
   const r = spinBall.getBoundingClientRect();
@@ -751,4 +850,4 @@ fitCamera([[0, 0], [G.hole.bounds.w, G.hole.bounds.h]], 0);
 G.cam = { ...G.camTarget };
 
 // Handy for tuning from the browser console.
-window.__golf = { G, pad, startHole, shotView };
+window.__golf = { G, pad, startHole, shotView, prepareShot, takeShot };

@@ -11,6 +11,22 @@ const YD = 1.0936; // yards per metre
 const smooth = (t) => t * t * (3 - 2 * t);
 const clamp01 = (t) => Math.max(0, Math.min(1, t));
 
+// Real club specs: length (inches) and lie angle (degrees, shaft to the ground at address).
+// Longer, flatter clubs put the ball further from the feet: driver furthest, putter closest.
+const CLUB_SPECS = {
+  DR: { len: 45.5, lie: 57 },
+  '3W': { len: 43, lie: 58 },
+  '5I': { len: 38, lie: 61 },
+  '7I': { len: 37, lie: 62.5 },
+  '9I': { len: 36, lie: 64 },
+  PW: { len: 35.5, lie: 64 },
+  SW: { len: 35.25, lie: 64 },
+  PT: { len: 34, lie: 70 },
+};
+const GRIP = 0.08; // metres of shaft inside the hands
+const HANDS_Z = 0.4; // how far in front of the body the hands hang (m)
+const HANDS_Z_PUTT = 0.32;
+
 export class Golfer {
   constructor() {
     this.root = new THREE.Group();
@@ -19,14 +35,26 @@ export class Golfer {
     this.buildStandIn();
   }
 
-  /** Distance (yards) from the golfer's origin to the ball, along his facing direction. */
+  /** Distance (yards) from the golfer's origin to the ball, along the facing direction. */
   get standOff() {
-    return this.putter ? 0.75 : 1.05;
+    return this.ballZ * YD;
+  }
+
+  /** Work out where the hands and ball sit at address for this club (body space, metres). */
+  fit(club) {
+    const spec = CLUB_SPECS[club?.id] || CLUB_SPECS['7I'];
+    const shaft = spec.len * 0.0254 - GRIP;
+    const lie = (spec.lie * Math.PI) / 180;
+    const ballY = 0.02;
+    this.handsPos = new THREE.Vector3(0, ballY + shaft * Math.sin(lie), this.putter ? HANDS_Z_PUTT : HANDS_Z);
+    this.ballZ = this.handsPos.z + shaft * Math.cos(lie);
+    this.ballPos = new THREE.Vector3(0, ballY, this.ballZ);
   }
 
   setClub(club) {
     this.putter = !!club.putter;
-    this.clubLength = club.putter ? 0.95 : club.id === 'DR' ? 1.25 : club.id === '3W' ? 1.18 : 1.05;
+    this.wood = club.id === 'DR' || club.id === '3W';
+    this.fit(club);
     this.buildArms();
   }
 
@@ -85,7 +113,6 @@ export class Golfer {
     this.pivot.position.set(0, 0.42, 0.3);
     this.upper.add(this.pivot);
     this.body = body;
-    this.clubLength = 1.05;
     this.buildArms();
   }
 
@@ -93,20 +120,18 @@ export class Golfer {
     if (!this.pivot) return;
     this.pivot.clear();
     const { skin, shirt } = this.mats;
-    // Direction from the pivot to the ball at address (in the body's metre space).
+    if (!this.ballPos) this.fit(null);
+    // Everything in the pivot's space (the pivot sits between the shoulders).
     const pivotWorld = new THREE.Vector3(0, 0.92 + 0.42, -0.08 + 0.3);
-    const ball = new THREE.Vector3(0, 0.02, this.standOff / YD);
-    const toBall = ball.clone().sub(pivotWorld);
-    const total = toBall.length();
-    const dir = toBall.normalize();
-    const armLen = Math.min(0.62, total - this.clubLength * 0.6);
+    const ball = this.ballPos.clone().sub(pivotWorld);
+    const hands = this.handsPos.clone().sub(pivotWorld);
+    const dir = ball.clone().normalize();
     this.armDir = dir;
-    // swing-plane axis: perpendicular to the target line (+x) and the address direction
+    // swing-plane axis: perpendicular to the target line (+x) and the line from the shoulders to the ball
     this.axis = new THREE.Vector3(1, 0, 0).cross(dir).normalize();
 
     this.arms = new THREE.Group();
     this.pivot.add(this.arms);
-    const hands = dir.clone().multiplyScalar(armLen);
     const mk = (r, a, b, mat) => {
       const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, a.distanceTo(b), 6, 10), mat);
       m.position.copy(a).add(b).multiplyScalar(0.5);
@@ -123,17 +148,25 @@ export class Golfer {
     glove.position.copy(hands);
     this.arms.add(glove);
     // club: grip at the hands, head at the ball
-    const head = dir.clone().multiplyScalar(total);
+    const head = ball.clone();
+    const shaftDir = head.clone().sub(hands);
+    const shaftLen = shaftDir.length();
+    shaftDir.normalize();
+    const grip = hands.clone().addScaledVector(shaftDir, -GRIP);
     const shaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.007, 0.01, total - armLen, 8),
+      new THREE.CylinderGeometry(0.007, 0.011, shaftLen + GRIP, 8),
       new THREE.MeshStandardMaterial({ color: 0xcfd4d8, metalness: 0.9, roughness: 0.25 })
     );
-    shaft.position.copy(hands).add(head).multiplyScalar(0.5);
-    shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    shaft.position.copy(grip).add(head).multiplyScalar(0.5);
+    shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), shaftDir);
     shaft.castShadow = true;
     this.arms.add(shaft);
     const ch = new THREE.Mesh(
-      this.putter ? new THREE.BoxGeometry(0.11, 0.025, 0.03) : new THREE.BoxGeometry(0.1, 0.045, 0.055),
+      this.putter
+        ? new THREE.BoxGeometry(0.11, 0.025, 0.03)
+        : this.wood
+          ? new THREE.BoxGeometry(0.115, 0.055, 0.1) // big wooden head
+          : new THREE.BoxGeometry(0.08, 0.045, 0.025),
       new THREE.MeshStandardMaterial({ color: 0x2a2e33, metalness: 0.8, roughness: 0.35 })
     );
     ch.position.copy(head).add(new THREE.Vector3(0, 0.01, 0.03));

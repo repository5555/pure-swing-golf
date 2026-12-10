@@ -1,3 +1,5 @@
+import { drawGolfBall } from './ballart.js';
+import { strikeColor } from './swing.js';
 // Quick tutorial in three parts:
 //  1. A tour of the screen: a spotlight on each control with a short note.
 //  2. Swing examples: a finger swings on a mini swing pad (left) and the
@@ -8,7 +10,7 @@ const TOUR = [
   {
     target: ['pad'],
     title: 'Swing pad',
-    text: 'This is your club. Touch the ball, pull down <b>slowly</b> for power, then swing <b>up through the middle</b> of the ball.',
+    text: 'This is your club. The curved guide is the club’s natural arc. Touch the ball, pull down it <b>slowly</b> for power, then swing <b>up through the middle</b> of the ball.',
   },
   {
     target: ['club'],
@@ -17,8 +19,8 @@ const TOUR = [
   },
   {
     target: ['spinCtl'],
-    title: 'Spin',
-    text: 'Drag the red dot <b>down for backspin</b> or <b>up for topspin</b>. You’ll see what each one does at the end.',
+    title: 'Spin and lie',
+    text: 'Drag the red dot <b>down for backspin</b> or <b>up for topspin</b>. You’ll see what each one does at the end. Underneath is your <b>lie</b>: the tee gives full distance; the fairway, rough, deep rough and sand each cost you some.',
   },
   {
     target: ['holeCard'],
@@ -47,7 +49,7 @@ const SWINGS = [
     title: 'Flush it',
     tag: 'Pure',
     tagClass: 'good',
-    text: 'Touch the ball, pull straight down <b>slowly</b>, then swing straight up <b>through the middle</b> of the ball. Smooth rhythm: about three times longer going back than coming down.',
+    text: 'Pull down <b>slowly</b> along the curved guide, then swing back up the same arc <b>through the middle</b> of the ball. Smooth rhythm: about three times longer going back than coming down.',
     top: 0, // finger x offset at the top of the backswing (px, mini pad)
     strike: 0, // where the downswing crosses the ball (− toe, + heel)
     flight: { start: 0, curve: 0, len: 1 },
@@ -56,8 +58,8 @@ const SWINGS = [
     title: 'Draw',
     tag: 'Curves left',
     tagClass: 'ok',
-    text: 'Swing up <b>and to the right</b> (in-to-out) through the middle of the ball. It starts a touch right and curves gently back to the left.',
-    top: -13,
+    text: 'Come down from <b>inside the arc</b> (the golfer’s side) and swing <b>out to the right</b> through the middle of the ball: in-to-out. It starts a touch right and curves back to the left.',
+    top: -16,
     strike: 0,
     flight: { start: 34, curve: -44, len: 1 },
   },
@@ -65,8 +67,8 @@ const SWINGS = [
     title: 'Fade',
     tag: 'Curves right',
     tagClass: 'ok',
-    text: 'Swing up <b>and to the left</b> (out-to-in). It starts a touch left and curves gently back to the right.',
-    top: 13,
+    text: 'Come down from <b>outside the arc</b> and cut <b>across to the left</b> through the ball: out-to-in. It starts a touch left and curves back to the right.',
+    top: 16,
     strike: 0,
     flight: { start: -34, curve: 44, len: 1 },
   },
@@ -75,8 +77,9 @@ const SWINGS = [
     tag: 'Avoid!',
     tagClass: 'bad',
     text: 'Come up past the <b>right edge</b> of the ball and you catch it on the heel of the club: it shoots off weakly to the right. Keep your swing through the middle.',
-    top: 10,
-    strike: 12,
+    top: 6,
+    strike: 13,
+    strikeOff: 0.95,
     flight: { start: 70, curve: 8, len: 0.34, shank: true },
   },
 ];
@@ -294,29 +297,50 @@ export class Tutorial {
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    const bx = w / 2;
-    const by = h * 0.27;
+    const bx = w * 0.56;
+    const by = h * 0.24;
     const L = h * 0.56;
-    // target line
-    ctx.setLineDash([3, 5]);
-    ctx.strokeStyle = 'rgba(243,236,219,0.15)';
+    const br = 11;
+    // The swing arc (a right-hander stands on the left): inside going back, square at the ball, inside after.
+    const depth = 0.21 * w;
+    const R = (L * L + depth * depth) / (2 * depth);
+    const arcX = (y) => {
+      const d = Math.min(Math.abs(y - by), R);
+      return bx - (R - Math.sqrt(R * R - d * d));
+    };
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(243,236,219,0.06)';
+    ctx.lineWidth = 2 * br;
     ctx.beginPath();
-    ctx.moveTo(bx, 8);
-    ctx.lineTo(bx, h - 8);
+    for (let y = 8; y <= h - 8; y += 4) (y === 8 ? ctx.moveTo : ctx.lineTo).call(ctx, arcX(y), y);
+    ctx.stroke();
+    ctx.setLineDash([3, 5]);
+    ctx.strokeStyle = 'rgba(243,236,219,0.2)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let y = 8; y <= h - 8; y += 4) (y === 8 ? ctx.moveTo : ctx.lineTo).call(ctx, arcX(y), y);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Path of the finger: ball → top (slow), top → through the ball (fast).
-    const top = { x: bx + ex.top, y: by + L };
-    const hit = { x: bx + ex.strike, y: by };
-    const dirx = hit.x - top.x;
-    const diry = hit.y - top.y;
-    const thr = { x: hit.x + dirx * 0.22, y: hit.y + diry * 0.22 };
-    const backAt = (k) => ({ x: bx + (top.x - bx) * ease(k), y: by + (top.y - by) * ease(k) });
+    // Finger path: back along the arc (slow), then down (fast). A draw comes down from inside the
+    // arc and goes out past the ball; a fade comes from outside and cuts across to the inside.
+    const topY = by + L;
+    const lean = (y) => ex.top * ((y - by) / L) + ex.strike;
+    const backAt = (k) => {
+      const y = by + L * ease(k);
+      return { x: arcX(y) + ex.top * ease(k) * 0.4, y };
+    };
+    const top = backAt(1);
+    const yThr = by - 0.24 * L;
     const downAt = (k) => {
       const kk = k * k; // accelerating
-      return { x: top.x + (thr.x - top.x) * kk, y: top.y + (thr.y - top.y) * kk };
+      const y = topY + (yThr - topY) * kk;
+      const blend = Math.min(1, kk * 3); // ease from the top position onto the downswing line
+      const x = arcX(y) + lean(y);
+      return { x: top.x + (x - top.x) * blend, y };
     };
+    const hit = { x: bx + ex.strike, y: by };
+    const sc = strikeColor(ex.strikeOff ?? 0).join(',');
     let finger = { x: bx, y: by };
     let alpha = 1;
     let label = '';
@@ -340,7 +364,6 @@ export class Tutorial {
       }
     }
     // trace
-    ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     if (trace.length > 1) {
       ctx.strokeStyle = 'rgba(243,236,219,0.5)';
@@ -351,37 +374,41 @@ export class Tutorial {
     }
     if (t >= T.pause) {
       const k = clamp((t - T.pause) / (T.through - T.pause), 0, 1);
-      ctx.strokeStyle = 'rgba(242,193,78,0.95)';
-      ctx.lineWidth = 4;
+      ctx.save();
+      const hitDone = t >= T.impact;
+      if (hitDone && !ex.strikeOff) {
+        ctx.shadowColor = `rgba(${sc},0.9)`;
+        ctx.shadowBlur = 12;
+      }
+      ctx.strokeStyle = hitDone ? `rgba(${sc},0.98)` : 'rgba(242,193,78,0.95)';
+      ctx.lineWidth = hitDone ? 5 : 4;
       ctx.beginPath();
       ctx.moveTo(top.x, top.y);
-      for (let i = 1; i <= 20; i++) {
-        const p = downAt((k * i) / 20);
+      for (let i = 1; i <= 24; i++) {
+        const p = downAt((k * i) / 24);
         ctx.lineTo(p.x, p.y);
       }
       ctx.stroke();
+      ctx.restore();
     }
     // ball
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    ctx.beginPath();
-    ctx.arc(bx + 1.5, by + 2, 10, 0, Math.PI * 2);
-    ctx.fill();
-    const g = ctx.createRadialGradient(bx - 3, by - 4, 1, bx, by, 10);
-    g.addColorStop(0, '#fff');
-    g.addColorStop(1, '#b6bbb0');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(bx, by, 10, 0, Math.PI * 2);
-    ctx.fill();
-    // strike marker
+    drawGolfBall(ctx, bx, by, br);
+    // strike marker + burst
     if (t >= T.impact) {
-      const col = ex.strike === 0 ? '127,216,143' : '255,110,90';
-      ctx.strokeStyle = `rgba(${col},0.95)`;
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = `rgba(${sc},0.95)`;
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(hit.x, by - 8);
-      ctx.lineTo(hit.x, by + 8);
+      ctx.moveTo(hit.x, by - br - 3);
+      ctx.lineTo(hit.x, by + br + 3);
       ctx.stroke();
+      const kb = clamp((t - T.impact) / 0.55, 0, 1);
+      if (kb < 1) {
+        ctx.strokeStyle = `rgba(${sc},${1 - kb})`;
+        ctx.lineWidth = 4 * (1 - kb) + 1;
+        ctx.beginPath();
+        ctx.arc(bx, by, br + 3 + kb * (ex.strikeOff ? 18 : 34), 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
     // finger
     if (alpha > 0) {
@@ -507,18 +534,7 @@ export class Tutorial {
     ctx.fillStyle = st.spin < 0 ? 'rgba(242,193,78,0.95)' : 'rgba(243,236,219,0.35)';
     ctx.fillText('BACK ▼', cx, cy + R + 22);
     // ball
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    ctx.beginPath();
-    ctx.arc(cx + 2, cy + 3, R, 0, Math.PI * 2);
-    ctx.fill();
-    const g = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.4, 2, cx, cy, R);
-    g.addColorStop(0, '#fff');
-    g.addColorStop(0.6, '#eceee8');
-    g.addColorStop(1, '#aeb4a8');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, 0, Math.PI * 2);
-    ctx.fill();
+    drawGolfBall(ctx, cx, cy, R);
     ctx.setLineDash([3, 3]);
     ctx.strokeStyle = 'rgba(0,0,0,0.2)';
     ctx.lineWidth = 1;

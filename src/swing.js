@@ -1,10 +1,16 @@
 // The swing pad: touch the ball, pull down (backswing), swing up through it.
 // Everything about the shot comes from how that finger/mouse stroke was made.
 import { clamp, gauss, deg } from './util.js';
+import { drawGolfBall } from './ballart.js';
 
 /** Knobs for the feel of the swing. Tweak these to make it easier or harder. */
 export const TUNING = {
-  ballYFrac: 0.27, // where the ball sits in the pad (fraction of pad height)
+  ballYFrac: 0.235, // where the ball sits in the pad (fraction of pad height)
+  ballXFrac: 0.56, // a little right of centre, so the arc has room on the golfer's side
+  ballR: 17, // ball radius on the pad (px)
+  // The club swings on an arc around the golfer (a right-hander stands to the left of the ball):
+  // back and inside, square at the ball, then inside again on the follow-through.
+  arcDepth: 0.21, // how far inside the arc is at a full backswing (fraction of pad width)
   backswingFrac: 0.62, // pull this far below the ball (fraction of pad height) = 100% power
   addressRadius: 48, // how close to the ball (px) your touch must start
   reverseThreshold: 10, // px of upward movement that counts as starting the downswing
@@ -14,12 +20,12 @@ export const TUNING = {
   idealDownswing: (p) => 0.11 + 0.15 * Math.min(p, 1), // seconds from top to impact
   paceTolerance: 0.25, // how far (log-ratio) from ideal pace still counts as perfect
   straightTolerance: 0.08, // max sideways wobble, as a fraction of swing length
-  pathScale: 0.32, // finger angle → club path degrees
+  pathScale: 0.4, // finger angle (relative to the arc) → club path degrees
   maxPath: 14,
   faceFromPace: 14, // degrees of face rotation per unit of pace error
   // Where the downswing crosses the ball = where on the club face you hit it.
-  sweetSpot: 5, // px either side of the ball's centre that still counts as a centre strike
-  strikeRadius: 17, // px: pass further from the centre than this and you miss the ball completely
+  sweetSpot: 6, // px either side of the ball's centre that still counts as a centre strike
+  strikeRadius: 21, // px: pass further from the centre than this and you miss the ball completely
   gearEffect: 3.5, // degrees of curve from a toe/heel strike (toe draws, heel fades)
 };
 
@@ -55,16 +61,19 @@ export function analyzeSwing(samples, impact, geo, putter) {
   const paceLn = Math.log(idealD / tD); // + means faster than ideal
   const paceScore = score(Math.abs(paceLn), TUNING.paceTolerance, 0.8);
 
-  // Straightness: biggest sideways wobble from the top → impact line.
+  // Straightness: biggest wobble away from a smooth arc-shaped downswing. Measured from the ideal
+  // arc, with any steady lean (in-to-out / out-to-in) taken out — that's the path, not a wobble.
+  const arcX = geo.arcX || (() => ballX);
   const A = samples[iTopLeave];
   const B = impact;
-  const abx = B.x - A.x;
-  const aby = B.y - A.y;
-  const abl = Math.hypot(abx, aby) || 1;
+  const resA = A.x - arcX(A.y);
+  const resB = B.x - arcX(B.y);
+  const spanY = Math.max(1, A.y - B.y);
   let maxDev = 0;
   for (let i = iTopLeave; i < samples.length; i++) {
     const s = samples[i];
-    maxDev = Math.max(maxDev, Math.abs((s.x - A.x) * aby - (s.y - A.y) * abx) / abl);
+    const k = clamp((A.y - s.y) / spanY, 0, 1);
+    maxDev = Math.max(maxDev, Math.abs(s.x - arcX(s.y) - (resA + (resB - resA) * k)));
   }
   const straightErr = maxDev / Math.max(L, 30);
   const straightScore = score(straightErr, TUNING.straightTolerance, 0.22);
@@ -78,7 +87,9 @@ export function analyzeSwing(samples, impact, geo, putter) {
     }
   }
   if (P.y - B.y < 8) P = A;
-  const fingerAngle = deg(Math.atan2(B.x - P.x, P.y - B.y)); // + = moving right (in-to-out)
+  // Compared with the arc over the same stretch: + = coming from inside the arc (in-to-out).
+  const arcDx = arcX(B.y) - arcX(P.y);
+  const fingerAngle = deg(Math.atan2(B.x - P.x - arcDx, P.y - B.y));
   let path = clamp(fingerAngle * TUNING.pathScale, -TUNING.maxPath, TUNING.maxPath);
 
   // Face: rushing the downswing shuts the face, decelerating leaves it open.
@@ -100,15 +111,22 @@ export function analyzeSwing(samples, impact, geo, putter) {
   const gear = putter ? 0 : strikeSign * strikeOff * TUNING.gearEffect;
   // Ball speed kept: the further from the middle, the more the strike costs (edge ≈ half speed).
   let strikeMult = 1 - 0.55 * Math.pow(strikeOff, 1.3);
-  // Heel edge = the hosel: a shank shoots off hard right, low and weak.
-  const shank = !putter && strikePx > 0 && strikeOff > 0.6;
+  // Either edge of the face is a shank: off the hosel (heel) or the very tip of the toe it shoots off right, low and weak.
+  const shank = !putter && strikeOff > 0.6;
 
   let startDeg = 0.8 * face + 0.2 * path + twist;
   let curveDeg = putter ? 0 : face - path + gear;
   if (shank) {
-    startDeg = 32 + 22 * ((strikeOff - 0.6) / 0.4) + gauss() * 4;
-    curveDeg = 2 + gauss() * 2;
-    strikeMult = Math.min(strikeMult, 0.5);
+    const k = (strikeOff - 0.6) / 0.4;
+    if (strikePx > 0) {
+      startDeg = 32 + 22 * k + gauss() * 4; // hosel rocket
+      curveDeg = 2 + gauss() * 2;
+      strikeMult = Math.min(strikeMult, 0.5);
+    } else {
+      startDeg = 20 + 18 * k + gauss() * 4; // toe shank: the face whips open
+      curveDeg = 4 + gauss() * 2;
+      strikeMult = Math.min(strikeMult, 0.42);
+    }
   }
 
   let contact = clamp(tempoScore * 0.38 + straightScore * 0.32 + paceScore * 0.3 - overswing * 3, 0, 1);
@@ -179,7 +197,10 @@ function shapeName(r) {
 }
 
 function tipFor(r) {
-  if (r.shank) return 'Shank! You came through the heel of the club (the hosel) — it shoots off to the right. Swing back up through the middle of the ball.';
+  if (r.shank)
+    return r.strikeSide === 'Toe'
+      ? 'Shank off the toe! You came through on the very tip of the club — the face whips open and it squirts off right. Swing back up through the middle of the ball.'
+      : 'Shank! You came through the heel of the club (the hosel) — it shoots off to the right. Swing back up through the middle of the ball.';
   if (r.overswing > 0.03) return 'Overswing — the extra length cost you control. Stop at the 100% line.';
   if (r.tempoScore < 0.8 && Math.log(r.tempo / r.idealTempo) < 0)
     return `Backswing was rushed (${r.tempo.toFixed(1)}:1). Take it back slower — aim for about ${r.idealTempo}:1.`;
@@ -237,11 +258,17 @@ export class SwingPad {
   }
 
   get geo() {
-    return {
-      ballX: this.w / 2,
-      ballY: this.h * TUNING.ballYFrac,
-      lmax: this.h * TUNING.backswingFrac,
+    const ballX = this.w * TUNING.ballXFrac;
+    const ballY = this.h * TUNING.ballYFrac;
+    const lmax = this.h * TUNING.backswingFrac;
+    const depth = this.isPutter ? 0 : TUNING.arcDepth * this.w;
+    const R = depth > 0 ? (lmax * lmax + depth * depth) / (2 * depth) : Infinity;
+    const arcX = (y) => {
+      if (!isFinite(R)) return ballX;
+      const d = Math.min(Math.abs(y - ballY), R);
+      return ballX - (R - Math.sqrt(R * R - d * d));
     };
+    return { ballX, ballY, lmax, arcX, br: TUNING.ballR };
   }
 
   local(e) {
@@ -357,6 +384,74 @@ export class SwingPad {
     if (msg) this.handlers.onMessage?.(msg);
   }
 
+  /** 0 = middle of the face … 1 = edge (from the last swing). */
+  strikeOff() {
+    const t = this.trace;
+    if (!t) return 0;
+    if (t.whiff) return 1.2;
+    if (t.result) return t.result.strikeOff;
+    return 0;
+  }
+
+  strikeRGB() {
+    return strikeColor(this.trace?.whiff ? 1.2 : this.strikeOff()).join(',');
+  }
+
+  /** Impact burst: a ring in the strike colour; a flush, pure strike gets sparks and a "PURE!" pop. */
+  drawBurst(now, g, col) {
+    const { ctx } = this;
+    const age = (now - this.trace.at) / 1000;
+    if (age > 1.6) return;
+    const br = g.br;
+    const pure = this.trace.result?.contactLabel === 'Pure';
+    const flush = !this.trace.whiff && this.strikeOff() < 0.05;
+    ctx.save();
+    const k = clamp(age / 0.55, 0, 1);
+    if (k < 1) {
+      ctx.strokeStyle = `rgba(${col},${(1 - k) * 0.95})`;
+      ctx.lineWidth = 4 * (1 - k) + 1;
+      ctx.beginPath();
+      ctx.arc(g.ballX, g.ballY, br + 4 + k * (flush ? 46 : 26), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (pure) {
+      const k2 = clamp(age / 0.8, 0, 1);
+      if (k2 < 1) {
+        ctx.strokeStyle = `rgba(255,255,255,${(1 - k2) * 0.8})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(g.ballX, g.ballY, br + 2 + k2 * 70, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = `rgba(${col},${1 - k2})`;
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2 + 0.2;
+          const d = br + 6 + easeOut(k2) * 52;
+          ctx.beginPath();
+          ctx.arc(g.ballX + Math.cos(a) * d, g.ballY + Math.sin(a) * d, 3 * (1 - k2) + 0.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      const k3 = clamp(age / 1.5, 0, 1);
+      const a3 = k3 < 0.15 ? k3 / 0.15 : 1 - Math.max(0, (k3 - 0.6) / 0.4);
+      const sz = 15 + 7 * easeOut(clamp(age / 0.25, 0, 1));
+      ctx.font = `800 ${sz}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const ty = Math.max(16, g.ballY - br - 22 - k3 * 8);
+      const tw = ctx.measureText('PURE!').width + 18;
+      const tx = clamp(g.ballX + 6, tw / 2 + 3, this.w - tw / 2 - 3);
+      ctx.fillStyle = `rgba(8,22,14,${0.85 * a3})`;
+      ctx.beginPath();
+      ctx.roundRect(tx - tw / 2, ty - sz * 0.72, tw, sz * 1.44, sz * 0.72);
+      ctx.fill();
+      ctx.shadowColor = `rgba(${col},0.9)`;
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = `rgba(${col},${a3})`;
+      ctx.fillText('PURE!', tx, ty + 1);
+    }
+    ctx.restore();
+  }
+
   draw(now) {
     const { ctx, dpr, w, h } = this;
     const g = this.geo;
@@ -364,13 +459,18 @@ export class SwingPad {
     ctx.clearRect(0, 0, w, h);
     const active = this.phase !== 'idle' && this.phase !== 'through';
 
-    // Target line
-    ctx.strokeStyle = 'rgba(243,236,219,0.13)';
+    // The swing arc: back and inside, square at the ball, inside again after it.
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(243,236,219,0.06)';
+    ctx.lineWidth = 2 * g.br;
+    ctx.beginPath();
+    for (let y = 6; y <= h - 6; y += 4) (y === 6 ? ctx.moveTo : ctx.lineTo).call(ctx, g.arcX(y), y);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(243,236,219,0.2)';
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 6]);
     ctx.beginPath();
-    ctx.moveTo(g.ballX, 8);
-    ctx.lineTo(g.ballX, h - 8);
+    for (let y = 6; y <= h - 6; y += 4) (y === 6 ? ctx.moveTo : ctx.lineTo).call(ctx, g.arcX(y), y);
     ctx.stroke();
     ctx.setLineDash([]);
 
@@ -398,13 +498,14 @@ export class SwingPad {
       ctx.strokeStyle = full ? 'rgba(226,180,86,0.75)' : 'rgba(243,236,219,0.22)';
       ctx.lineWidth = full ? 1.5 : 1;
       const half = full ? w * 0.27 : w * 0.14;
+      const ax = g.arcX(y);
       ctx.beginPath();
-      ctx.moveTo(g.ballX - half, y);
-      ctx.lineTo(g.ballX + half, y);
+      ctx.moveTo(ax - half, y);
+      ctx.lineTo(ax + half, y);
       ctx.stroke();
       ctx.fillStyle = full ? 'rgba(226,180,86,0.9)' : 'rgba(243,236,219,0.45)';
       ctx.textAlign = 'left';
-      ctx.fillText(tk.label, g.ballX + half + 4, y);
+      ctx.fillText(tk.label, Math.min(ax + half + 4, w - ctx.measureText(tk.label).width - 4), y);
     }
     if (!this.isPutter) {
       const y100 = g.ballY + g.lmax;
@@ -432,39 +533,37 @@ export class SwingPad {
       ctx.moveTo(samples[0].x, samples[0].y);
       for (let i = 1; i <= maxI; i++) ctx.lineTo(samples[i].x, samples[i].y);
       ctx.stroke();
+      // Downswing: gold while swinging, then the colour of the strike (green = flush … red = miss).
+      const sc = active ? [242, 193, 78] : this.strikeRGB();
+      const glow = !active && this.trace && (this.trace.whiff ? 0 : 1 - clamp(this.strikeOff(), 0, 1));
       if (samples.length - 1 > maxI) {
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = `rgba(242,193,78,${0.95 * fade})`;
+        ctx.save();
+        if (glow > 0.6) {
+          ctx.shadowColor = `rgba(${sc},${0.9 * fade})`;
+          ctx.shadowBlur = 14 * glow;
+        }
+        ctx.lineWidth = active ? 4 : 5.5;
+        ctx.strokeStyle = `rgba(${sc},${0.98 * fade})`;
         ctx.beginPath();
         ctx.moveTo(samples[maxI].x, samples[maxI].y);
         for (let i = maxI + 1; i < samples.length; i++) ctx.lineTo(samples[i].x, samples[i].y);
         ctx.stroke();
-      }
-      if (follow && follow.length > 1) {
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = `rgba(242,193,78,${0.35 * fade})`;
-        ctx.beginPath();
-        ctx.moveTo(follow[0].x, follow[0].y);
-        for (const p of follow) ctx.lineTo(p.x, p.y);
-        ctx.stroke();
+        if (follow && follow.length > 1) {
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = `rgba(${sc},${0.5 * fade})`;
+          ctx.beginPath();
+          ctx.moveTo(follow[0].x, follow[0].y);
+          for (const p of follow) ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
     }
 
     // The ball
     const flashOn = now - this.flash < 500;
-    const br = 13;
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    ctx.beginPath();
-    ctx.ellipse(g.ballX + 2, g.ballY + 3, br, br * 0.9, 0, 0, Math.PI * 2);
-    ctx.fill();
-    const bg = ctx.createRadialGradient(g.ballX - 4, g.ballY - 5, 1, g.ballX, g.ballY, br);
-    bg.addColorStop(0, '#ffffff');
-    bg.addColorStop(0.75, '#eceee8');
-    bg.addColorStop(1, '#b6bbb0');
-    ctx.fillStyle = bg;
-    ctx.beginPath();
-    ctx.arc(g.ballX, g.ballY, br, 0, Math.PI * 2);
-    ctx.fill();
+    const br = g.br;
+    drawGolfBall(ctx, g.ballX, g.ballY, br);
     if (this.enabled && this.phase === 'idle') {
       const pulse = (now / 1100) % 1;
       ctx.strokeStyle = flashOn ? 'rgba(255,120,100,0.9)' : `rgba(242,193,78,${0.8 * (1 - pulse)})`;
@@ -474,18 +573,18 @@ export class SwingPad {
       ctx.stroke();
     }
 
-    // Where the last swing crossed the ball.
+    // Where the last swing crossed the ball, and a burst of the strike colour.
     if (!active && this.trace?.impact) {
       const fade = clamp(1 - (now - this.trace.at - 6000) / 3000, 0.35, 1);
       const ix = this.trace.impact.x;
-      const off = Math.abs(ix - g.ballX);
-      const col = this.trace.whiff ? '255,110,90' : off <= TUNING.sweetSpot ? '127,216,143' : '242,193,78';
+      const col = this.strikeRGB();
       ctx.strokeStyle = `rgba(${col},${0.95 * fade})`;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(ix, g.ballY - 9);
-      ctx.lineTo(ix, g.ballY + 9);
+      ctx.moveTo(ix, g.ballY - br - 3);
+      ctx.lineTo(ix, g.ballY + br + 3);
       ctx.stroke();
+      this.drawBurst(now, g, col);
     }
 
     // Live power read-out while swinging
@@ -517,20 +616,20 @@ export class SwingPad {
       else if (cyc < 0.55) {
         a = 1;
         y = g.ballY + g.lmax * 0.8 * ease((cyc - 0.12) / 0.43);
-        x = g.ballX - 6 * ease((cyc - 0.12) / 0.43);
+        x = g.arcX(y);
       } else if (cyc < 0.62) {
         a = 1;
         y = g.ballY + g.lmax * 0.8;
-        x = g.ballX - 6;
+        x = g.arcX(y);
       } else if (cyc < 0.78) {
         a = 1;
         const k = (cyc - 0.62) / 0.16;
         y = g.ballY + g.lmax * 0.8 - (g.lmax * 0.8 + 50) * k * k;
-        x = g.ballX - 6 + 10 * k;
+        x = g.arcX(y);
       } else {
         a = Math.max(0, 1 - (cyc - 0.78) / 0.1);
         y = g.ballY - 50;
-        x = g.ballX + 4;
+        x = g.arcX(y);
       }
       ctx.fillStyle = `rgba(255,255,255,${0.28 * a})`;
       ctx.strokeStyle = `rgba(255,255,255,${0.6 * a})`;
@@ -544,3 +643,25 @@ export class SwingPad {
 }
 
 const ease = (t) => t * t * (3 - 2 * t);
+const easeOut = (t) => 1 - (1 - t) * (1 - t);
+
+// Strike colour: vivid green in the middle of the face → yellow → orange → red at the edge / a miss.
+const STRIKE_STOPS = [
+  [0, [40, 232, 110]],
+  [0.12, [140, 232, 80]],
+  [0.32, [250, 214, 55]],
+  [0.62, [255, 138, 36]],
+  [0.9, [255, 58, 48]],
+];
+export function strikeColor(off) {
+  if (off <= 0) return STRIKE_STOPS[0][1];
+  for (let i = 1; i < STRIKE_STOPS.length; i++) {
+    const [o1, c1] = STRIKE_STOPS[i];
+    if (off <= o1) {
+      const [o0, c0] = STRIKE_STOPS[i - 1];
+      const k = (off - o0) / (o1 - o0);
+      return c0.map((v, j) => Math.round(v + (c1[j] - v) * k));
+    }
+  }
+  return STRIKE_STOPS[STRIKE_STOPS.length - 1][1];
+}
