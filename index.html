@@ -47,13 +47,6 @@
       opacity: 0; pointer-events: none; transition: opacity 0.45s ease;
     }
     body.mode-3d #view3d { opacity: 1; pointer-events: auto; }
-    #modelNote {
-      position: fixed; z-index: 4; left: 50%; bottom: calc(var(--safe-b) + 12px); transform: translateX(-50%);
-      font-size: 11px; color: rgba(255,255,255,0.75); background: rgba(0,0,0,0.35); padding: 4px 10px; border-radius: 99px;
-      pointer-events: none; opacity: 0; transition: opacity 0.4s; white-space: nowrap;
-    }
-    body.mode-3d.standin #modelNote { opacity: 1; }
-    @media (max-width: 700px) { #modelNote { bottom: auto; top: calc(var(--safe-t) + 134px); } }
 
     .card {
       background: var(--panel);
@@ -83,6 +76,10 @@
     #wind small { font-size: 11px; color: var(--muted); margin-left: 2px; }
     .icon-btn { width: 44px; height: 44px; display: grid; place-items: center; }
     .icon-btn svg { width: 20px; height: 20px; }
+    #soundBtn .snd-off { display: none; }
+    #soundBtn.muted .snd-off { display: inline; }
+    #soundBtn.muted .snd-on { display: none; }
+    #soundBtn.muted svg { opacity: 0.7; }
     .icon-btn.on { background: rgba(226, 180, 86, 0.25); border-color: rgba(226, 180, 86, 0.6); }
 
     /* Bottom left: spin + club */
@@ -262,7 +259,6 @@
 <body>
   <canvas id="world"></canvas>
   <canvas id="view3d"></canvas>
-  <div id="modelNote">Stand-in golfer · realistic model coming</div>
 
   <div id="holeCard" class="hud card">
     <div id="holeEyebrow" class="eyebrow">Hole 1 of 3</div>
@@ -284,6 +280,13 @@
     </div>
     <button id="menuBtn" class="card icon-btn" title="Menu" aria-label="Menu">
       <svg viewBox="0 0 24 24" fill="none" stroke="#f3ecdb" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <button id="soundBtn" class="card icon-btn" title="Sound on/off" aria-label="Sound on" aria-pressed="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#f3ecdb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M11 5 6 9H3v6h3l5 4V5z" fill="#f3ecdb" fill-opacity="0.15"/>
+        <path class="snd-on" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>
+        <path class="snd-off" d="m16 9 6 6M22 9l-6 6"/>
+      </svg>
     </button>
     <button id="mapBtn" class="card icon-btn" title="Whole hole view">
       <svg viewBox="0 0 24 24" fill="none" stroke="#f3ecdb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>

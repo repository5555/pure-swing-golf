@@ -62,7 +62,7 @@ export function showReport(r, clubName, launch) {
   const pathTxt = Math.abs(r.path) < 0.8 ? 'Square' : `${Math.abs(r.path).toFixed(1)}° ${r.path > 0 ? 'in-out' : 'out-in'}`;
   const faceTxt = Math.abs(r.face) < 0.8 ? 'Square' : `${Math.abs(r.face).toFixed(1)}° ${r.face < 0 ? 'closed' : 'open'}`;
   const paceTxt = r.paceScore >= 0.85 && Math.abs(r.paceLn) < 0.25 ? 'Smooth' : r.paceLn > 0 ? 'Rushed' : 'Slow';
-  const shapeTxt = r.putter ? r.shape : `${r.contactLabel === 'Pure' || r.contactLabel === 'Solid' ? '' : r.contactLabel + ' '}${r.shape}`;
+  const shapeTxt = r.putter || r.shank ? r.shape : `${r.contactLabel === 'Pure' || r.contactLabel === 'Solid' ? '' : r.contactLabel + ' '}${r.shape}`;
   $('repShape').textContent = shapeTxt;
   const c = $('repContact');
   c.textContent = r.contactLabel;

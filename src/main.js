@@ -11,7 +11,6 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('world');
 const renderer = new Renderer(canvas);
 const shotView = new ShotView($('view3d'));
-document.body.classList.toggle('standin', !shotView.golfer.isModel);
 
 const G = {
   state: 'title',
@@ -605,6 +604,32 @@ $('mapBtn').addEventListener('click', () => {
     setView(G.view === '3d' ? 'map' : '3d');
   }
   $('mapBtn').classList.toggle('on', G.view === 'map');
+});
+
+// Sound on/off (remembered on this device).
+const SOUND_KEY = 'pureSwing.muted';
+function applySound(m) {
+  sfx.setMuted(m);
+  $('soundBtn').classList.toggle('muted', m);
+  $('soundBtn').setAttribute('aria-pressed', String(!m));
+  $('soundBtn').setAttribute('aria-label', m ? 'Sound off' : 'Sound on');
+}
+let startMuted = false;
+try {
+  startMuted = localStorage.getItem(SOUND_KEY) === '1';
+} catch {
+  /* storage blocked */
+}
+applySound(startMuted);
+$('soundBtn').addEventListener('click', () => {
+  sfx.initAudio();
+  const m = !sfx.isMuted();
+  applySound(m);
+  try {
+    localStorage.setItem(SOUND_KEY, m ? '1' : '0');
+  } catch {
+    /* storage blocked */
+  }
 });
 
 // Aim in the 3D view: drag sideways to turn.

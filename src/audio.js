@@ -8,6 +8,15 @@ let white = null;
 let brown = null;
 let roll = null;
 let amb = null;
+let muted = false;
+const VOLUME = 0.9;
+
+/** Sound on/off. Remembered by the caller; safe to call before audio starts. */
+export function setMuted(m) {
+  muted = !!m;
+  if (master) master.gain.setTargetAtTime(muted ? 0 : VOLUME, ac.currentTime, 0.03);
+}
+export const isMuted = () => muted;
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -22,7 +31,7 @@ export function initAudio() {
       comp.attack.value = 0.002;
       comp.release.value = 0.15;
       master = ac.createGain();
-      master.gain.value = 0.9;
+      master.gain.value = muted ? 0 : VOLUME;
       master.connect(comp).connect(ac.destination);
       white = makeNoise(2, false);
       brown = makeNoise(4, true);

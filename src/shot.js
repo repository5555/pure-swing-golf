@@ -109,13 +109,13 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole }) {
   let sim;
   if (club.putter) {
     // Roll distance from the stroke, then the speed that rolls that far on this surface.
-    const d = powerToPutt(swing.power) * swing.paceMult * (0.9 + 0.1 * swing.contact);
+    const d = powerToPutt(swing.power) * swing.paceMult * (0.9 + 0.1 * swing.contact) * (swing.strikeMult ?? 1);
     const decel = (SURF[lie] || SURF.green).roll;
     sim = simulateShot({ ...common, speed: 0, launchDeg: 0, rollSpeed: Math.sqrt(2 * decel * d * YD) });
   } else {
     const lieM = lie === 'bunker' && club.sand ? 0.86 : LIE_CARRY[lie] ?? 1;
     const target = powerToCarry(club, swing.power) * lieM * swing.paceMult;
-    let f = speedFracFor(club, target) * swing.contactMult;
+    let f = speedFracFor(club, target) * swing.contactMult * (swing.strikeMult ?? 1);
     let launch = club.launch;
     let spinRpm = spinAt(club, f);
 
@@ -137,6 +137,15 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole }) {
         launch += 2;
         spinRpm *= 1.15;
         f *= 0.85;
+        break;
+      case 'Shank':
+        launch *= 0.65;
+        spinRpm *= 0.55;
+        break;
+      case 'Toe':
+      case 'Heel':
+        launch -= 1.5;
+        spinRpm *= 0.8;
         break;
     }
     // Spin control: backspin flies a touch higher and stops, topspin flies lower and runs.

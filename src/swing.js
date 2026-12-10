@@ -96,11 +96,20 @@ export function analyzeSwing(samples, impact, geo, putter) {
   const strikeSide = strikeOff < 0.05 ? 'Center' : strikePx < 0 ? 'Toe' : 'Heel';
   const strikeSign = strikePx < 0 ? -1 : 1;
   // Off-centre hits twist the face (toe opens it, heel shuts it) and put gear-effect curve on (toe draws, heel fades).
-  const twist = -strikeSign * strikeOff * (putter ? 2.2 : 1.6);
+  const twist = -strikeSign * strikeOff * (putter ? 3 : 2.5);
   const gear = putter ? 0 : strikeSign * strikeOff * TUNING.gearEffect;
+  // Ball speed kept: the further from the middle, the more the strike costs (edge ≈ half speed).
+  let strikeMult = 1 - 0.55 * Math.pow(strikeOff, 1.3);
+  // Heel edge = the hosel: a shank shoots off hard right, low and weak.
+  const shank = !putter && strikePx > 0 && strikeOff > 0.6;
 
-  const startDeg = 0.8 * face + 0.2 * path + twist;
-  const curveDeg = putter ? 0 : face - path + gear;
+  let startDeg = 0.8 * face + 0.2 * path + twist;
+  let curveDeg = putter ? 0 : face - path + gear;
+  if (shank) {
+    startDeg = 32 + 22 * ((strikeOff - 0.6) / 0.4) + gauss() * 4;
+    curveDeg = 2 + gauss() * 2;
+    strikeMult = Math.min(strikeMult, 0.5);
+  }
 
   let contact = clamp(tempoScore * 0.38 + straightScore * 0.32 + paceScore * 0.3 - overswing * 3, 0, 1);
   contact *= 1 - 0.38 * strikeOff * strikeOff;
@@ -110,8 +119,9 @@ export function analyzeSwing(samples, impact, geo, putter) {
   else if (contact >= 0.72) contactLabel = 'Solid';
   else if (contact >= 0.45) contactLabel = quick ? 'Thin' : 'Heavy';
   else contactLabel = quick ? 'Topped' : 'Chunked';
-  if (contactLabel === 'Pure' && strikeOff >= 0.25) contactLabel = 'Solid'; // pure needs the middle of the face
+  if (contactLabel === 'Pure' && strikeOff >= 0.15) contactLabel = 'Solid'; // pure needs the middle of the face
   if (strikeOff > 0.55 && contact >= 0.45) contactLabel = strikeSide; // 'Toe' / 'Heel'
+  if (shank) contactLabel = 'Shank';
   if (putter && contact < 0.72) contactLabel = strikeOff > 0.55 ? strikeSide : 'Mis-hit';
   const contactMult = contact >= 0.9 ? 1 : 0.7 + 0.3 * (contact / 0.9);
   const paceMult = paceLn < 0 ? clamp(1 + paceLn * 0.35, 0.7, 1) : 1 + Math.min(0.04, paceLn * 0.08);
@@ -143,6 +153,8 @@ export function analyzeSwing(samples, impact, geo, putter) {
     strikePx,
     strikeOff,
     strikeSide,
+    strikeMult,
+    shank,
   };
   result.shape = shapeName(result);
   result.tip = tipFor(result);
@@ -150,6 +162,7 @@ export function analyzeSwing(samples, impact, geo, putter) {
 }
 
 function shapeName(r) {
+  if (r.shank) return 'Shank';
   if (r.putter) {
     if (r.startDeg < -1) return 'Pulled';
     if (r.startDeg > 1) return 'Pushed';
@@ -166,6 +179,7 @@ function shapeName(r) {
 }
 
 function tipFor(r) {
+  if (r.shank) return 'Shank! You came through the heel of the club (the hosel) — it shoots off to the right. Swing back up through the middle of the ball.';
   if (r.overswing > 0.03) return 'Overswing — the extra length cost you control. Stop at the 100% line.';
   if (r.tempoScore < 0.8 && Math.log(r.tempo / r.idealTempo) < 0)
     return `Backswing was rushed (${r.tempo.toFixed(1)}:1). Take it back slower — aim for about ${r.idealTempo}:1.`;
