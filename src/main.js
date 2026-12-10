@@ -163,6 +163,13 @@ function prepareShot() {
   G.trail = [];
   G.ball.z = 0;
   G.lie = lieAt(G.hole, G.ball.x, G.ball.y);
+  if (G.shotChoice) {
+    G.shotChoice = null;
+    G.loftAdj = 0;
+    G.stance = 0;
+    G.spin = 0;
+    hud.setSpin(0);
+  }
   if (G.mode === 'range') {
     // Keep whatever club and aim the player was using.
     if (G.rangeFresh) {
@@ -183,6 +190,36 @@ function prepareShot() {
   frameShot();
   shotView.placeBall(G);
   setView(G.overview ? 'map' : '3d');
+}
+
+/**
+ * Quick shots: one tap sets loft, stance and spin for a type of shot.
+ * loft is a function of the club (its own adjustment range), stance + = closed (draw), spin − = back.
+ */
+const SHOTS = [
+  { id: 'stock', name: 'Stock', note: 'Normal Shot', loft: () => 0, stance: 0, spin: 0 },
+  { id: 'draw', name: 'Draw', note: 'Curves Left', loft: () => 0, stance: 6, spin: 0 },
+  { id: 'fade', name: 'Fade', note: 'Curves Right', loft: () => 0, stance: -6, spin: 0 },
+  { id: 'high', name: 'High', note: 'Up and Soft', clubs: ['DR', '3W', '5I', '7I', '9I'], loft: (c) => Math.min(4, c.maxAdj), stance: 0, spin: -0.2 },
+  { id: 'stinger', name: 'Stinger', note: 'Low, Runs Out', clubs: ['DR', '3W', '5I'], loft: (c) => c.minAdj, stance: 0, spin: 0.3 },
+  { id: 'punch', name: 'Punch', note: 'Under the Wind', clubs: ['5I', '7I', '9I', 'PW'], loft: () => -5, stance: 0, spin: 0 },
+  { id: 'flop', name: 'Flop', note: 'Sky High, Stops', clubs: ['PW', 'SW'], loft: (c) => c.maxAdj, stance: 0, spin: -0.4 },
+  { id: 'check', name: 'Check', note: 'One Hop and Stop', clubs: ['9I', 'PW', 'SW'], loft: () => 2, stance: 0, spin: -0.85 },
+  { id: 'bump', name: 'Bump & Run', note: 'Low Chip, Rolls', clubs: ['9I', 'PW', 'SW'], loft: (c) => c.minAdj, stance: 0, spin: 0.5 },
+];
+const shotsFor = (club) => (club.putter ? [] : SHOTS.filter((p) => !p.clubs || p.clubs.includes(club.id)));
+const shotLoft = (p, club) => clamp(p.loft(club), club.minAdj ?? 0, club.maxAdj ?? 0);
+/** The quick shot the current set-up matches, or null (a custom set-up). */
+function matchShot() {
+  return shotsFor(G.club).find((p) => shotLoft(p, G.club) === G.loftAdj && p.stance === G.stance && Math.abs(p.spin - G.spin) < 0.01) || null;
+}
+function applyShot(p) {
+  G.loftAdj = shotLoft(p, G.club);
+  G.stance = p.stance;
+  G.spin = p.spin;
+  G.shotChoice = p.id === 'stock' ? null : p.id;
+  hud.setSpin(G.spin);
+  updateSetup();
 }
 
 function takeShot(r) {
@@ -212,6 +249,7 @@ function takeShot(r) {
   G.trail = [{ x: G.ball.x, y: G.ball.y }];
   G.showSlope = G.club.putter;
   pad.setEnabled(false);
+  closeShotMenu();
   hud.showReport(r, `${G.mode === 'range' ? 'Ball' : 'Shot'} ${G.strokes} · ${G.club.name}`, G.shot.launch, G.shot, G.club);
   hud.setMulligan(G.mode !== 'range');
   updateStatus();
@@ -467,9 +505,20 @@ function pickClub() {
 
 function setClub(i) {
   const idx = (i + CLUBS.length) % CLUBS.length;
-  if (G.club !== CLUBS[idx]) G.loftAdj = 0; // each club starts at its own loft
+  const changed = G.club !== CLUBS[idx];
+  if (changed) G.loftAdj = 0; // each club starts at its own loft
   G.clubIdx = idx;
   G.club = CLUBS[G.clubIdx];
+  if (changed && G.shotChoice) {
+    const p = shotsFor(G.club).find((q) => q.id === G.shotChoice);
+    if (p) G.loftAdj = shotLoft(p, G.club);
+    else {
+      G.shotChoice = null;
+      G.stance = 0;
+      G.spin = 0;
+      hud.setSpin(0);
+    }
+  }
   updateSetup();
   pad.isPutter = !!G.club.putter;
   shotView.setClub(G.club);
@@ -806,6 +855,7 @@ $('mulligan').addEventListener('click', mulligan);
 // Set-up: drag the club face for loft, the feet for stance. Double-tap either to reset.
 function updateSetup() {
   hud.setSetup(G.club, G.loftAdj, G.stance);
+  updateShotBtn();
   shotView.golfer.setStance(G.club.putter ? 0 : G.stance);
   $('setup').classList.toggle('disabled', !!G.club.putter);
 }
@@ -871,6 +921,7 @@ const setSpinFrom = (e) => {
   G.spin = clamp(-(e.clientY - (r.top + r.height / 2)) / (r.height * 0.36), -1, 1);
   if (Math.abs(G.spin) < 0.08) G.spin = 0;
   hud.setSpin(G.spin);
+  updateShotBtn();
 };
 spinBall.addEventListener('pointerdown', (e) => {
   spinPointer = e.pointerId;
@@ -882,6 +933,46 @@ spinBall.addEventListener('pointerup', () => (spinPointer = null));
 spinBall.addEventListener('dblclick', () => {
   G.spin = 0;
   hud.setSpin(0);
+  updateShotBtn();
+});
+
+// Quick shot menu.
+function updateShotBtn() {
+  const m = matchShot();
+  if (!m || m.id !== G.shotChoice) G.shotChoice = null; // edited by hand: no longer a one-shot preset
+  $('shotName').textContent = m ? m.name : 'Custom';
+  $('shotBtn').classList.toggle('disabled', !!G.club.putter);
+}
+function closeShotMenu() {
+  $('shotMenu').classList.add('hidden');
+  $('shotBtn').setAttribute('aria-expanded', 'false');
+}
+function openShotMenu() {
+  const menu = $('shotMenu');
+  const cur = matchShot();
+  menu.innerHTML = '';
+  for (const p of shotsFor(G.club)) {
+    const b = document.createElement('button');
+    b.className = 'shot-opt' + (cur === p ? ' on' : '');
+    b.setAttribute('role', 'menuitemradio');
+    b.setAttribute('aria-checked', String(cur === p));
+    b.innerHTML = `<b>${p.name}</b><small>${p.note}</small>`;
+    b.addEventListener('click', () => {
+      applyShot(p);
+      closeShotMenu();
+    });
+    menu.append(b);
+  }
+  menu.classList.remove('hidden');
+  $('shotBtn').setAttribute('aria-expanded', 'true');
+}
+$('shotBtn').addEventListener('click', () => {
+  if (G.state !== 'aim' || G.club.putter) return;
+  if ($('shotMenu').classList.contains('hidden')) openShotMenu();
+  else closeShotMenu();
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!$('shotMenu').classList.contains('hidden') && !e.target.closest('#shotMenu, #shotBtn')) closeShotMenu();
 });
 hud.setSpin(0);
 
@@ -973,3 +1064,6 @@ setView('3d');
 
 // Handy for tuning from the browser console.
 window.__golf = { G, pad, startHole, shotView, prepareShot, takeShot };
+
+// The title framing depends on the menu height, which settles once the fonts arrive.
+document.fonts?.ready.then(() => shotView.applyOffset());

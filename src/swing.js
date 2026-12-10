@@ -42,8 +42,8 @@ export const TUNING = {
  * close to right still produces the shot you meant. Hard is the game as originally tuned.
  */
 export const LEVELS = {
-  easy: { tol: 2.6, sweet: 2.2, reach: 1.5, aim: 0.28, luck: 0.25, shank: 2, miss: 0.4, over: 0.3 },
-  medium: { tol: 1.6, sweet: 1.5, reach: 1.2, aim: 0.62, luck: 0.55, shank: 0.8, miss: 0.7, over: 0.65 },
+  easy: { tol: 2.6, sweet: 2.2, reach: 2.3, aim: 0.28, luck: 0.25, shank: 2, miss: 0.4, over: 0.3 },
+  medium: { tol: 1.6, sweet: 1.5, reach: 1.35, aim: 0.62, luck: 0.55, shank: 0.8, miss: 0.7, over: 0.65 },
   hard: { tol: 1, sweet: 1, reach: 1, aim: 1, luck: 1, shank: 0.6, miss: 1, over: 1 },
 };
 const BASE = { ...TUNING };

@@ -11,6 +11,7 @@ import { paintGround } from './render.js';
 import { mulberry32, distToPolyline } from './util.js';
 import { dimpleBumpCanvas } from './ballart.js';
 import { buildTerrain, WATER_LEVEL, fbm } from './terrain.js';
+import { shotLanding } from './shot.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const BALL_R = 0.0234; // a real ball: 1.68 in
@@ -415,7 +416,13 @@ export class ShotView {
     const pad = document.getElementById('pad');
     if (this._title) {
       // Portrait: lift the golfer above the title. Wide: push the golfer right of the menu.
-      if (h > w) this.camera.setViewOffset(w, h, 0, h * 0.16, w, h);
+      if (h > w) {
+        // centre the golfer in the space above the menu
+        const menu = document.querySelector('#title .menu-main');
+        const free = menu ? menu.getBoundingClientRect().top : h * 0.5;
+        const centre = Math.max(70, free * 0.56);
+        this.camera.setViewOffset(w, h, 0, h * 0.5 - centre, w, h);
+      }
       else this.camera.setViewOffset(w, h, -w * 0.2, 0, w, h);
     } else if (w < 700 && pad) {
       const visibleCentre = pad.getBoundingClientRect().left / 2;
@@ -850,8 +857,27 @@ export class ShotView {
     let ballY = resting ? lift + BALL_R : Math.max(BALL_R, b.z + BALL_R);
     if (G.state === 'holed' || G.state === 'done') ballY = BALL_R + (G.cupDrop || 0);
     const sunk = ballY < -BALL_R * 0.2;
-    const groundY = this.hAt(b.x, b.y);
-    ballY += groundY;
+    let groundY = this.hAt(b.x, b.y);
+    // In the air, measure the ball's height from a smooth line between the ground it was struck
+    // from and the ground it comes down on, not from every hill and hollow it passes over.
+    const sh = G.shot;
+    const inAir = G.state === 'moving' && sh && sh.phase === 'flight' && !G.club.putter;
+    if (inAir) {
+      if (this.flightBase?.shot !== sh) {
+        const end = shotLanding(sh);
+        const x0 = sh.sim.x[0];
+        const y0 = sh.sim.y[0];
+        const h1 = Math.max(this.hAt(end.x, end.y), WATER_LEVEL);
+        this.flightBase = { shot: sh, x0, y0, h0: this.hAt(x0, y0), h1, dx: end.x - x0, dy: end.y - y0 };
+      }
+      const f = this.flightBase;
+      const L2 = f.dx * f.dx + f.dy * f.dy;
+      const k = L2 > 1e-6 ? clamp01(((b.x - f.x0) * f.dx + (b.y - f.y0) * f.dy) / L2) : 1;
+      ballY += f.h0 + (f.h1 - f.h0) * k;
+      ballY = Math.max(ballY, groundY + BALL_R); // never through a hill
+    } else {
+      ballY += groundY;
+    }
     const bm = this.ball.material;
     if (bm.stencilWrite !== sunk) {
       Object.assign(bm, sunk ? inCup : { depthTest: true, depthWrite: true, stencilWrite: false });
@@ -974,8 +1000,9 @@ export class ShotView {
       this.titleT = (this.titleT || 0) + dt;
       // Low, behind and to the ball side, looking past the golfer down the hole; swings slowly to and fro.
       const a = -1.15 + Math.sin(this.titleT * 0.09) * 0.35;
+      const R = window.innerHeight > window.innerWidth ? 6.4 : 4.6; // further back on a phone, so the golfer fits above the menu
       const ctr = base.clone().addScaledVector(D, -this.golfer.standOff).addScaledVector(UP, 0.95);
-      pos = ctr.clone().addScaledVector(D, Math.cos(a) * 4.6).addScaledVector(F, Math.sin(a) * 4.6).addScaledVector(UP, -0.4);
+      pos = ctr.clone().addScaledVector(D, Math.cos(a) * R).addScaledVector(F, Math.sin(a) * R).addScaledVector(UP, -0.4);
       look = ctr.clone().addScaledVector(F, 2.5).addScaledVector(UP, -0.05);
     }
     // never let the camera end up inside a hill

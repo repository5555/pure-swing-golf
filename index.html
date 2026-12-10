@@ -14,21 +14,21 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./src/audio.js": "./src/audio.js?v=mxi7ace5",
-        "./src/ballart.js": "./src/ballart.js?v=mxi7ace5",
-        "./src/clubart.js": "./src/clubart.js?v=mxi7ace5",
-        "./src/course.js": "./src/course.js?v=mxi7ace5",
-        "./src/golfer.js": "./src/golfer.js?v=mxi7ace5",
-        "./src/hud.js": "./src/hud.js?v=mxi7ace5",
-        "./src/main.js": "./src/main.js?v=mxi7ace5",
-        "./src/physics.js": "./src/physics.js?v=mxi7ace5",
-        "./src/render.js": "./src/render.js?v=mxi7ace5",
-        "./src/shot.js": "./src/shot.js?v=mxi7ace5",
-        "./src/swing.js": "./src/swing.js?v=mxi7ace5",
-        "./src/terrain.js": "./src/terrain.js?v=mxi7ace5",
-        "./src/tutorial.js": "./src/tutorial.js?v=mxi7ace5",
-        "./src/util.js": "./src/util.js?v=mxi7ace5",
-        "./src/view3d.js": "./src/view3d.js?v=mxi7ace5"
+        "./src/audio.js": "./src/audio.js?v=mxi7qjfr",
+        "./src/ballart.js": "./src/ballart.js?v=mxi7qjfr",
+        "./src/clubart.js": "./src/clubart.js?v=mxi7qjfr",
+        "./src/course.js": "./src/course.js?v=mxi7qjfr",
+        "./src/golfer.js": "./src/golfer.js?v=mxi7qjfr",
+        "./src/hud.js": "./src/hud.js?v=mxi7qjfr",
+        "./src/main.js": "./src/main.js?v=mxi7qjfr",
+        "./src/physics.js": "./src/physics.js?v=mxi7qjfr",
+        "./src/render.js": "./src/render.js?v=mxi7qjfr",
+        "./src/shot.js": "./src/shot.js?v=mxi7qjfr",
+        "./src/swing.js": "./src/swing.js?v=mxi7qjfr",
+        "./src/terrain.js": "./src/terrain.js?v=mxi7qjfr",
+        "./src/tutorial.js": "./src/tutorial.js?v=mxi7qjfr",
+        "./src/util.js": "./src/util.js?v=mxi7qjfr",
+        "./src/view3d.js": "./src/view3d.js?v=mxi7qjfr"
       }
     }
   </script>
@@ -128,7 +128,20 @@
     #bottomLeft { left: calc(var(--safe-l) + 12px); bottom: calc(var(--safe-b) + 12px); display: flex; flex-direction: column; gap: 8px; align-items: stretch;
       width: min(236px, calc(100vw - clamp(132px, 37vw, 190px) - 34px - var(--safe-l) - var(--safe-r))); }
     #clubInfo { flex: 1; }
-    #club { padding: 4px 6px 6px; }
+    #club { padding: 4px 6px 6px; position: relative; }
+    #club #shotBtn { display: flex; align-items: center; gap: 8px; width: 100%; height: auto; padding: 6px 6px 5px 8px; margin-top: 2px; border-top: 1px solid var(--line); border-radius: 0; font-size: inherit; color: var(--cream); }
+    #shotBtn span { font: 600 11.5px/1 var(--cond); color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+    #shotBtn b { flex: 1; text-align: left; font: italic 700 16px/1 var(--cond); text-transform: uppercase; color: var(--flag); letter-spacing: 0.02em; }
+    #shotBtn svg { width: 15px; height: 15px; color: var(--muted); }
+    #shotBtn[aria-expanded="true"] svg { transform: rotate(180deg); }
+    #shotBtn.disabled { opacity: 0.3; pointer-events: none; }
+    #shotMenu { background: #102018; position: absolute; left: -1px; right: -1px; bottom: calc(100% + 8px); display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 6px; z-index: 6; box-shadow: 0 10px 30px rgba(0,0,0,0.35); }
+    #shotMenu.hidden { display: none; }
+    #shotMenu .shot-opt { width: auto; height: auto; text-align: left; padding: 8px 8px 7px; border-radius: 6px; background: rgba(255,255,255,0.05); color: var(--cream); font-size: inherit; }
+    #shotMenu .shot-opt:active { background: rgba(255,255,255,0.12); }
+    #shotMenu .shot-opt.on { background: var(--flag); color: #111a14; }
+    #shotMenu .shot-opt b { display: block; font: italic 700 16px/1 var(--cond); text-transform: uppercase; }
+    #shotMenu .shot-opt small { display: block; font: 500 11.5px/1.15 var(--cond); opacity: 0.7; margin-top: 3px; white-space: nowrap; }
     .club-row { display: flex; align-items: center; gap: 2px; }
     #setup { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; border-top: 1px solid var(--line); padding-top: 5px; margin-top: 3px; transition: opacity 0.2s; }
     #setup.disabled { opacity: 0.3; pointer-events: none; }
@@ -307,14 +320,20 @@
       position: absolute; left: calc(24px + var(--safe-l)); right: calc(24px + var(--safe-r)); bottom: calc(20px + var(--safe-b));
       max-width: 420px; max-height: calc(100% - 70px - var(--safe-t)); overflow-y: auto;
     }
-    .wordmark { font-family: var(--cond); font-weight: 800; font-style: italic; text-transform: uppercase; line-height: 0.8; font-size: clamp(62px, 19vw, 112px); letter-spacing: -0.015em; color: var(--cream); text-shadow: 0 2px 24px rgba(0,0,0,0.35); }
+    .wordmark { font-family: var(--cond); font-weight: 800; font-style: italic; text-transform: uppercase; line-height: 0.8; font-size: clamp(44px, min(19vw, 10vh), 112px); font-size: clamp(44px, min(19vw, 10dvh), 112px); letter-spacing: -0.015em; color: var(--cream); text-shadow: 0 2px 24px rgba(0,0,0,0.35); }
     .wordmark span { display: block; }
     .wordmark span + span { color: transparent; -webkit-text-stroke: 2px var(--cream); }
     .wordmark em { display: flex; align-items: center; gap: 12px; font-style: italic; font-weight: 700; font-size: 0.24em; letter-spacing: 0.55em; color: var(--flag); margin-top: 0.45em; }
     .wordmark em::before { content: ''; width: 1.6em; height: 3px; background: var(--flag); }
     .tagline { font: 500 16px/1.3 var(--cond); color: rgba(244,241,234,0.78); margin-top: 14px; letter-spacing: 0.05em; }
     .tagline b { color: var(--cream); font-weight: 700; }
-    .menu-list { margin-top: 20px; display: flex; flex-direction: column; }
+    .menu-list { margin-top: 10px; display: flex; flex-direction: column; }
+    .menu-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+    .menu-row .menu-item { border: 1px solid rgba(244,241,234,0.22); border-radius: 3px; padding: 10px 8px 9px 11px; background: rgba(5,12,9,0.35); }
+    .menu-row .menu-item:hover { padding-left: 11px; background: rgba(244,241,234,0.08); }
+    .menu-row .menu-item b { font-size: 17px; white-space: nowrap; }
+    .menu-row .menu-item small { font-size: 12.5px; white-space: nowrap; }
+    #resumeBtn { margin-bottom: 8px; }
     .menu-play {
       display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: left;
       background: var(--flag); color: #111a14; padding: 13px 16px 13px 18px; border-radius: 3px;
@@ -335,7 +354,7 @@
     .menu-item svg { width: 18px; height: 18px; flex: none; color: var(--flag); }
     .menu-item.hidden { display: none; }
     #resumeBtn b { color: var(--flag); }
-    .level { margin-top: 16px; }
+    .level { margin-top: 14px; }
     .level-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font: 600 12px/1 var(--cond); letter-spacing: 0.16em; text-transform: uppercase; color: rgba(244,241,234,0.6); }
     #levelNote { letter-spacing: 0.04em; font-weight: 500; text-transform: none; font-size: 13px; color: rgba(244,241,234,0.75); text-align: right; }
     #levelPick { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 8px; border: 1px solid rgba(244,241,234,0.25); border-radius: 3px; overflow: hidden; }
@@ -349,11 +368,12 @@
       .menu-top { left: calc(56px + var(--safe-l)); top: 30px; right: 26px; }
     }
     @media (max-height: 620px) {
-      .wordmark { font-size: clamp(48px, 14vh, 80px); }
-      .tagline { margin-top: 8px; }
-      .menu-list { margin-top: 12px; }
-      .menu-item { padding: 9px 2px 8px; }
       .menu-item small { display: none; }
+      .menu-row .menu-item { padding: 9px 8px 8px 11px; }
+      .menu-play { padding: 9px 14px 9px 16px; }
+      .menu-play b { font-size: 22px; }
+      #resumeBtn { padding: 5px 2px; margin-bottom: 4px; }
+      .menu-list { margin-top: 8px; }
       .tagline { display: none; }
       .level { margin-top: 8px; }
       .level-head { display: none; }
@@ -505,6 +525,8 @@
         <div id="clubInfo"><div id="clubName">Driver</div><div id="clubCarry">240 y carry</div></div>
         <button id="clubNext" aria-label="Next club">›</button>
       </div>
+      <button id="shotBtn" aria-haspopup="menu" aria-expanded="false"><span>Shot</span><b id="shotName">Stock</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg></button>
+      <div id="shotMenu" class="card hidden" role="menu" aria-label="Quick shots"></div>
       <div id="setup">
         <div class="ctl" id="loftCtl" title="Loft: drag up to add loft (higher, softer), down to take it off (lower, running). Double-tap to reset.">
           <canvas id="loftArt"></canvas>
@@ -533,12 +555,6 @@
     <div class="menu-main">
       <h1 class="wordmark"><span>Pure</span><span>Swing</span><em>Golf</em></h1>
       <p class="tagline"><b>Touch.</b> <b>Pull Down.</b> <b>Swing Up.</b> That’s the whole swing.</p>
-      <nav class="menu-list">
-        <button id="resumeBtn" class="menu-item hidden"><span><b>Back to the Game</b></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
-        <button id="startBtn" class="menu-play"><span><b>Play the Course</b><small>Three Holes · Par 12</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
-        <button id="rangeBtn" class="menu-item"><span><b>Driving Range</b><small>Practice With Any Club</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
-        <button id="tutorialBtn" class="menu-item"><span><b>Quick Tutorial</b><small>The Screen, the Swing and Spin in a Minute</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
-      </nav>
       <div class="level">
         <div class="level-head"><span>Difficulty</span><span id="levelNote"></span></div>
         <div id="levelPick" role="radiogroup" aria-label="Difficulty">
@@ -547,6 +563,14 @@
           <button data-level="hard" role="radio">Hard</button>
         </div>
       </div>
+      <nav class="menu-list">
+        <button id="resumeBtn" class="menu-item hidden"><span><b>Back to the Game</b></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
+        <button id="startBtn" class="menu-play"><span><b>Play the Course</b><small>Three Holes · Par 12</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
+        <div class="menu-row">
+          <button id="rangeBtn" class="menu-item"><span><b>Driving Range</b><small>Practice Any Club</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
+          <button id="tutorialBtn" class="menu-item"><span><b>Tutorial</b><small>Learn the Swing</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
+        </div>
+      </nav>
     </div>
   </div>
 
@@ -581,6 +605,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=mxi7ace5"></script>
+  <script type="module" src="src/main.js?v=mxi7qjfr"></script>
 </body>
 </html>

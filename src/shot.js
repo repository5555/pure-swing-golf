@@ -26,7 +26,7 @@ export function flightName(club, adj) {
   if (adj >= 7 && wedge) return 'Flop';
   if (adj >= 3) return 'High';
   if (adj > 0) return 'A Touch Higher';
-  if (adj <= -4) return wedge || club.id === '9I' || club.id === '7I' ? 'Knockdown' : 'Stinger';
+  if (adj <= -4 || adj <= club.minAdj) return wedge || club.id === '9I' || club.id === '7I' ? 'Knockdown' : 'Stinger';
   if (adj <= -2) return 'Low';
   return 'A Touch Lower';
 }
