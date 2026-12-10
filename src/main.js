@@ -6,6 +6,7 @@ import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { clamp, lerp, dist, fwd, headingTo, rad } from './util.js';
 import { ShotView } from './view3d.js';
+import { Tutorial } from './tutorial.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('world');
@@ -683,6 +684,24 @@ $('startBtn').addEventListener('click', () => {
   G.scores = [];
   startHole(0);
 });
+// Quick tutorial: shown the first time the game is opened, and from the title screen.
+const TUT_KEY = 'pureSwing.tutorialSeen';
+const tutorial = new Tutorial(() => {
+  try {
+    localStorage.setItem(TUT_KEY, '1');
+  } catch {
+    /* storage blocked */
+  }
+});
+$('tutorialBtn').addEventListener('click', () => tutorial.show());
+let seenTutorial = false;
+try {
+  seenTutorial = localStorage.getItem(TUT_KEY) === '1';
+} catch {
+  /* storage blocked */
+}
+if (!seenTutorial) tutorial.show();
+
 $('rangeBtn').addEventListener('click', () => {
   sfx.initAudio();
   startRange();
@@ -726,6 +745,7 @@ prepareClubs();
 // Show the first hole behind the title screen.
 G.hole = buildHole(0);
 renderer.setHole(G.hole);
+hud.setHole(G.hole, HOLES.length);
 G.ball = { x: G.hole.tee.x, y: G.hole.tee.y - 1, z: 0 };
 fitCamera([[0, 0], [G.hole.bounds.w, G.hole.bounds.h]], 0);
 G.cam = { ...G.camTarget };
