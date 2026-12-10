@@ -13,7 +13,22 @@
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "./src/audio.js": "./src/audio.js?v=mxi7ace5",
+        "./src/ballart.js": "./src/ballart.js?v=mxi7ace5",
+        "./src/clubart.js": "./src/clubart.js?v=mxi7ace5",
+        "./src/course.js": "./src/course.js?v=mxi7ace5",
+        "./src/golfer.js": "./src/golfer.js?v=mxi7ace5",
+        "./src/hud.js": "./src/hud.js?v=mxi7ace5",
+        "./src/main.js": "./src/main.js?v=mxi7ace5",
+        "./src/physics.js": "./src/physics.js?v=mxi7ace5",
+        "./src/render.js": "./src/render.js?v=mxi7ace5",
+        "./src/shot.js": "./src/shot.js?v=mxi7ace5",
+        "./src/swing.js": "./src/swing.js?v=mxi7ace5",
+        "./src/terrain.js": "./src/terrain.js?v=mxi7ace5",
+        "./src/tutorial.js": "./src/tutorial.js?v=mxi7ace5",
+        "./src/util.js": "./src/util.js?v=mxi7ace5",
+        "./src/view3d.js": "./src/view3d.js?v=mxi7ace5"
       }
     }
   </script>
@@ -320,6 +335,14 @@
     .menu-item svg { width: 18px; height: 18px; flex: none; color: var(--flag); }
     .menu-item.hidden { display: none; }
     #resumeBtn b { color: var(--flag); }
+    .level { margin-top: 16px; }
+    .level-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font: 600 12px/1 var(--cond); letter-spacing: 0.16em; text-transform: uppercase; color: rgba(244,241,234,0.6); }
+    #levelNote { letter-spacing: 0.04em; font-weight: 500; text-transform: none; font-size: 13px; color: rgba(244,241,234,0.75); text-align: right; }
+    #levelPick { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 8px; border: 1px solid rgba(244,241,234,0.25); border-radius: 3px; overflow: hidden; }
+    #levelPick button { padding: 10px 0 9px; font: italic 700 17px/1 var(--cond); text-transform: uppercase; letter-spacing: 0.04em; color: rgba(244,241,234,0.75); transition: background 0.12s, color 0.12s; }
+    #levelPick button + button { border-left: 1px solid rgba(244,241,234,0.25); }
+    #levelPick button:hover { background: rgba(244,241,234,0.08); }
+    #levelPick button.on { background: var(--cream); color: #111a14; }
     @media (min-width: 760px) {
       #title.menu-screen { background: linear-gradient(90deg, rgba(5,12,9,0.94) 0%, rgba(5,12,9,0.8) 30%, rgba(5,12,9,0.2) 55%, rgba(5,12,9,0) 70%); }
       .menu-main { left: calc(56px + var(--safe-l)); bottom: 48px; }
@@ -331,6 +354,11 @@
       .menu-list { margin-top: 12px; }
       .menu-item { padding: 9px 2px 8px; }
       .menu-item small { display: none; }
+      .tagline { display: none; }
+      .level { margin-top: 8px; }
+      .level-head { display: none; }
+      #levelPick { margin-top: 0; }
+      #levelPick button { padding: 8px 0 7px; font-size: 15px; }
     }
     /* Tutorial */
     #tutorial { z-index: 25; }
@@ -511,6 +539,14 @@
         <button id="rangeBtn" class="menu-item"><span><b>Driving Range</b><small>Practice With Any Club</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         <button id="tutorialBtn" class="menu-item"><span><b>Quick Tutorial</b><small>The Screen, the Swing and Spin in a Minute</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
       </nav>
+      <div class="level">
+        <div class="level-head"><span>Difficulty</span><span id="levelNote"></span></div>
+        <div id="levelPick" role="radiogroup" aria-label="Difficulty">
+          <button data-level="easy" role="radio">Easy</button>
+          <button data-level="medium" role="radio">Medium</button>
+          <button data-level="hard" role="radio">Hard</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -545,6 +581,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js"></script>
+  <script type="module" src="src/main.js?v=mxi7ace5"></script>
 </body>
 </html>

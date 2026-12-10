@@ -1,7 +1,6 @@
 import { HOLES, buildHole, buildRange, surfaceAt, lieAt, LIE_NAMES } from './course.js';
 import { Renderer } from './render.js';
-import { SwingPad } from './swing.js';
-import { shapeName } from './swing.js';
+import { SwingPad, shapeName, setDifficulty, TUNING } from './swing.js';
 import { CLUBS, flightName, createShot, advance, shotLanding, prepareClubs, expectedCarry, powerToCarry, powerToPutt, PUTT_MAX } from './shot.js';
 import * as hud from './hud.js';
 import * as sfx from './audio.js';
@@ -707,6 +706,37 @@ $('mapBtn').addEventListener('click', () => {
   }
   $('mapBtn').classList.toggle('on', G.view === 'map');
 });
+
+// Difficulty (remembered on this device): how forgiving the swing is.
+const LEVEL_KEY = 'pureSwing.level';
+function applyLevel(level) {
+  setDifficulty(level);
+  for (const b of document.querySelectorAll('#levelPick button')) {
+    const on = b.dataset.level === TUNING.level;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+  }
+  const note = { easy: 'Very Forgiving — Close Is Good Enough', medium: 'Some Help on Mis-hits', hard: 'Every Fault Counts' };
+  $('levelNote').textContent = note[TUNING.level];
+
+}
+let startLevel = 'medium';
+try {
+  startLevel = localStorage.getItem(LEVEL_KEY) || 'medium';
+} catch {
+  /* storage blocked */
+}
+applyLevel(startLevel);
+for (const b of document.querySelectorAll('#levelPick button')) {
+  b.addEventListener('click', () => {
+    applyLevel(b.dataset.level);
+    try {
+      localStorage.setItem(LEVEL_KEY, TUNING.level);
+    } catch {
+      /* storage blocked */
+    }
+  });
+}
 
 // Sound on/off (remembered on this device).
 const SOUND_KEY = 'pureSwing.muted';

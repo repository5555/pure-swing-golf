@@ -27,7 +27,43 @@ export const TUNING = {
   sweetSpot: 7.5, // px either side of the ball's centre that still counts as a centre strike
   strikeRadius: 26, // px: pass further from the centre than this and you miss the ball completely
   gearEffect: 3.5, // degrees of curve from a toe/heel strike (toe draws, heel fades)
+  // Set by setDifficulty() — Hard is the values above with these all at 1.
+  level: 'hard',
+  spanScale: 1, // how gently scores fall away once outside tolerance
+  aim: 1, // how much swing faults turn into a crooked path / face
+  luck: 1, // random face scatter
+  shankAt: 0.6, // strike offset (0 middle … 1 edge) that shanks
+  missPenalty: 1, // distance lost from poor contact, off-centre strikes and a slow downswing
+  overswingPenalty: 1,
 };
+
+/**
+ * Difficulty: Easy and Medium widen every tolerance and soften every penalty, so a swing that is
+ * close to right still produces the shot you meant. Hard is the game as originally tuned.
+ */
+export const LEVELS = {
+  easy: { tol: 2.6, sweet: 2.2, reach: 1.5, aim: 0.28, luck: 0.25, shank: 2, miss: 0.4, over: 0.3 },
+  medium: { tol: 1.6, sweet: 1.5, reach: 1.2, aim: 0.62, luck: 0.55, shank: 0.8, miss: 0.7, over: 0.65 },
+  hard: { tol: 1, sweet: 1, reach: 1, aim: 1, luck: 1, shank: 0.6, miss: 1, over: 1 },
+};
+const BASE = { ...TUNING };
+export function setDifficulty(level) {
+  const L = LEVELS[level] ? LEVELS[level] : LEVELS.medium;
+  Object.assign(TUNING, BASE, {
+    level: LEVELS[level] ? level : 'medium',
+    tempoTolerance: BASE.tempoTolerance * L.tol,
+    paceTolerance: BASE.paceTolerance * L.tol,
+    straightTolerance: BASE.straightTolerance * L.tol,
+    spanScale: L.tol,
+    sweetSpot: BASE.sweetSpot * L.sweet,
+    strikeRadius: BASE.strikeRadius * L.reach,
+    aim: L.aim,
+    luck: L.luck,
+    shankAt: L.shank,
+    missPenalty: L.miss,
+    overswingPenalty: L.over,
+  });
+}
 
 const score = (err, tol, span) => clamp(1 - Math.max(0, err - tol) / span, 0, 1);
 
@@ -55,11 +91,12 @@ export function analyzeSwing(samples, impact, geo, putter) {
   const tempo = tB / tD;
   const idealTempo = putter ? TUNING.idealTempoPutt : TUNING.idealTempo;
   const tempoLn = Math.log(tempo / idealTempo);
-  const tempoScore = score(Math.abs(tempoLn), TUNING.tempoTolerance, 0.9);
+  const T = TUNING;
+  const tempoScore = score(Math.abs(tempoLn), T.tempoTolerance, 0.9 * T.spanScale);
 
   const idealD = TUNING.idealDownswing(power) * (putter ? 1.5 : 1);
   const paceLn = Math.log(idealD / tD); // + means faster than ideal
-  const paceScore = score(Math.abs(paceLn), TUNING.paceTolerance, 0.8);
+  const paceScore = score(Math.abs(paceLn), T.paceTolerance, 0.8 * T.spanScale);
 
   // Straightness: biggest wobble away from a smooth arc-shaped downswing. Measured from the ideal
   // arc, with any steady lean (in-to-out / out-to-in) taken out — that's the path, not a wobble.
@@ -76,7 +113,7 @@ export function analyzeSwing(samples, impact, geo, putter) {
     maxDev = Math.max(maxDev, Math.abs(s.x - arcX(s.y) - (resA + (resB - resA) * k)));
   }
   const straightErr = maxDev / Math.max(L, 30);
-  const straightScore = score(straightErr, TUNING.straightTolerance, 0.22);
+  const straightScore = score(straightErr, T.straightTolerance, 0.22 * T.spanScale);
 
   // Path: direction the finger travelled through the last part of the downswing.
   let P = A;
@@ -90,12 +127,12 @@ export function analyzeSwing(samples, impact, geo, putter) {
   // Compared with the arc over the same stretch: + = coming from inside the arc (in-to-out).
   const arcDx = arcX(B.y) - arcX(P.y);
   const fingerAngle = deg(Math.atan2(B.x - P.x - arcDx, P.y - B.y));
-  let path = clamp(fingerAngle * TUNING.pathScale, -TUNING.maxPath, TUNING.maxPath);
+  let path = clamp(fingerAngle * T.pathScale * T.aim, -T.maxPath, T.maxPath);
 
   // Face: rushing the downswing shuts the face, decelerating leaves it open.
-  const paceErr = Math.sign(paceLn) * Math.max(0, Math.abs(paceLn) - 0.08);
-  let face = clamp(-paceErr * TUNING.faceFromPace, -12, 12);
-  const sigma = 0.5 + (1 - tempoScore) * 3 + (1 - straightScore) * 4 + overswing * 30;
+  const paceErr = Math.sign(paceLn) * Math.max(0, Math.abs(paceLn) - 0.08 * T.spanScale);
+  let face = clamp(-paceErr * T.faceFromPace * T.aim, -12, 12);
+  const sigma = (0.5 + (1 - tempoScore) * 3 + (1 - straightScore) * 4 + overswing * 30 * T.overswingPenalty) * T.luck;
   face += gauss() * sigma;
   if (putter) {
     face *= 0.3;
@@ -107,17 +144,17 @@ export function analyzeSwing(samples, impact, geo, putter) {
   const strikeSide = strikeOff < 0.05 ? 'Center' : strikePx < 0 ? 'Toe' : 'Heel';
   const strikeSign = strikePx < 0 ? -1 : 1;
   // Off-centre hits twist the face (toe opens it, heel shuts it) and put gear-effect curve on (toe draws, heel fades).
-  const twist = -strikeSign * strikeOff * (putter ? 3 : 2.5);
-  const gear = putter ? 0 : strikeSign * strikeOff * TUNING.gearEffect;
+  const twist = -strikeSign * strikeOff * (putter ? 3 : 2.5) * T.aim;
+  const gear = putter ? 0 : strikeSign * strikeOff * T.gearEffect * T.aim;
   // Ball speed kept: the further from the middle, the more the strike costs (edge ≈ half speed).
-  let strikeMult = 1 - 0.55 * Math.pow(strikeOff, 1.3);
+  let strikeMult = 1 - 0.55 * T.missPenalty * Math.pow(strikeOff, 1.3);
   // Either edge of the face is a shank: off the hosel (heel) or the very tip of the toe it shoots off right, low and weak.
-  const shank = !putter && strikeOff > 0.6;
+  const shank = !putter && strikeOff > T.shankAt;
 
   let startDeg = 0.8 * face + 0.2 * path + twist;
   let curveDeg = putter ? 0 : face - path + gear;
   if (shank) {
-    const k = (strikeOff - 0.6) / 0.4;
+    const k = (strikeOff - T.shankAt) / (1 - T.shankAt);
     if (strikePx > 0) {
       startDeg = 32 + 22 * k + gauss() * 4; // hosel rocket
       curveDeg = 2 + gauss() * 2;
@@ -129,8 +166,8 @@ export function analyzeSwing(samples, impact, geo, putter) {
     }
   }
 
-  let contact = clamp(tempoScore * 0.38 + straightScore * 0.32 + paceScore * 0.3 - overswing * 3, 0, 1);
-  contact *= 1 - 0.38 * strikeOff * strikeOff;
+  let contact = clamp(tempoScore * 0.38 + straightScore * 0.32 + paceScore * 0.3 - overswing * 3 * T.overswingPenalty, 0, 1);
+  contact *= 1 - 0.38 * T.missPenalty * strikeOff * strikeOff;
   const quick = paceLn > 0.12 || tempoLn < -0.5;
   let contactLabel;
   if (contact >= 0.9) contactLabel = 'Pure';
@@ -138,11 +175,11 @@ export function analyzeSwing(samples, impact, geo, putter) {
   else if (contact >= 0.45) contactLabel = quick ? 'Thin' : 'Heavy';
   else contactLabel = quick ? 'Topped' : 'Chunked';
   if (contactLabel === 'Pure' && strikeOff >= 0.15) contactLabel = 'Solid'; // pure needs the middle of the face
-  if (strikeOff > 0.55 && contact >= 0.45) contactLabel = strikeSide; // 'Toe' / 'Heel'
+  if (strikeOff > Math.min(0.55, T.shankAt - 0.05) && contact >= 0.45) contactLabel = strikeSide; // 'Toe' / 'Heel'
   if (shank) contactLabel = 'Shank';
   if (putter && contact < 0.72) contactLabel = strikeOff > 0.55 ? strikeSide : 'Mis-hit';
-  const contactMult = contact >= 0.9 ? 1 : 0.7 + 0.3 * (contact / 0.9);
-  const paceMult = paceLn < 0 ? clamp(1 + paceLn * 0.35, 0.7, 1) : 1 + Math.min(0.04, paceLn * 0.08);
+  const contactMult = contact >= 0.9 ? 1 : 1 - (0.3 - 0.3 * (contact / 0.9)) * T.missPenalty;
+  const paceMult = paceLn < 0 ? clamp(1 + paceLn * 0.35 * T.missPenalty, 0.7, 1) : 1 + Math.min(0.04, paceLn * 0.08);
 
   const result = {
     power,
