@@ -74,9 +74,10 @@ export function showReport(r, clubName, launch) {
     ['Line', r.straightScore >= 0.85 ? 'Straight' : 'Wobbly', grade(r.straightScore)],
     ['Path', pathTxt, 'neutral'],
     ['Face', faceTxt, 'neutral'],
+    ['Strike', strikeTxt(r), r.strikeOff < 0.05 ? 'good' : r.strikeOff < 0.55 ? 'ok' : 'bad', strikeMeter(r)],
   ];
   $('repMetrics').innerHTML = metrics
-    .map(([k, v, g]) => `<div class="metric ${g}"><span>${k}</span><b>${v}</b></div>`)
+    .map(([k, v, g, extra = '']) => `<div class="metric ${g}"><span>${k}</span><b>${v}</b>${extra}</div>`)
     .join('');
   // Launch-monitor numbers for full shots.
   const lm = $('repLaunch');
@@ -99,6 +100,14 @@ export function showReport(r, clubName, launch) {
   // Filled in now, but kept off screen while the ball is in the air: showResult() opens it.
   el.classList.add('hidden');
   el.classList.remove('pop');
+}
+
+const strikeTxt = (r) => (r.strikeOff < 0.05 ? 'Center of the face' : `${r.strikeOff < 0.55 ? 'Slightly off the' : 'Off the'} ${r.strikeSide.toLowerCase()}`);
+
+/** A little club face with a dot where the ball was struck (toe on the left, heel on the right). */
+function strikeMeter(r) {
+  const pct = 50 + Math.max(-1, Math.min(1, r.strikePx / 17)) * 42;
+  return `<div class="strike"><i class="face"></i><i class="sweet"></i><i class="dot" style="left:${pct}%"></i><small>toe</small><small>heel</small></div>`;
 }
 
 let resultPending = 0;
@@ -133,6 +142,30 @@ export function hideReport() {
   resultPending = 0;
   $('report').classList.add('hidden');
 }
+
+// Swing stats can be tucked away; the choice is remembered on this device.
+const STATS_KEY = 'pureSwing.hideStats';
+function applyStats(hidden) {
+  $('repCard').classList.toggle('brief', hidden);
+  $('repToggle').innerHTML = hidden ? 'Show swing stats <span>▾</span>' : 'Hide swing stats <span>▴</span>';
+  $('repToggle').setAttribute('aria-expanded', String(!hidden));
+}
+let statsHidden = false;
+try {
+  statsHidden = localStorage.getItem(STATS_KEY) === '1';
+} catch {
+  /* storage blocked */
+}
+applyStats(statsHidden);
+$('repToggle').addEventListener('click', () => {
+  statsHidden = !statsHidden;
+  applyStats(statsHidden);
+  try {
+    localStorage.setItem(STATS_KEY, statsHidden ? '1' : '0');
+  } catch {
+    /* storage blocked */
+  }
+});
 
 $('repClose').addEventListener('click', hideReport);
 $('repNext').addEventListener('click', hideReport);

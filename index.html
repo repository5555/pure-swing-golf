@@ -150,6 +150,10 @@
     #repOutcome b { font-size: 21px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--cream); white-space: nowrap; }
     #repOutcome small { font-size: 12px; color: var(--muted); font-weight: 500; margin-left: 2px; }
     .rep-sec { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--brass); font-weight: 700; margin: 14px 0 6px; }
+    .rep-toggle { display: block; margin: 10px 0 0 auto; font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 2px; }
+    .rep-toggle span { color: var(--brass); }
+    .rep-toggle:hover { color: var(--cream); }
+    #repCard.brief .rep-sec, #repCard.brief #repMetrics, #repCard.brief #repLaunch, #repCard.brief #repTip { display: none !important; }
     .rep-actions { display: flex; gap: 10px; align-items: stretch; margin-top: 14px; }
     .rep-actions .primary { margin-top: 0; flex: 1; }
     .pill { margin-left: auto; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; padding: 3px 9px; border-radius: 99px; }
@@ -164,6 +168,16 @@
     .metric.ok { border-left-color: var(--ok); }
     .metric.bad { border-left-color: var(--bad); }
     .metric.neutral { border-left-color: rgba(243,236,219,0.25); }
+    /* Strike: full-width last row with a club-face meter */
+    .metric:last-child:nth-child(3n + 1) { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
+    .metric:last-child:nth-child(3n + 1) span { flex: none; }
+    .strike { position: relative; flex: 1; height: 22px; margin-left: auto; max-width: 220px; }
+    .strike .face { position: absolute; left: 0; right: 0; top: 4px; height: 10px; border-radius: 3px 3px 8px 8px; background: linear-gradient(180deg, #8c949a, #5c6368); }
+    .strike .sweet { position: absolute; left: 37.6%; width: 24.8%; top: 4px; height: 10px; background: rgba(127,216,143,0.35); }
+    .strike .dot { position: absolute; top: 3px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px rgba(0,0,0,0.35); }
+    .strike small { position: absolute; bottom: -4px; font-size: 8.5px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; }
+    .strike small:first-of-type { left: 0; }
+    .strike small:last-of-type { right: 0; }
     #repLaunch { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 10px; margin: 0 0 12px; padding: 8px 10px; border-radius: 9px; background: rgba(0,0,0,0.18); }
     #repLaunch span { display: block; font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
     #repLaunch b { font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--brass); }
@@ -283,6 +297,7 @@
       <div id="repBanner"></div>
       <div class="rep-head"><span id="repShape">Straight</span><span id="repContact" class="pill good">Pure</span></div>
       <div id="repOutcome"></div>
+      <button id="repToggle" class="rep-toggle" aria-controls="repStats"></button>
       <div class="rep-sec">Your swing</div>
       <div id="repMetrics"></div>
       <div class="rep-sec" id="repLaunchTitle">Ball flight</div>

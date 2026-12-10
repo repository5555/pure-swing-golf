@@ -17,6 +17,10 @@ export const TUNING = {
   pathScale: 0.32, // finger angle → club path degrees
   maxPath: 14,
   faceFromPace: 14, // degrees of face rotation per unit of pace error
+  // Where the downswing crosses the ball = where on the club face you hit it.
+  sweetSpot: 5, // px either side of the ball's centre that still counts as a centre strike
+  strikeRadius: 17, // px: pass further from the centre than this and you miss the ball completely
+  gearEffect: 3.5, // degrees of curve from a toe/heel strike (toe draws, heel fades)
 };
 
 const score = (err, tol, span) => clamp(1 - Math.max(0, err - tol) / span, 0, 1);
@@ -26,7 +30,7 @@ const score = (err, tol, span) => clamp(1 - Math.max(0, err - tol) / span, 0, 1)
  * samples: [{x, y, t}] in pad pixels / seconds, from address to just before impact.
  */
 export function analyzeSwing(samples, impact, geo, putter) {
-  const { ballY, lmax } = geo;
+  const { ballX, ballY, lmax } = geo;
   let maxY = -Infinity;
   for (const s of samples) maxY = Math.max(maxY, s.y);
   const L = Math.max(1, maxY - ballY);
@@ -86,17 +90,29 @@ export function analyzeSwing(samples, impact, geo, putter) {
     face *= 0.3;
     path *= 0.3;
   }
-  const startDeg = 0.8 * face + 0.2 * path;
-  const curveDeg = putter ? 0 : face - path;
+  // Strike point: passing left of the ball's centre hits it out of the toe, right = heel.
+  const strikePx = impact.x - ballX; // − toe, + heel
+  const strikeOff = Math.max(0, Math.abs(strikePx) - TUNING.sweetSpot) / (TUNING.strikeRadius - TUNING.sweetSpot); // 0 centre … 1 edge
+  const strikeSide = strikeOff < 0.05 ? 'Center' : strikePx < 0 ? 'Toe' : 'Heel';
+  const strikeSign = strikePx < 0 ? -1 : 1;
+  // Off-centre hits twist the face (toe opens it, heel shuts it) and put gear-effect curve on (toe draws, heel fades).
+  const twist = -strikeSign * strikeOff * (putter ? 2.2 : 1.6);
+  const gear = putter ? 0 : strikeSign * strikeOff * TUNING.gearEffect;
+
+  const startDeg = 0.8 * face + 0.2 * path + twist;
+  const curveDeg = putter ? 0 : face - path + gear;
 
   let contact = clamp(tempoScore * 0.38 + straightScore * 0.32 + paceScore * 0.3 - overswing * 3, 0, 1);
+  contact *= 1 - 0.38 * strikeOff * strikeOff;
   const quick = paceLn > 0.12 || tempoLn < -0.5;
   let contactLabel;
   if (contact >= 0.9) contactLabel = 'Pure';
   else if (contact >= 0.72) contactLabel = 'Solid';
   else if (contact >= 0.45) contactLabel = quick ? 'Thin' : 'Heavy';
   else contactLabel = quick ? 'Topped' : 'Chunked';
-  if (putter && contact < 0.72) contactLabel = 'Mis-hit';
+  if (contactLabel === 'Pure' && strikeOff >= 0.25) contactLabel = 'Solid'; // pure needs the middle of the face
+  if (strikeOff > 0.55 && contact >= 0.45) contactLabel = strikeSide; // 'Toe' / 'Heel'
+  if (putter && contact < 0.72) contactLabel = strikeOff > 0.55 ? strikeSide : 'Mis-hit';
   const contactMult = contact >= 0.9 ? 1 : 0.7 + 0.3 * (contact / 0.9);
   const paceMult = paceLn < 0 ? clamp(1 + paceLn * 0.35, 0.7, 1) : 1 + Math.min(0.04, paceLn * 0.08);
 
@@ -124,6 +140,9 @@ export function analyzeSwing(samples, impact, geo, putter) {
     contactMult,
     paceMult,
     putter,
+    strikePx,
+    strikeOff,
+    strikeSide,
   };
   result.shape = shapeName(result);
   result.tip = tipFor(result);
@@ -158,6 +177,8 @@ function tipFor(r) {
     return r.putter
       ? 'Decelerated — the face stayed open. Accelerate through the ball.'
       : 'Decelerated through the ball — the face stayed open (push/slice) and lost distance.';
+  if (r.strikeOff > 0.5)
+    return `Caught it off the ${r.strikeSide.toLowerCase()} — bring the swing back up straight through the middle of the ball.`;
   if (r.tempoScore < 0.8) return `Very slow takeaway (${r.tempo.toFixed(1)}:1) — keep the swing flowing.`;
   if (r.straightScore < 0.85) return 'Wobbly stroke — swing on one smooth line through the ball.';
   if (r.putter) return 'Smooth stroke.';
@@ -278,6 +299,18 @@ export class SwingPad {
         const impact = { x: prev.x + (p.x - prev.x) * f, y: g.ballY, t: prev.t + (p.t - prev.t) * f };
         this.samples.pop();
         if (this.maxY - g.ballY < 6) return this.cancel('');
+        if (Math.abs(impact.x - g.ballX) > TUNING.strikeRadius) {
+          // Whiff: the club went past the ball without touching it.
+          this.samples.push(impact);
+          this.phase = 'through';
+          this.follow = [impact, p];
+          this.trace = { samples: this.samples, follow: this.follow, result: null, impact, whiff: true, at: performance.now() };
+          this.impactAt = performance.now();
+          this.lastTopB = (this.maxY - g.ballY) / g.lmax;
+          this.lastResult = { tD: Math.max(0.05, impact.t - this.samples[0].t) * 0.25 };
+          this.handlers.onWhiff?.();
+          return;
+        }
         const result = analyzeSwing(this.samples, impact, g, this.isPutter);
         this.samples.push(impact);
         this.phase = 'through';
@@ -424,6 +457,20 @@ export class SwingPad {
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(g.ballX, g.ballY, br + 4 + pulse * 14, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Where the last swing crossed the ball.
+    if (!active && this.trace?.impact) {
+      const fade = clamp(1 - (now - this.trace.at - 6000) / 3000, 0.35, 1);
+      const ix = this.trace.impact.x;
+      const off = Math.abs(ix - g.ballX);
+      const col = this.trace.whiff ? '255,110,90' : off <= TUNING.sweetSpot ? '127,216,143' : '242,193,78';
+      ctx.strokeStyle = `rgba(${col},${0.95 * fade})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(ix, g.ballY - 9);
+      ctx.lineTo(ix, g.ballY + 9);
       ctx.stroke();
     }
 

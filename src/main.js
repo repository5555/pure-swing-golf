@@ -71,6 +71,7 @@ function swingState(now) {
 
 const pad = new SwingPad($('pad'), {
   onSwing: takeShot,
+  onWhiff: whiff,
   onMessage: (m) => hud.padHint(m),
   onAddress: () => {
     sfx.initAudio();
@@ -206,6 +207,17 @@ function takeShot(r) {
   G.shotClock = 0;
   G.handoff = G.shot.phase === 'flight' && G.shot.T > 2.4 ? 2.1 : Infinity;
   G.cam = { ...G.camTarget, x: G.ball.x, y: G.ball.y };
+}
+
+/** The swing missed the ball: it counts (like real golf), but the ball doesn't move. */
+function whiff() {
+  if (G.state !== 'aim') return;
+  sfx.swoosh();
+  navigator.vibrate?.([20, 40, 20]);
+  G.strokes++;
+  updateStatus();
+  hud.toast(G.mode === 'range' ? 'Whiff!' : 'Whiff! · +1', 'bad', 1400);
+  hud.padHint('Missed the ball — swing back up through the middle of it');
 }
 
 function onShotEvent(ev, now) {
