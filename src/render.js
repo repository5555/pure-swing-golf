@@ -197,6 +197,41 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise) {
   g.fill(hole.greenPath);
   g.restore();
 
+  // Range targets: smaller greens with the same finish.
+  for (const t of hole.targets || []) {
+    g.save();
+    g.lineJoin = 'round';
+    g.strokeStyle = C.fringe;
+    g.lineWidth = 3.4;
+    g.stroke(t.path);
+    g.fillStyle = C.green;
+    g.fill(t.path);
+    g.clip(t.path);
+    stripes(g, t.cx - 16, t.cy - 16, 32, 32, 2.2, 0.045, 0.785);
+    g.restore();
+  }
+  // Range yardage lines and numbers painted on the grass.
+  if (hole.yardLines) {
+    g.save();
+    g.strokeStyle = 'rgba(255,255,255,0.22)';
+    g.lineWidth = 0.6;
+    g.setLineDash([3, 3]);
+    g.fillStyle = 'rgba(255,255,255,0.5)';
+    g.font = '600 7px system-ui, sans-serif';
+    g.textAlign = 'center';
+    for (const yd of hole.yardLines) {
+      const y = hole.tee.y - yd;
+      if (y < 4) continue;
+      g.beginPath();
+      g.moveTo(20, y);
+      g.lineTo(hole.bounds.w - 20, y);
+      g.stroke();
+      g.fillText(String(yd), 34, y - 2);
+      g.fillText(String(yd), hole.bounds.w - 34, y - 2);
+    }
+    g.restore();
+  }
+
   // Bunkers: grass lip, sand gradient, inner shadow under the top-left lip, grain.
   hole.bunkerPaths.forEach((bp, i) => {
     const b = hole.bunkers[i];
@@ -355,7 +390,10 @@ export class Renderer {
   }
 
   drawCup(ctx, px) {
-    const { x, y } = this.hole.pin;
+    for (const p of this.hole.flags) this.drawCupAt(ctx, px, p);
+  }
+
+  drawCupAt(ctx, px, { x, y }) {
     const r = this.cupRadius(px);
     ctx.fillStyle = 'rgba(255,255,255,0.35)';
     ctx.beginPath();
@@ -371,7 +409,10 @@ export class Renderer {
   }
 
   drawFlag(ctx, G, now, px) {
-    const { x, y } = this.hole.pin;
+    for (const p of this.hole.flags) this.drawFlagAt(ctx, G, now, px, p);
+  }
+
+  drawFlagAt(ctx, G, now, px, { x, y }) {
     const pole = clamp(2.6, 26 * px, 64 * px);
     // shadow
     ctx.strokeStyle = 'rgba(0,0,0,0.25)';

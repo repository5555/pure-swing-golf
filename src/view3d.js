@@ -203,7 +203,12 @@ export class ShotView {
   }
 
   buildFlag(hole) {
-    const { x, y } = hole.pin;
+    // Extra flags (range targets) are static; the main one waves.
+    for (const t of hole.targets || []) this.buildFlagAt(t.pin, false);
+    this.buildFlagAt(hole.pin, true);
+  }
+
+  buildFlagAt({ x, y }, waving) {
     const cup = new THREE.Mesh(new THREE.CircleGeometry(0.06, 24), new THREE.MeshBasicMaterial({ color: 0x0b140d }));
     cup.rotation.x = -Math.PI / 2;
     cup.position.set(x, 0.004, y);
@@ -211,10 +216,13 @@ export class ShotView {
     pole.position.set(x, 1.3, y);
     const flagGeo = new THREE.PlaneGeometry(0.6, 0.4, 8, 4);
     flagGeo.translate(0.3, 0, 0);
-    this.flag = new THREE.Mesh(flagGeo, new THREE.MeshLambertMaterial({ color: 0xf2c14e, side: THREE.DoubleSide }));
-    this.flag.position.set(x, 2.38, y);
-    this.flagBase = flagGeo.attributes.position.array.slice();
-    this.holeGroup.add(cup, pole, this.flag);
+    const flag = new THREE.Mesh(flagGeo, new THREE.MeshLambertMaterial({ color: 0xf2c14e, side: THREE.DoubleSide }));
+    flag.position.set(x, 2.38, y);
+    this.holeGroup.add(cup, pole, flag);
+    if (waving) {
+      this.flag = flag;
+      this.flagBase = flagGeo.attributes.position.array.slice();
+    }
   }
 
   /** Repaint the high-detail ground patch around the ball. */

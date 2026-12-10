@@ -2,7 +2,7 @@
   "name": "golf-game",
   "version": "0.1.0",
   "private": true,
-  "description": "Overhead golf game with a gesture-based swing",
+  "description": "Pure Swing Golf: a golf game where your finger is the club",
   "scripts": {
     "start": "node server.js"
   }

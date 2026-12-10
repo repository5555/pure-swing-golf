@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#13281b" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>Overhead Golf</title>
+  <title>Pure Swing Golf</title>
   <script type="importmap">
     {
       "imports": {
@@ -132,21 +132,31 @@
     #padMsg.show { opacity: 1; transform: none; }
 
     /* Shot report */
-    #report {
-      top: calc(var(--safe-t) + 12px); left: 50%; transform: translateX(-50%);
-      width: min(430px, calc(100vw - 24px)); padding: 12px 14px 12px; transition: opacity 0.25s;
-    }
-    #report.hidden { opacity: 0; pointer-events: none; }
-    #report.pop { animation: pop 0.35s cubic-bezier(.2,1.4,.4,1); }
-    @keyframes pop { from { transform: translateX(-50%) scale(0.94); opacity: 0; } to { transform: translateX(-50%) scale(1); opacity: 1; } }
-    .rep-head { display: flex; align-items: baseline; gap: 8px; }
-    #repShape { font-family: var(--serif); font-size: 21px; }
-    #repClub { font-size: 12px; color: var(--muted); }
+    /* Shot result: full card after the ball stops; close it to play on. */
+    #report { padding: 12px; overflow-y: auto; }
+    #repCard { position: relative; padding: 20px 20px 18px; max-height: 100%; overflow-y: auto; }
+    #report.pop #repCard { animation: pop 0.4s cubic-bezier(.2,1.3,.4,1); }
+    @keyframes pop { from { transform: scale(0.92) translateY(10px); opacity: 0; } to { transform: none; opacity: 1; } }
+    #repClose { position: absolute; top: 10px; right: 10px; width: 40px; height: 40px; border-radius: 50%; font-size: 17px; color: var(--muted); background: rgba(255,255,255,0.06); }
+    #repClose:hover { color: var(--cream); background: rgba(255,255,255,0.12); }
+    #repBanner { font-family: var(--serif); font-size: 30px; line-height: 1.1; margin: 4px 0 2px; color: #ffe08a; }
+    #repBanner:empty { display: none; }
+    #repBanner.bad { color: #ffb4a8; }
+    .rep-head { display: flex; align-items: center; gap: 10px; margin-top: 2px; padding-right: 40px; }
+    #repShape { font-family: var(--serif); font-size: 26px; }
+    #repOutcome { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin: 14px 0 4px; }
+    #repOutcome div { background: rgba(226,180,86,0.1); border: 1px solid rgba(226,180,86,0.22); border-radius: 12px; padding: 9px 10px; }
+    #repOutcome span { display: block; font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+    #repOutcome b { font-size: 21px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--cream); white-space: nowrap; }
+    #repOutcome small { font-size: 12px; color: var(--muted); font-weight: 500; margin-left: 2px; }
+    .rep-sec { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--brass); font-weight: 700; margin: 14px 0 6px; }
+    .rep-actions { display: flex; gap: 10px; align-items: stretch; margin-top: 14px; }
+    .rep-actions .primary { margin-top: 0; flex: 1; }
     .pill { margin-left: auto; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; padding: 3px 9px; border-radius: 99px; }
     .pill.good { background: rgba(127, 216, 143, 0.18); color: var(--good); }
     .pill.ok { background: rgba(242, 193, 78, 0.18); color: var(--ok); }
     .pill.bad { background: rgba(255, 138, 122, 0.18); color: var(--bad); }
-    #repMetrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 9px; }
+    #repMetrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
     .metric { background: rgba(255,255,255,0.045); border-radius: 9px; padding: 6px 8px; border-left: 3px solid transparent; }
     .metric span { display: block; font-size: 9.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
     .metric b { font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -154,20 +164,12 @@
     .metric.ok { border-left-color: var(--ok); }
     .metric.bad { border-left-color: var(--bad); }
     .metric.neutral { border-left-color: rgba(243,236,219,0.25); }
-    #repLaunch { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 10px; margin: 0 0 9px; padding: 7px 9px; border-radius: 9px; background: rgba(0,0,0,0.18); }
+    #repLaunch { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 10px; margin: 0 0 12px; padding: 8px 10px; border-radius: 9px; background: rgba(0,0,0,0.18); }
     #repLaunch span { display: block; font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
     #repLaunch b { font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--brass); }
     #repTip { font-size: 13px; line-height: 1.35; color: var(--cream); opacity: 0.9; }
-    .rep-foot { display: flex; align-items: center; gap: 10px; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line); }
-    #repResult { font-size: 12.5px; color: var(--brass); font-variant-numeric: tabular-nums; flex: 1; }
-    #mulligan { font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 9px; background: rgba(255,255,255,0.07); white-space: nowrap; }
+    #mulligan { font-size: 14px; font-weight: 600; padding: 0 16px; border-radius: 14px; background: rgba(255,255,255,0.08); white-space: nowrap; }
     #mulligan.hidden { display: none; }
-    #report.compact { width: auto; max-width: calc(100vw - 24px); padding: 8px 12px; cursor: pointer; }
-    #report.compact #repMetrics, #report.compact #repTip, #report.compact #repLaunch { display: none !important; }
-    #report.compact #repShape { font-size: 16px; }
-    #report.compact .rep-foot { margin-top: 4px; padding-top: 5px; }
-    #report.compact .pill { margin-left: 10px; }
-    #report.compact #repResult::after { content: '  ▾'; color: var(--muted); }
 
     /* Toast */
     .toast {
@@ -204,6 +206,14 @@
       background: linear-gradient(180deg, #f0c565, #d9a443); color: #1b170c; box-shadow: 0 6px 18px rgba(217,164,67,0.35);
     }
     .primary:active { transform: translateY(1px); }
+    .secondary {
+      margin-top: 10px; width: 100%; padding: 12px; border-radius: 14px; font-weight: 650; font-size: 15px;
+      background: rgba(255,255,255,0.07); border: 1px solid rgba(226,180,86,0.35); color: var(--cream);
+    }
+    .secondary small { display: block; font-size: 11.5px; font-weight: 500; color: var(--muted); margin-top: 2px; }
+    .secondary:active { transform: translateY(1px); }
+    .link { margin-top: 10px; width: 100%; padding: 8px; font-size: 13.5px; color: var(--muted); text-decoration: underline; }
+    .link.hidden { display: none; }
     #doneTitle { text-align: center; font-size: 44px; }
     #doneSub { text-align: center; }
     #doneCard table { width: 100%; border-collapse: collapse; margin-top: 18px; font-variant-numeric: tabular-nums; font-size: 14px; }
@@ -219,8 +229,12 @@
       #holeCard { min-width: 0; padding: 10px 12px; }
       #holeName { font-size: 17px; }
       .stats { gap: 11px; }
-      #report { top: calc(var(--safe-t) + 132px); }
-      #repShape { font-size: 18px; }
+      #repCard { padding: 16px 14px 14px; }
+      #repShape { font-size: 22px; }
+      #repBanner { font-size: 26px; }
+      #repOutcome { gap: 6px; }
+      #repOutcome div { padding: 8px 8px; }
+      #repOutcome b { font-size: 16px; }
       #repMetrics { gap: 5px; }
       .metric { padding: 5px 6px; }
       .metric b { font-size: 11.5px; }
@@ -237,13 +251,13 @@
   <div id="modelNote">Stand-in golfer · realistic model coming</div>
 
   <div id="holeCard" class="hud card">
-    <div class="eyebrow">Hole <span id="holeNum">1</span> of <span id="holeCount">3</span></div>
+    <div id="holeEyebrow" class="eyebrow">Hole 1 of 3</div>
     <div id="holeName">—</div>
     <div class="meta"><span id="holePar">Par 4</span> · <span id="holeYards">0 yds</span></div>
     <div class="stats">
-      <div class="stat"><label>Shot</label><b id="stroke">1</b></div>
-      <div class="stat"><label>To pin</label><b id="toPin">—</b></div>
-      <div class="stat"><label>Lie</label><b id="lie">Tee</b></div>
+      <div class="stat"><label id="statA">Shot</label><b id="stroke">1</b></div>
+      <div class="stat"><label id="statB">To pin</label><b id="toPin">—</b></div>
+      <div class="stat"><label id="statC">Lie</label><b id="lie">Tee</b></div>
     </div>
   </div>
 
@@ -254,17 +268,28 @@
       </div>
       <div><b id="windMph">0</b><small>mph</small></div>
     </div>
+    <button id="menuBtn" class="card icon-btn" title="Menu" aria-label="Menu">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#f3ecdb" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
     <button id="mapBtn" class="card icon-btn" title="Whole hole view">
       <svg viewBox="0 0 24 24" fill="none" stroke="#f3ecdb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>
     </button>
   </div>
 
-  <div id="report" class="hud card hidden">
-    <div class="rep-head"><span id="repShape">Straight</span><span id="repClub"></span><span id="repContact" class="pill good">Pure</span></div>
-    <div id="repMetrics"></div>
-    <div id="repLaunch"></div>
-    <div id="repTip"></div>
-    <div class="rep-foot"><span id="repResult"></span><button id="mulligan" class="hidden">↺ Mulligan</button></div>
+  <div id="report" class="overlay hidden">
+    <div id="repCard" class="sheet" role="dialog" aria-label="Shot result">
+      <button id="repClose" aria-label="Close">✕</button>
+      <div id="repEyebrow" class="eyebrow"></div>
+      <div id="repBanner"></div>
+      <div class="rep-head"><span id="repShape">Straight</span><span id="repContact" class="pill good">Pure</span></div>
+      <div id="repOutcome"></div>
+      <div class="rep-sec">Your swing</div>
+      <div id="repMetrics"></div>
+      <div class="rep-sec" id="repLaunchTitle">Ball flight</div>
+      <div id="repLaunch"></div>
+      <div id="repTip"></div>
+      <div class="rep-actions"><button id="mulligan" class="hidden">↺ Mulligan</button><button id="repNext" class="primary">Next shot</button></div>
+    </div>
   </div>
 
   <div id="bottomLeft" class="hud">
@@ -285,8 +310,8 @@
 
   <div id="title" class="overlay">
     <div class="sheet">
-      <div class="eyebrow">Three-hole prototype</div>
-      <h1>Overhead <em>Golf</em></h1>
+      <div class="eyebrow">Three holes · driving range</div>
+      <h1>Pure Swing <em>Golf</em></h1>
       <p class="sub">The swing is everything. Your finger is the club.</p>
       <ul class="steps">
         <li><div class="n">1</div><div><b>Touch the ball</b><span>in the swing pad, bottom right.</span></div></li>
@@ -298,7 +323,9 @@
         <b>Rushing</b> shuts the face (left); <b>decelerating</b> leaves it open (right).
         Drag on the course to aim. Use the spin ball for backspin or topspin.
       </div>
-      <button id="startBtn" class="primary">Tee off</button>
+      <button id="startBtn" class="primary">Play the course</button>
+      <button id="rangeBtn" class="secondary">Driving range <small>practice with any club</small></button>
+      <button id="resumeBtn" class="link hidden">Back to the game</button>
     </div>
   </div>
 

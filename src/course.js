@@ -88,16 +88,50 @@ export const HOLES = [
   },
 ];
 
+/** Practice ground: one wide mown field with target greens every 50 yards. */
+export const RANGE = {
+  name: 'Driving Range',
+  range: true,
+  par: 0,
+  seed: 51,
+  bounds: { w: 260, h: 352 },
+  tee: { x: 130, y: 330, w: 50, h: 10 },
+  pin: { x: 127, y: 180 }, // the 150-yard flag
+  clear: 120,
+  centerline: [[130, 330], [130, 8]],
+  fairways: [{ line: [[130, 300], [130, 200], [130, 70]], widths: [62, 78, 86] }],
+  green: { cx: 127, cy: 180, rx: 11, ry: 9, rot: 0.2, seed: 3 },
+  targets: [
+    { cx: 121, cy: 280, rx: 6.5, ry: 5.5, rot: 0.3, seed: 41, yds: 50 },
+    { cx: 140, cy: 230, rx: 8.5, ry: 7, rot: -0.2, seed: 42, yds: 100 },
+    { cx: 115, cy: 130, rx: 12, ry: 10, rot: 0.1, seed: 43, yds: 200 },
+    { cx: 142, cy: 80, rx: 14, ry: 11, rot: -0.3, seed: 44, yds: 250 },
+  ],
+  yardLines: [50, 100, 150, 200, 250, 300],
+  slope: { x: 0, y: 0 },
+  bunkers: [
+    { cx: 106, cy: 236, rx: 6, ry: 3.6, rot: 0.4, seed: 45 },
+    { cx: 144, cy: 186, rx: 6.5, ry: 3.8, rot: -0.3, seed: 46 },
+    { cx: 133, cy: 136, rx: 7, ry: 4, rot: 0.6, seed: 47 },
+  ],
+  water: [],
+};
+
 const hitCtx = document.createElement('canvas').getContext('2d');
 const cache = new Map();
 
-export function buildHole(index) {
+export const buildHole = (index) => build(HOLES[index], index);
+export const buildRange = () => build(RANGE, 'range');
+
+function build(def, index) {
   if (cache.has(index)) return cache.get(index);
-  const def = HOLES[index];
   const hole = { ...def, index };
   hole.fairwayPaths = def.fairways.map((f) => smoothClosedPath(ribbonPoints(f.line, f.widths)));
   hole.greenPts = blobPoints({ ...def.green, wobble: 0.08, n: 10 });
   hole.greenPath = smoothClosedPath(hole.greenPts);
+  // Extra target greens (range): each with its own flag.
+  hole.targets = (def.targets || []).map((t) => ({ ...t, pin: { x: t.cx, y: t.cy }, path: smoothClosedPath(blobPoints({ ...t, wobble: 0.08, n: 10 })) }));
+  hole.flags = [hole.pin, ...hole.targets.map((t) => t.pin)];
   hole.bunkerPaths = def.bunkers.map((b) => smoothClosedPath(blobPoints(b)));
   hole.waterPaths = def.water.map((w) => smoothClosedPath(blobPoints(w)));
   const t = def.tee;
@@ -120,6 +154,10 @@ export function surfaceAt(hole, x, y) {
   if (hitCtx.isPointInPath(hole.greenPath, x, y)) return 'green';
   hitCtx.lineWidth = 3.4;
   if (hitCtx.isPointInStroke(hole.greenPath, x, y)) return 'fringe';
+  for (const t of hole.targets) {
+    if (hitCtx.isPointInPath(t.path, x, y)) return 'green';
+    if (hitCtx.isPointInStroke(t.path, x, y)) return 'fringe';
+  }
   if (hitCtx.isPointInPath(hole.teePath, x, y)) return 'tee';
   for (const p of hole.fairwayPaths) if (hitCtx.isPointInPath(p, x, y)) return 'fairway';
   return 'rough';
@@ -149,6 +187,7 @@ function generateTrees(hole) {
       if (distToPolyline(x, y, hole.centerline) < hole.clear + r) return false;
       if (dist(x, y, hole.tee.x, hole.tee.y) < 24 + r) return false;
       if (dist(x, y, g.cx, g.cy) < greenR + 15 + r) return false;
+      if (hole.range) return false; // keep the practice field open
       for (const p of hazards) {
         for (const [ox, oy] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) {
           if (hitCtx.isPointInPath(p, x + ox, y + oy)) return false;

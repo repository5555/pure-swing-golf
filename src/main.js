@@ -1,4 +1,4 @@
-import { HOLES, buildHole, surfaceAt, LIE_NAMES } from './course.js';
+import { HOLES, buildHole, buildRange, surfaceAt, LIE_NAMES } from './course.js';
 import { Renderer } from './render.js';
 import { SwingPad } from './swing.js';
 import { CLUBS, createShot, advance, shotLanding, prepareClubs, expectedCarry, powerToCarry, powerToPutt, PUTT_MAX } from './shot.js';
@@ -40,6 +40,7 @@ const G = {
   timer: 0,
   after: null,
   sink: 1,
+  mode: 'course', // 'course' | 'range'
   view: 'map', // '3d' = behind-the-golfer shot view, 'map' = overhead
   viewChangedAt: 0,
 };
@@ -90,10 +91,11 @@ pad.ticks = () =>
 
 // ───────────────────────────── Flow ─────────────────────────────
 
-function startHole(i) {
-  G.holeIdx = i;
-  const hole = buildHole(i);
+/** Shared set-up for a hole or the range. */
+function loadHole(hole, maxWind) {
   G.hole = hole;
+  G.after = null;
+  G.timer = 0;
   renderer.setHole(hole);
   shotView.setHole(hole, renderer.ground, renderer.noise);
   G.strokes = 0;
@@ -103,18 +105,47 @@ function startHole(i) {
   G.landMark = null;
   G.sink = 1;
   G.overview = false;
-  const mph = Math.round(Math.random() * 14);
+  const mph = Math.round(Math.random() * maxWind);
   const angle = Math.random() * Math.PI * 2;
   const f = fwd(angle);
   G.wind = { mph, angle, vx: f.x * mph, vy: f.y * mph };
-  hud.setHole(hole, HOLES.length);
   hud.setWind(G.wind);
   sfx.ambience(G.wind.mph);
   hud.hideReport();
+  hud.hideHoleDone();
   hud.setMulligan(false);
+  $('title').classList.add('hidden');
+}
+
+function startHole(i) {
+  G.mode = 'course';
+  G.holeIdx = i;
+  const hole = buildHole(i);
+  loadHole(hole, 14);
+  hud.setHole(hole, HOLES.length);
   prepareShot();
   G.cam = { ...G.camTarget };
   hud.toast(`Hole ${i + 1} · Par ${hole.par}`, 'title', 1600);
+}
+
+function startRange() {
+  G.mode = 'range';
+  loadHole(buildRange(), 9);
+  G.rangeSpot = { ...G.ball };
+  G.rangeFresh = true;
+  G.lastCarry = null;
+  G.best = {};
+  hud.setRange();
+  prepareShot();
+  G.cam = { ...G.camTarget };
+  hud.toast('Driving range', 'title', 1400);
+}
+
+/** Range: tee up the next ball in the same spot. */
+function nextBall() {
+  G.ball = { ...G.rangeSpot };
+  G.landMark = null;
+  prepareShot();
 }
 
 function prepareShot() {
@@ -124,13 +155,22 @@ function prepareShot() {
   G.trail = [];
   G.ball.z = 0;
   G.lie = surfaceAt(G.hole, G.ball.x, G.ball.y);
-  pickClub();
-  autoAim();
-  G.showSlope = G.lie === 'green' || G.lie === 'fringe' || distToPin() < 30;
+  if (G.mode === 'range') {
+    // Keep whatever club and aim the player was using.
+    if (G.rangeFresh) {
+      G.rangeFresh = false;
+      G.aim = 0;
+      setClub(0);
+    } else setClub(G.clubIdx);
+    G.showSlope = false;
+  } else {
+    pickClub();
+    autoAim();
+    G.showSlope = G.lie === 'green' || G.lie === 'fringe' || distToPin() < 30;
+  }
   pad.setEnabled(true);
   pad.impactAt = 0;
   sfx.rolling(0);
-  hud.compactReport();
   updateStatus();
   frameShot();
   shotView.placeBall(G);
@@ -145,15 +185,15 @@ function takeShot(r) {
   G.shot = createShot({ ball: G.ball, aim: G.aim, club: G.club, lie: G.lie, spin: G.club.putter ? 0 : G.spin, wind: G.wind, swing: r, hole: G.hole });
   sfx.impact(r.contact, G.club, G.shot.launch.ballMph, { lie: G.lie, label: r.contactLabel });
   if (G.shot.phase === 'flight') sfx.flight(G.shot.launch.ballMph, G.shot.T);
-  G.shotStart = { x: G.ball.x, y: G.ball.y };
+  G.shotStart = { x: G.ball.x, y: G.ball.y, aim: G.aim };
   G.carry = null;
   G.state = 'moving';
   G.overview = false;
   G.trail = [{ x: G.ball.x, y: G.ball.y }];
   G.showSlope = G.club.putter;
   pad.setEnabled(false);
-  hud.showReport(r, G.club.name, G.shot.launch);
-  hud.setMulligan(true);
+  hud.showReport(r, `${G.mode === 'range' ? 'Ball' : 'Shot'} ${G.strokes} · ${G.club.name}`, G.shot.launch);
+  hud.setMulligan(G.mode !== 'range');
   updateStatus();
   if (G.shot.phase === 'flight') {
     const end = shotLanding(G.shot);
@@ -198,15 +238,25 @@ function onShotEvent(ev, now) {
       break;
     case 'holed': {
       sfx.cup();
+      if (G.mode === 'range') {
+        setTimeout(sfx.chime, 250);
+        hud.toast('In the hole!', 'good', 1800);
+        rangeResult({ banner: 'Holed it!' });
+        break;
+      }
       G.state = 'holed';
       G.followBall = false;
       G.timer = 1.8;
       const name = hud.scoreName(G.strokes, G.hole.par);
       if (G.strokes <= G.hole.par - 1) setTimeout(sfx.chime, 250);
       hud.toast(name, G.strokes < G.hole.par ? 'good' : '', 2200);
-      hud.setReportResult(`In the hole! ${resultText()}`);
-      hud.revealReport();
       hud.setMulligan(false);
+      hud.showResult({
+        banner: `In the hole! · ${name}`,
+        outcome: [...shotOutcome(), ['Strokes', G.strokes]],
+        next: 'Continue',
+        delay: 1700,
+      });
       G.after = () => {
         G.scores[G.holeIdx] = G.strokes;
         G.state = 'done';
@@ -216,8 +266,19 @@ function onShotEvent(ev, now) {
     }
     case 'rest': {
       const surf = surfaceAt(G.hole, G.ball.x, G.ball.y);
-      hud.setReportResult(`${resultText()} · ${LIE_NAMES[surf]}`);
-      hud.revealReport();
+      if (G.mode === 'range') {
+        rangeResult({});
+        break;
+      }
+      const toPin = distToPin();
+      const onGreen = surf === 'green' || surf === 'fringe';
+      hud.showResult({
+        outcome: [
+          ...shotOutcome(),
+          ['Lie', LIE_NAMES[surf]],
+          ['To pin', onGreen ? Math.round(toPin * 3) : Math.round(toPin), onGreen ? 'ft' : 'y'],
+        ],
+      });
       G.state = 'settle';
       G.timer = 0.9;
       G.after = prepareShot;
@@ -226,22 +287,49 @@ function onShotEvent(ev, now) {
   }
 }
 
-function resultText() {
+/** Distance tiles for the result card. */
+function shotOutcome() {
   const total = dist(G.shotStart.x, G.shotStart.y, G.ball.x, G.ball.y);
-  if (G.shot?.putt) return `Rolled ${Math.round(total * 3)} ft`;
-  if (G.carry == null) return `${Math.round(total)} y`;
-  const rollYd = Math.round(total - G.carry);
-  return `Carry ${Math.round(G.carry)} y · Total ${Math.round(total)} y${rollYd < -1 ? ' (spun back)' : ''}`;
+  if (G.shot?.putt) return [['Rolled', Math.round(total * 3), 'ft']];
+  const rows = [];
+  if (G.carry != null) rows.push(['Carry', Math.round(G.carry), 'y']);
+  const back = G.carry != null && total < G.carry - 1;
+  rows.push(['Total', Math.round(total), back ? 'y ↩' : 'y']);
+  return rows;
+}
+
+/** Range: record the shot, show the card, then tee up another ball. */
+function rangeResult({ banner = '', bad = false }) {
+  G.state = 'settle';
+  G.followBall = false;
+  G.timer = 0.6;
+  const carry = G.carry;
+  if (carry != null) {
+    G.lastCarry = carry;
+    G.best[G.club.id] = Math.max(G.best[G.club.id] || 0, carry);
+  }
+  // How far left/right of the line you aimed down.
+  const h = G.shotStart.aim;
+  const off = (G.ball.x - G.shotStart.x) * Math.cos(h) + (G.ball.y - G.shotStart.y) * Math.sin(h);
+  const outcome = [...shotOutcome()];
+  if (!G.shot?.putt) outcome.push(['Offline', Math.abs(off) < 0.5 ? '0' : `${Math.round(Math.abs(off))}`, Math.abs(off) < 0.5 ? 'y' : `y ${off > 0 ? 'R' : 'L'}`]);
+  if (G.best[G.club.id]) outcome.push(['Best', Math.round(G.best[G.club.id]), 'y']);
+  hud.showResult({ banner, bad, outcome, next: 'Next ball' });
+  G.after = nextBall;
+  updateStatus();
 }
 
 function penalty(title) {
+  if (G.mode === 'range') {
+    rangeResult({ banner: title, bad: true });
+    return;
+  }
   G.strokes += 1;
   G.state = 'settle';
   G.followBall = false;
   G.timer = 1.7;
   hud.toast(`${title} · +1`, 'bad', 1700);
-  hud.setReportResult(`${title} — penalty stroke. Replaying from your last spot.`);
-  hud.revealReport();
+  hud.showResult({ banner: `${title} · +1 stroke`, bad: true, outcome: shotOutcome(), next: 'Replay from last spot', delay: 1300 });
   G.after = () => {
     G.ball = { x: G.prev.x, y: G.prev.y, z: 0 };
     prepareShot();
@@ -254,6 +342,7 @@ function mulligan() {
   G.strokes = G.prev.strokes;
   G.prev = null;
   G.landMark = null;
+  G.after = null;
   hud.hideReport();
   hud.setMulligan(false);
   hud.toast('Mulligan — take it again');
@@ -335,6 +424,10 @@ function densify(hole) {
 }
 
 function updateStatus() {
+  if (G.mode === 'range') {
+    hud.setRangeStatus({ ball: G.strokes + (G.state === 'aim' ? 1 : 0), last: G.lastCarry, best: G.best?.[G.club.id] });
+    return;
+  }
   hud.setStatus({ strokes: G.strokes, toPin: distToPin(), onGreen: G.lie === 'green' || G.lie === 'fringe', lie: G.lie });
 }
 
@@ -410,7 +503,8 @@ function update(dt, now) {
   } else if (G.state === 'settle' || G.state === 'holed') {
     if (G.state === 'holed') G.sink = Math.max(0, G.sink - dt * 2.5);
     G.timer -= dt;
-    if (G.timer <= 0 && G.after) {
+    // Wait for the result card to be closed before moving on.
+    if (G.timer <= 0 && G.after && !hud.reportOpen()) {
       const fn = G.after;
       G.after = null;
       fn();
@@ -484,6 +578,7 @@ window.addEventListener('keydown', (e) => {
 function changeClub(d) {
   if (G.state !== 'aim') return;
   setClub(G.clubIdx + d);
+  updateStatus();
   frameShot();
 }
 $('clubPrev').addEventListener('click', () => changeClub(-1));
@@ -548,10 +643,19 @@ hud.setSpin(0);
 
 $('startBtn').addEventListener('click', () => {
   sfx.initAudio();
-  $('title').classList.add('hidden');
   G.scores = [];
   startHole(0);
 });
+$('rangeBtn').addEventListener('click', () => {
+  sfx.initAudio();
+  startRange();
+});
+// Menu: back to the title screen to switch between the course and the range.
+$('menuBtn').addEventListener('click', () => {
+  $('resumeBtn').classList.toggle('hidden', G.state === 'title' || G.state === 'done');
+  $('title').classList.remove('hidden');
+});
+$('resumeBtn').addEventListener('click', () => $('title').classList.add('hidden'));
 $('doneNext').addEventListener('click', () => {
   hud.hideHoleDone();
   if (G.holeIdx === HOLES.length - 1) {

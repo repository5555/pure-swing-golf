@@ -4,11 +4,32 @@ import { LIE_NAMES } from './course.js';
 const $ = (id) => document.getElementById(id);
 
 export function setHole(hole, holeCount) {
-  $('holeNum').textContent = hole.index + 1;
-  $('holeCount').textContent = holeCount;
+  $('holeEyebrow').textContent = `Hole ${hole.index + 1} of ${holeCount}`;
   $('holeName').textContent = hole.name;
   $('holePar').textContent = `Par ${hole.par}`;
   $('holeYards').textContent = `${hole.length} yds`;
+  setLabels('Shot', 'To pin', 'Lie');
+}
+
+/** Hole card for the driving range. */
+export function setRange() {
+  $('holeEyebrow').textContent = 'Practice';
+  $('holeName').textContent = 'Driving Range';
+  $('holePar').textContent = 'Any club';
+  $('holeYards').textContent = 'flags every 50 y';
+  setLabels('Ball', 'Last carry', 'Best');
+}
+
+function setLabels(a, b, c) {
+  $('statA').textContent = a;
+  $('statB').textContent = b;
+  $('statC').textContent = c;
+}
+
+export function setRangeStatus({ ball, last, best }) {
+  $('stroke').textContent = ball;
+  $('toPin').textContent = last == null ? '—' : `${Math.round(last)} y`;
+  $('lie').textContent = best == null ? '—' : `${Math.round(best)} y`;
 }
 
 export function setStatus({ strokes, toPin, onGreen, lie }) {
@@ -43,7 +64,6 @@ export function showReport(r, clubName, launch) {
   const paceTxt = r.paceScore >= 0.85 && Math.abs(r.paceLn) < 0.25 ? 'Smooth' : r.paceLn > 0 ? 'Rushed' : 'Slow';
   const shapeTxt = r.putter ? r.shape : `${r.contactLabel === 'Pure' || r.contactLabel === 'Solid' ? '' : r.contactLabel + ' '}${r.shape}`;
   $('repShape').textContent = shapeTxt;
-  $('repClub').textContent = clubName;
   const c = $('repContact');
   c.textContent = r.contactLabel;
   c.className = `pill ${grade(r.contact)}`;
@@ -73,40 +93,59 @@ export function showReport(r, clubName, launch) {
     lm.innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
     lm.style.display = '';
   } else lm.style.display = 'none';
+  $('repLaunchTitle').style.display = lm.style.display;
   $('repTip').textContent = r.tip;
-  $('repResult').textContent = 'Ball in flight…';
-  // Filled in now but kept off screen while the ball is in the air; revealReport() shows it.
-  el.classList.add('hidden', 'compact');
+  $('repEyebrow').textContent = clubName;
+  // Filled in now, but kept off screen while the ball is in the air: showResult() opens it.
+  el.classList.add('hidden');
   el.classList.remove('pop');
 }
 
-/** Show the (one-line) report once the ball has stopped. Tap it for the full breakdown. */
-export function revealReport() {
-  const el = $('report');
-  if (!el.classList.contains('hidden')) return;
-  el.classList.add('compact');
-  el.classList.remove('hidden', 'pop');
-  void el.offsetWidth;
-  el.classList.add('pop');
+let resultPending = 0;
+/**
+ * Open the full result card once the ball has stopped.
+ * { banner, bad, eyebrow, outcome: [[label, value, unit]], next } — closed with ✕ / Next / Esc.
+ */
+export function showResult({ banner = '', bad = false, eyebrow, outcome = [], next = 'Next shot', delay = 650 }) {
+  const b = $('repBanner');
+  b.textContent = banner;
+  b.classList.toggle('bad', bad);
+  if (eyebrow) $('repEyebrow').textContent = eyebrow;
+  $('repOutcome').innerHTML = outcome.map(([k, v, u]) => `<div><span>${k}</span><b>${v}${u ? `<small>${u}</small>` : ''}</b></div>`).join('');
+  $('repNext').textContent = next;
+  clearTimeout(resultPending);
+  // A short beat so you see the ball settle first.
+  resultPending = setTimeout(() => {
+    resultPending = 0;
+    const el = $('report');
+    el.classList.remove('hidden', 'pop');
+    void el.offsetWidth;
+    el.classList.add('pop');
+    $('repNext').focus({ preventScroll: true });
+  }, delay);
 }
 
-export function setReportResult(text) {
-  $('repResult').textContent = text;
-}
-
-/** Shrink the report to one line so it doesn't cover the course while aiming. */
-export function compactReport() {
-  $('report').classList.add('compact');
-}
-
-$('report').addEventListener('click', (e) => {
-  if (e.target.closest('#mulligan')) return;
-  $('report').classList.toggle('compact');
-});
+/** True while the result card is showing (or about to). */
+export const reportOpen = () => !!resultPending || !$('report').classList.contains('hidden');
 
 export function hideReport() {
+  clearTimeout(resultPending);
+  resultPending = 0;
   $('report').classList.add('hidden');
 }
+
+$('repClose').addEventListener('click', hideReport);
+$('repNext').addEventListener('click', hideReport);
+$('report').addEventListener('click', (e) => {
+  if (e.target === $('report')) hideReport(); // tap the dimmed background
+});
+window.addEventListener('keydown', (e) => {
+  if (!reportOpen() || resultPending) return;
+  if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    hideReport();
+  }
+});
 
 export function setMulligan(on) {
   $('mulligan').classList.toggle('hidden', !on);

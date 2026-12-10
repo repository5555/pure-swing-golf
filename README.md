@@ -1,4 +1,4 @@
-# Overhead Golf (prototype)
+# Pure Swing Golf (prototype)
 
 A top-down golf game where **the swing is a finger (or mouse) gesture**.
 
