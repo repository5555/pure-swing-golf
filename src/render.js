@@ -1,13 +1,15 @@
 // Drawing: the course is painted once per hole into an image, then the camera
 // moves over it. Trees, flag, ball and aim guides are drawn live each frame.
 import { mulberry32, fwd, clamp } from './util.js';
+import { valueNoise } from './course.js';
 
 const C = {
   forest: '#1c3520',
   forestFloor: '#26432a',
-  rough: '#4d7b3a',
-  firstCut: '#5f9145',
-  fairway: '#6fa64b',
+  rough: '#4a7838',
+  deep: '#3a6230',
+  firstCut: '#5e9445',
+  fairway: '#72ab4d',
   tee: '#79b153',
   fringe: '#6aa84a',
   green: '#88c55b',
@@ -121,8 +123,56 @@ function noiseFill(g, noise, S, path) {
   else g.fillRect(-100, -100, 2000, 2000);
 }
 
+/**
+ * The deep-rough patches, as an image at one pixel per yard: the same patches lieAt() uses
+ * (thicker further out, only the densest close to the fairway, green and tee).
+ */
+const deepCache = new WeakMap();
+function deepRough(hole) {
+  if (deepCache.has(hole)) return deepCache.get(hole);
+  const W = Math.ceil(hole.bounds.w);
+  const H = Math.ceil(hole.bounds.h);
+  const layer = (thr) => {
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const g = c.getContext('2d');
+    const img = g.createImageData(W, H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const n = valueNoise((x + 0.5) / 10, (y + 0.5) / 10, hole.seed);
+        if (n > thr) {
+          const i = (y * W + x) * 4;
+          img.data[i + 3] = Math.min(255, (n - thr) * 2600);
+        }
+      }
+    }
+    g.putImageData(img, 0, 0);
+    return c;
+  };
+  const far = layer(0.4);
+  const g = far.getContext('2d');
+  // clear the deep stuff from within 14 yd of the short grass…
+  g.globalCompositeOperation = 'destination-out';
+  g.lineJoin = 'round';
+  g.lineWidth = 28;
+  for (const p of [...hole.fairwayPaths, hole.greenPath, hole.teePath]) {
+    g.stroke(p);
+    g.fill(p);
+  }
+  // …except the thickest patches
+  g.globalCompositeOperation = 'source-over';
+  g.drawImage(layer(0.72), 0, 0);
+  // and tint it
+  g.globalCompositeOperation = 'source-in';
+  g.fillStyle = C.deep;
+  g.fillRect(0, 0, W, H);
+  deepCache.set(hole, far);
+  return far;
+}
+
 /** Paint the ground for a region of the hole at S device pixels per yard. */
-export function paintGround(hole, S, ox, oy, wYd, hYd, noise) {
+export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
   const c = document.createElement('canvas');
   c.width = Math.ceil(wYd * S);
   c.height = Math.ceil(hYd * S);
@@ -153,6 +203,15 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise) {
   }
   noiseFill(g, noise, S);
 
+  // Deep rough: darker, coarser patches (soft-edged).
+  if (!hole.range) {
+    g.save();
+    g.imageSmoothingEnabled = true;
+    g.globalAlpha = 0.85;
+    g.drawImage(deepRough(hole), 0, 0, Math.ceil(w), Math.ceil(h));
+    g.restore();
+  }
+
   // Fairways: darker first cut, mowing stripes, grain.
   for (const fw of hole.fairwayPaths) {
     g.save();
@@ -163,7 +222,7 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise) {
     g.fillStyle = C.fairway;
     g.fill(fw);
     g.clip(fw);
-    stripes(g, 0, 0, w, h, 7, 0.06);
+    stripes(g, 0, 0, w, h, 6, 0.085);
     noiseFill(g, noise, S, fw);
     g.restore();
   }
@@ -188,8 +247,8 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise) {
   g.fill(hole.greenPath);
   g.clip(hole.greenPath);
   const gb = hole.greenBox;
-  stripes(g, gb.x, gb.y, gb.w, gb.h, 2.2, 0.045, 0.785);
-  stripes(g, gb.x, gb.y, gb.w, gb.h, 2.2, 0.03, -0.785);
+  stripes(g, gb.x, gb.y, gb.w, gb.h, 2.2, 0.065, 0.785);
+  stripes(g, gb.x, gb.y, gb.w, gb.h, 2.2, 0.045, -0.785);
   const gr = g.createRadialGradient(hole.green.cx - 4, hole.green.cy - 4, 1, hole.green.cx, hole.green.cy, Math.max(hole.green.rx, hole.green.ry) * 1.2);
   gr.addColorStop(0, 'rgba(255,255,220,0.12)');
   gr.addColorStop(1, 'rgba(0,40,0,0.10)');
@@ -258,6 +317,18 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise) {
   // Water: bank, depth gradient, inner shadow, glints.
   hole.waterPaths.forEach((wp, i) => {
     const wd = hole.water[i];
+    if (opts.bed) {
+      // 3D view: the pond's bed and wet margin (the water itself is a separate surface)
+      g.save();
+      g.lineJoin = 'round';
+      g.strokeStyle = 'rgba(52,70,38,0.9)';
+      g.lineWidth = 2.4;
+      g.stroke(wp);
+      g.fillStyle = '#2c3a26';
+      g.fill(wp);
+      g.restore();
+      return;
+    }
     g.save();
     g.lineJoin = 'round';
     g.strokeStyle = C.bank;

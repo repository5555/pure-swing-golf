@@ -289,6 +289,7 @@ function strikeTxt(r, club) {
   if (r.shank) return 'Shank';
   if (r.strikeOff < 0.05) return 'Center';
   const mm = Math.round((Math.abs(r.strikePx) / TUNING.strikeRadius) * faceMm(club));
+  if (mm === 0) return 'Center';
   return `${mm} mm ${r.strikeSide}`;
 }
 

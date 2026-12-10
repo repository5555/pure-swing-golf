@@ -1,0 +1,209 @@
+// Ground shape for the 3D view: gentle rolls through the rough, mounds further out, bunkers dug
+// into the ground with a lip, ponds in hollows, and wooded hills rising beyond the boundary.
+// The places you play from (tees, fairways, greens) stay close to flat, because the ball's
+// physics treats the ground as flat; the ball, golfer, trees and flag are drawn on this surface.
+// Units are yards; (x, y) are map coordinates, the result is height.
+import { distToPolyline } from './util.js';
+
+export const MARGIN = 40; // matches the painted ground's margin round the hole
+export const WATER_LEVEL = -0.75;
+
+const smooth = (a, b, x) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+function hash(i, j, seed) {
+  let t = Math.imul(i * 374761393 + j * 668265263 + seed * 2246822519, 3266489917);
+  t ^= t >>> 15;
+  return ((Math.imul(t, 2654435761) >>> 0) % 10000) / 10000;
+}
+function vnoise(x, y, seed) {
+  const i = Math.floor(x);
+  const j = Math.floor(y);
+  const fx = x - i;
+  const fy = y - j;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = hash(i, j, seed) + (hash(i + 1, j, seed) - hash(i, j, seed)) * sx;
+  const b = hash(i, j + 1, seed) + (hash(i + 1, j + 1, seed) - hash(i, j + 1, seed)) * sx;
+  return a + (b - a) * sy;
+}
+/** Layered noise, 0–1. */
+export function fbm(x, y, seed, oct = 3) {
+  let sum = 0;
+  let amp = 0.5;
+  let norm = 0;
+  for (let o = 0; o < oct; o++) {
+    sum += vnoise(x, y, seed + o * 17) * amp;
+    norm += amp;
+    amp *= 0.5;
+    x *= 2.03;
+    y *= 2.03;
+  }
+  return sum / norm;
+}
+
+/** How far (x, y) lies outside the hole's boundary (0 inside). */
+function outside(hole, x, y) {
+  const { w, h } = hole.bounds;
+  const dx = Math.max(0, -x, x - w);
+  const dy = Math.max(0, -y, y - h);
+  return Math.hypot(dx, dy);
+}
+
+/** The ground away from any feature: broad rolls, plus hills climbing beyond the boundary. */
+function natural(hole, x, y, s) {
+  const roll = (fbm(x / 55, y / 55, s) - 0.5) * 3.2 + (fbm(x / 16, y / 16, s + 5) - 0.5) * 0.7;
+  const out = outside(hole, x, y);
+  // nearby wooded hills, then higher ridges far off in the haze
+  const hills =
+    smooth(0, 90, out) * (5 + 22 * fbm(x / 110, y / 110, s + 13)) +
+    smooth(60, 260, out) * 18 +
+    smooth(240, 650, out) * (30 + 80 * fbm(x / 260, y / 260, s + 29));
+  return { roll, hills };
+}
+
+/** Separable box blur, run twice (close to a gaussian). */
+function blur(a, W, H, r) {
+  if (r < 1) return a;
+  const tmp = new Float32Array(a.length);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < H; y++) {
+      let acc = 0;
+      const row = y * W;
+      for (let x = -r; x <= r; x++) acc += a[row + Math.min(W - 1, Math.max(0, x))];
+      for (let x = 0; x < W; x++) {
+        tmp[row + x] = acc / (2 * r + 1);
+        acc += a[row + Math.min(W - 1, x + r + 1)] - a[row + Math.max(0, x - r)];
+      }
+    }
+    for (let x = 0; x < W; x++) {
+      let acc = 0;
+      for (let y = -r; y <= r; y++) acc += tmp[Math.min(H - 1, Math.max(0, y)) * W + x];
+      for (let y = 0; y < H; y++) {
+        a[y * W + x] = acc / (2 * r + 1);
+        acc += tmp[Math.min(H - 1, y + r + 1) * W + x] - tmp[Math.max(0, y - r) * W + x];
+      }
+    }
+  }
+  return a;
+}
+
+/** Build (once per hole) the height field and a heightAt(x, y) lookup. */
+export function buildTerrain(hole) {
+  if (hole.terrain) return hole.terrain;
+  const s = (hole.seed || 1) * 7 + 3;
+  const { w, h } = hole.bounds;
+  const x0 = -MARGIN;
+  const y0 = -MARGIN;
+  const W = Math.ceil(w + MARGIN * 2) + 1;
+  const H = Math.ceil(h + MARGIN * 2) + 1;
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  // Paint a shape white on black at 1 px per yard and read it back as 0–1, softened by r yards.
+  const mask = (paint, r) => {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+    ctx.setTransform(1, 0, 0, 1, -x0, -y0);
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#fff';
+    ctx.lineJoin = 'round';
+    paint(ctx);
+    const d = ctx.getImageData(0, 0, W, H).data;
+    const a = new Float32Array(W * H);
+    for (let i = 0; i < a.length; i++) a[i] = d[i * 4] / 255;
+    return blur(a, W, H, r);
+  };
+  const fill = (paths) => (c) => paths.forEach((p) => c.fill(p));
+  const greens = [hole.greenPath, ...(hole.targets || []).map((t) => t.path)];
+  const water = mask(fill(hole.waterPaths), 2);
+  const waterWide = mask(fill(hole.waterPaths), 9);
+  const sand = mask(fill(hole.bunkerPaths), 1);
+  const sandWide = mask(fill(hole.bunkerPaths), 3);
+  const play = mask((c) => {
+    hole.fairwayPaths.forEach((p) => c.fill(p));
+    c.lineWidth = 6;
+    greens.forEach((p) => {
+      c.fill(p);
+      c.stroke(p);
+    });
+    c.fill(hole.teePath);
+  }, 6);
+  const greenM = mask((c) => {
+    c.lineWidth = 8;
+    greens.forEach((p) => {
+      c.fill(p);
+      c.stroke(p);
+    });
+  }, 4);
+  // the tee's hill: a broad mound under the tee box, as high as the hole asks for
+  const teeHill = mask((c) => c.fill(hole.teePath), 16);
+  let hillMax = 0;
+  for (let i = 0; i < teeHill.length; i++) hillMax = Math.max(hillMax, teeHill[i]);
+  const lift = hole.teeHeight || 0;
+  const teeM = mask((c) => {
+    c.lineWidth = 6;
+    c.fill(hole.teePath);
+    c.stroke(hole.teePath);
+  }, 3);
+
+  // Green surfaces: a tilted plane through the ground at the green's centre, matching the putting slope.
+  const g = hole.green;
+  const gn = natural(hole, g.cx, g.cy, s);
+  const gBase = gn.roll * 0.25;
+  const sl = hole.slope || { x: 0, y: 0 };
+  const t = hole.tee;
+  const tBase = natural(hole, t.x, t.y, s).roll * 0.25 + 0.4 + lift;
+
+  const field = new Float32Array(W * H);
+  for (let j = 0; j < H; j++) {
+    const y = y0 + j;
+    for (let i = 0; i < W; i++) {
+      const x = x0 + i;
+      const k = j * W + i;
+      const { roll, hills } = natural(hole, x, y, s);
+      const near = 1 - smooth(0, 0.35, waterWide[k]);
+      const flat = play[k];
+      // mounds rise through the rough as you get further from the line of play
+      const d = distToPolyline(x, y, hole.centerline);
+      const rough = smooth(hole.clear * 0.55, hole.clear + 35, d);
+      const mounds = rough * fbm(x / 20, y / 20, s + 9) * 3.2;
+      // along the line of play the ground only undulates gently, so greens and hazards stay in view
+      const rollAmt = (0.22 + 0.78 * rough) * (1 - 0.6 * flat);
+      let z = (roll * rollAmt + mounds * (1 - flat)) * near + hills;
+      if (lift && hillMax > 0) z += lift * smooth(0, 1, teeHill[k] / hillMax);
+      // greens: tilt down the slope (downhill is along the slope vector)
+      const gz = gBase - (sl.x * (x - g.cx) + sl.y * (y - g.cy)) * 0.06;
+      z += (gz - z) * smooth(0.15, 0.85, greenM[k]);
+      z += (tBase - z) * smooth(0.2, 0.9, teeM[k]);
+      // bunkers: dug in, with a little lip of turf round them
+      z += 0.32 * sandWide[k] - 0.85 * smooth(0, 1, sand[k]);
+      // ponds: the bank meets the water level right on the painted water line
+      z -= 1.5 * smooth(0, 1, water[k]);
+      field[k] = z;
+    }
+  }
+
+  const heightAt = (x, y) => {
+    const fx = x - x0;
+    const fy = y - y0;
+    if (fx < 0 || fy < 0 || fx > W - 1 || fy > H - 1) {
+      const n = natural(hole, x, y, s);
+      return n.roll + n.hills;
+    }
+    const i = Math.min(W - 2, Math.floor(fx));
+    const j = Math.min(H - 2, Math.floor(fy));
+    const u = fx - i;
+    const v = fy - j;
+    const k = j * W + i;
+    const a = field[k] + (field[k + 1] - field[k]) * u;
+    const b = field[k + W] + (field[k + W + 1] - field[k + W]) * u;
+    return a + (b - a) * v;
+  };
+  hole.terrain = { heightAt, field, x0, y0, W, H };
+  return hole.terrain;
+}

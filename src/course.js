@@ -17,6 +17,7 @@ export const HOLES = [
     seed: 11,
     bounds: { w: 220, h: 430 },
     tee: { x: 95, y: 400, w: 14, h: 9 },
+    teeHeight: 1.5, // yards the tee sits above the ground round it (3D view only)
     pin: { x: 149, y: 46 },
     clear: 30,
     centerline: [[95, 400], [96, 330], [100, 260], [112, 190], [130, 125], [142, 72], [149, 46]],
@@ -42,6 +43,7 @@ export const HOLES = [
     seed: 23,
     bounds: { w: 200, h: 230 },
     tee: { x: 100, y: 205, w: 16, h: 9 },
+    teeHeight: 5,
     pin: { x: 94, y: 41 },
     clear: 42,
     centerline: [[100, 205], [94, 41]],
@@ -61,6 +63,7 @@ export const HOLES = [
     seed: 37,
     bounds: { w: 260, h: 565 },
     tee: { x: 185, y: 537, w: 14, h: 9 },
+    teeHeight: 3,
     pin: { x: 84, y: 43 },
     clear: 31,
     centerline: [
@@ -181,7 +184,7 @@ export function lieAt(hole, x, y) {
 }
 
 /** Smooth 0–1 noise, the same every time for a given hole. */
-function valueNoise(x, y, seed) {
+export function valueNoise(x, y, seed) {
   const h = (i, j) => {
     let t = Math.imul(i * 374761393 + j * 668265263 + seed * 2246822519, 3266489917);
     t ^= t >>> 15;

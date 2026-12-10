@@ -5,11 +5,12 @@ import * as THREE from 'three';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Golfer } from './golfer.js';
 import { paintGround } from './render.js';
-import { mulberry32 } from './util.js';
+import { mulberry32, distToPolyline } from './util.js';
 import { dimpleBumpCanvas } from './ballart.js';
+import { buildTerrain, WATER_LEVEL, fbm } from './terrain.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const BALL_R = 0.0234; // a real ball: 1.68 in
@@ -107,21 +108,207 @@ const right3 = (h) => new THREE.Vector3(Math.cos(h), 0, Math.sin(h));
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
-function skyTexture() {
+const SKY_TOP = new THREE.Color('#3d74bd');
+const SKY_HORIZON = new THREE.Color('#d3e2ea');
+const SUN_DIR = new THREE.Vector3(-18, 30, -12).normalize();
+const GLSL_NOISE = `
+  float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float vnoise(vec2 p) {
+    vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x), mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
+  }
+  float fbm4(vec2 p) {
+    float s = 0.0; float a = 0.5;
+    for (int i = 0; i < 5; i++) { s += vnoise(p) * a; p = p * 2.03 + 17.1; a *= 0.5; }
+    return s;
+  }`;
+
+/** A sky dome: deep blue overhead to a pale hazy horizon, a soft sun and drifting cumulus. */
+function skyDome() {
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: { uTop: { value: SKY_TOP }, uHorizon: { value: SKY_HORIZON }, uSun: { value: SUN_DIR }, uTime: { value: 0 } },
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = position;
+        vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position = p.xyww;
+      }`,
+    fragmentShader: `
+      uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSun; uniform float uTime;
+      varying vec3 vDir;
+      ${GLSL_NOISE}
+      void main() {
+        vec3 d = normalize(vDir);
+        float y = d.y;
+        vec3 col = mix(uHorizon, uTop, pow(smoothstep(-0.02, 0.55, y), 0.65));
+        float sd = max(dot(d, uSun), 0.0);
+        col += vec3(1.0, 0.92, 0.75) * (pow(sd, 900.0) * 6.0 + pow(sd, 14.0) * 0.22);
+        if (y > 0.0) {
+          vec2 uv = d.xz / (y + 0.1) * 0.9 + vec2(uTime * 0.004, uTime * 0.0015);
+          float c = fbm4(uv * 1.3);
+          float cover = smoothstep(0.52, 0.78, c) * smoothstep(0.0, 0.18, y);
+          float shade = smoothstep(0.55, 0.9, fbm4(uv * 1.3 + vec2(0.06, 0.04)));
+          vec3 cloud = mix(vec3(1.0, 0.99, 0.97), vec3(0.74, 0.79, 0.86), shade * 0.8);
+          col = mix(col, cloud, cover * 0.9);
+        }
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const m = new THREE.Mesh(new THREE.SphereGeometry(2000, 32, 16), mat);
+  m.frustumCulled = false;
+  m.renderOrder = -10;
+  return m;
+}
+
+/** Tiling grass grain for close-up detail (blades and clumps), multiplied over the painted ground. */
+function detailTexture() {
+  const N = 256;
   const c = document.createElement('canvas');
-  c.width = 4;
-  c.height = 512;
+  c.width = c.height = N;
   const g = c.getContext('2d');
-  const gr = g.createLinearGradient(0, 0, 0, 512);
-  gr.addColorStop(0, '#4f86c6');
-  gr.addColorStop(0.45, '#8fb8df');
-  gr.addColorStop(0.62, '#d6e4ea');
-  gr.addColorStop(1, '#e8eee6');
-  g.fillStyle = gr;
-  g.fillRect(0, 0, 4, 512);
+  g.fillStyle = '#808080';
+  g.fillRect(0, 0, N, N);
+  const rnd = mulberry32(5);
+  // soft clumps
+  for (let i = 0; i < 90; i++) {
+    const x = rnd() * N;
+    const y = rnd() * N;
+    const r = 6 + rnd() * 22;
+    const v = rnd() < 0.5 ? 255 : 0;
+    for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) {
+      const gr = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+      gr.addColorStop(0, `rgba(${v},${v},${v},0.12)`);
+      gr.addColorStop(1, 'rgba(128,128,128,0)');
+      g.fillStyle = gr;
+      g.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+    }
+  }
+  // blades
+  g.lineCap = 'round';
+  for (let i = 0; i < 5200; i++) {
+    const x = rnd() * N;
+    const y = rnd() * N;
+    const l = 2 + rnd() * 5;
+    const a = -Math.PI / 2 + (rnd() - 0.5) * 0.9;
+    const v = Math.floor(60 + rnd() * 160);
+    g.strokeStyle = `rgba(${v},${v},${v},0.55)`;
+    g.lineWidth = 0.6 + rnd() * 0.7;
+    for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) {
+      g.beginPath();
+      g.moveTo(x + ox, y + oy);
+      g.lineTo(x + ox + Math.cos(a) * l, y + oy + Math.sin(a) * l);
+      g.stroke();
+    }
+  }
   const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
   return t;
+}
+let DETAIL = null;
+
+/** Lambert ground with the grass grain added close to the camera. */
+function groundMaterial(map, opts = {}) {
+  DETAIL ??= detailTexture();
+  const m = new THREE.MeshLambertMaterial({ map, ...opts });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uDetail = { value: DETAIL };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nvarying vec3 vWPos;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          float camD = distance(vWPos, cameraPosition);
+          float a = texture2D(uDetail, vWPos.xz * 0.55).r;
+          float b = texture2D(uDetail, vWPos.xz * 0.11 + 0.37).r;
+          float c = texture2D(uDetail, vWPos.xz * 0.021 + 0.71).r;
+          float near = 1.0 - smoothstep(12.0, 70.0, camD);
+          float grain = mix(1.0, 0.62 + 0.76 * a, near * 0.85) * (0.82 + 0.36 * b) * (0.88 + 0.24 * c);
+          diffuseColor.rgb *= grain;
+        }`
+      );
+  };
+  return m;
+}
+
+/** Ponds: sky reflections with a fresnel, wind ripples, a sun glint, and a soft edge where it's shallow. */
+function waterMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: true,
+    uniforms: THREE.UniformsUtils.merge([
+      THREE.UniformsLib.fog,
+      {
+        uTime: { value: 0 },
+        uTop: { value: SKY_TOP },
+        uHorizon: { value: SKY_HORIZON },
+        uSun: { value: SUN_DIR },
+        uDeep: { value: new THREE.Color('#0b2a33') },
+        uShallow: { value: new THREE.Color('#2a5a4c') },
+      },
+    ]),
+    vertexShader: `
+      attribute float depth;
+      varying vec3 vW;
+      varying float vDepth;
+      #include <fog_pars_vertex>
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vW = w.xyz;
+        vDepth = depth;
+        vec4 mvPosition = viewMatrix * w;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `
+      uniform float uTime; uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uShallow;
+      varying vec3 vW;
+      varying float vDepth;
+      #include <fog_pars_fragment>
+      ${GLSL_NOISE}
+      void main() {
+        if (vDepth <= 0.0) discard;
+        vec2 p = vW.xz;
+        float t = uTime;
+        // ripples: a few travelling waves plus noise
+        float e = 0.08;
+        float h0 = vnoise(p * 0.9 + vec2(t * 0.35, t * 0.2)) + 0.5 * vnoise(p * 2.3 - vec2(t * 0.5, -t * 0.3));
+        float hx = vnoise((p + vec2(e, 0.0)) * 0.9 + vec2(t * 0.35, t * 0.2)) + 0.5 * vnoise((p + vec2(e, 0.0)) * 2.3 - vec2(t * 0.5, -t * 0.3));
+        float hz = vnoise((p + vec2(0.0, e)) * 0.9 + vec2(t * 0.35, t * 0.2)) + 0.5 * vnoise((p + vec2(0.0, e)) * 2.3 - vec2(t * 0.5, -t * 0.3));
+        // ripples soften with distance so they don't shimmer into noise
+        float camD = distance(cameraPosition, vW);
+        float amp = 0.012 + 0.06 * (1.0 - smoothstep(8.0, 70.0, camD));
+        vec3 n = normalize(vec3(-(hx - h0) / e * amp, 1.0, -(hz - h0) / e * amp));
+        vec3 v = normalize(cameraPosition - vW);
+        float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        vec3 r = reflect(-v, n);
+        // low reflections pick up the dark tree line round the pond, higher ones the sky
+        // (kept bluer than a true mirror so water always reads as water from the tee)
+        vec3 sky = mix(mix(uHorizon, uTop, 0.45), uTop, pow(smoothstep(0.0, 0.6, r.y), 0.65));
+        vec3 trees = vec3(0.05, 0.1, 0.08) * (0.8 + 0.4 * vnoise(p * 0.15));
+        sky = mix(trees, sky, 0.55 + 0.45 * smoothstep(0.0, 0.12, r.y));
+        vec3 body = mix(uShallow, uDeep, smoothstep(0.0, 0.7, vDepth));
+        vec3 col = mix(body, sky, clamp(fres, 0.0, 0.85));
+        col += vec3(1.0, 0.95, 0.85) * pow(max(dot(r, uSun), 0.0), 180.0) * 2.2;
+        float shore = 1.0 - smoothstep(0.0, 0.06, vDepth);
+        col = mix(col, vec3(0.08, 0.1, 0.06), shore * 0.5);
+        gl_FragColor = vec4(col, smoothstep(0.0, 0.025, vDepth) * 0.94);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+  });
 }
 
 export class ShotView {
@@ -137,12 +324,13 @@ export class ShotView {
     this.renderer = r;
 
     this.scene = new THREE.Scene();
-    this.scene.background = skyTexture();
-    this.scene.fog = new THREE.Fog(0xdde7e6, 140, 650);
+    this.sky = skyDome();
+    this.scene.add(this.sky);
+    this.scene.fog = new THREE.Fog(SKY_HORIZON.clone(), 150, 950);
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.05, 2500);
 
-    this.scene.add(new THREE.HemisphereLight(0xdfeaff, 0x3d5a2c, 1.25));
-    const sun = new THREE.DirectionalLight(0xfff0d8, 2.6);
+    this.scene.add(new THREE.HemisphereLight(0xd9e8ff, 0x3a5228, 1.15));
+    const sun = new THREE.DirectionalLight(0xffeccc, 2.8);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
     const sc = sun.shadow.camera;
@@ -160,7 +348,7 @@ export class ShotView {
     // Far ground so the world doesn't end at the course edge.
     const far = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshLambertMaterial({ color: 0x2b4a2a }));
     far.rotation.x = -Math.PI / 2;
-    far.position.y = -0.05;
+    far.position.y = -60;
     this.scene.add(far);
 
     this.holeGroup = new THREE.Group();
@@ -243,23 +431,29 @@ export class ShotView {
     this.noise = noise;
     this.holeGroup.clear();
 
-    // Ground: the painted course image as a texture.
-    const tex = new THREE.CanvasTexture(ground.img);
+    this.terrain = buildTerrain(hole);
+    const H = (this.hAt = this.terrain.heightAt);
+
+    // Ground: the painted course draped over the terrain (with pond beds instead of the map's blue water).
+    const img = hole.water?.length ? paintGround(hole, ground.S, ground.x, ground.y, ground.w, ground.h, noise, { bed: true }) : ground.img;
+    const tex = new THREE.CanvasTexture(img);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-    const gm = new THREE.Mesh(new THREE.PlaneGeometry(ground.w, ground.h), new THREE.MeshLambertMaterial({ map: tex }));
-    gm.rotation.x = -Math.PI / 2;
-    gm.position.set(ground.x + ground.w / 2, 0, ground.y + ground.h / 2);
+    const gg = new THREE.PlaneGeometry(ground.w, ground.h, Math.round(ground.w / 2), Math.round(ground.h / 2));
+    gg.rotateX(-Math.PI / 2);
+    gg.translate(ground.x + ground.w / 2, 0, ground.y + ground.h / 2);
+    const gp = gg.attributes.position;
+    for (let i = 0; i < gp.count; i++) gp.setY(i, H(gp.getX(i), gp.getZ(i)));
+    gg.computeVertexNormals();
+    const gm = new THREE.Mesh(gg, groundMaterial(tex));
     gm.receiveShadow = true;
     this.holeGroup.add(gm);
+    this.buildHills(hole, ground);
+    this.buildWater(hole);
 
     // High-detail patch around the ball (repainted each shot).
     this.patchCanvas = null;
-    this.patch = new THREE.Mesh(
-      new THREE.PlaneGeometry(1, 1),
-      new THREE.MeshLambertMaterial({ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
-    );
-    this.patch.rotation.x = -Math.PI / 2;
+    this.patch = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), groundMaterial(null, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
     this.patch.receiveShadow = true;
     this.patch.visible = false;
     this.holeGroup.add(this.patch);
@@ -267,6 +461,62 @@ export class ShotView {
     this.buildTrees(hole);
     this.buildFlag(hole);
     this.buildSlope(hole);
+  }
+
+  /** The land beyond the hole: rolling, wooded hills fading into the haze. */
+  buildHills(hole, ground) {
+    const H = this.hAt;
+    const { w, h } = hole.bounds;
+    const ext = 900;
+    const W = w + ext * 2;
+    const D = h + ext * 2;
+    const geo = new THREE.PlaneGeometry(W, D, Math.round(W / 16), Math.round(D / 16));
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(w / 2, 0, h / 2);
+    const pos = geo.attributes.position;
+    const col = new Float32Array(pos.count * 3);
+    const a = new THREE.Color('#284a28');
+    const b = new THREE.Color('#3e6a33');
+    const c = new THREE.Color();
+    const s = hole.seed * 3 + 1;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const inside = x > ground.x && x < ground.x + ground.w && z > ground.y && z < ground.y + ground.h;
+      pos.setY(i, H(x, z) - (inside ? 0.6 : 0));
+      c.copy(a).lerp(b, fbm(x / 70, z / 70, s, 3) * 0.9);
+      col[i * 3] = c.r;
+      col[i * 3 + 1] = c.g;
+      col[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    m.receiveShadow = false;
+    this.holeGroup.add(m);
+  }
+
+  /** Ponds: a rippling surface sitting in each hollow, fading out where the bank comes up through it. */
+  buildWater(hole) {
+    const H = this.hAt;
+    this.waterMats = [];
+    const level = WATER_LEVEL + 0.04;
+    for (const wd of hole.water || []) {
+      const r = Math.max(wd.rx, wd.ry) + 8;
+      const n = Math.round(r * 2);
+      const geo = new THREE.PlaneGeometry(r * 2, r * 2, n, n);
+      geo.rotateX(-Math.PI / 2);
+      geo.translate(wd.cx, level, wd.cy);
+      const pos = geo.attributes.position;
+      const depth = new Float32Array(pos.count);
+      for (let i = 0; i < pos.count; i++) depth[i] = level - H(pos.getX(i), pos.getZ(i));
+      geo.setAttribute('depth', new THREE.BufferAttribute(depth, 1));
+      const mat = waterMaterial();
+      const m = new THREE.Mesh(geo, mat);
+      m.renderOrder = 1;
+      this.waterMats.push(mat);
+      this.holeGroup.add(m);
+    }
   }
 
   /** The green's slope as drifting chevrons (only shown when putting). */
@@ -295,62 +545,144 @@ export class ShotView {
     mat.uniforms.uBox.value.set(x0, y0, size, size);
     mat.uniforms.uDir.value.set(sl.x / mag, sl.y / mag);
     mat.uniforms.uCup.value.set(hole.pin.x, hole.pin.y);
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(g.cx, 0.006, g.cy);
+    const sg = new THREE.PlaneGeometry(size, size, 48, 48);
+    sg.rotateX(-Math.PI / 2);
+    sg.translate(g.cx, 0, g.cy);
+    const sp = sg.attributes.position;
+    for (let i = 0; i < sp.count; i++) sp.setY(i, this.hAt(sp.getX(i), sp.getZ(i)) + 0.012);
+    const mesh = new THREE.Mesh(sg, mat);
     mesh.renderOrder = 1;
     this.holeGroup.add(mesh);
     this.slope = { mesh, mat, speed: 0.25 + mag * 1.1, alpha: 0 };
   }
 
   buildTrees(hole) {
-    const n = hole.trees.length;
-    // Indexed (shared-vertex) sphere so the crowns shade smoothly instead of faceted.
-    const canopyGeo = mergeVertices(new THREE.IcosahedronGeometry(1, 2));
+    const H = this.hAt;
     const rnd = mulberry32(hole.seed * 17 + 3);
-    const pos = canopyGeo.attributes.position;
-    // Lumpy crown: push each vertex in/out by layered waves so it reads as foliage.
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const y = pos.getY(i);
-      const z = pos.getZ(i);
-      const k = 1 + 0.09 * Math.sin(x * 5.1 + y * 2.3) + 0.07 * Math.sin(z * 6.7 - x * 3.1) + 0.05 * Math.sin(y * 9.3 + z * 4.2) + (rnd() - 0.5) * 0.04;
-      pos.setXYZ(i, x * k, y * k, z * k);
-    }
-    canopyGeo.computeVertexNormals();
+    // Indexed (shared-vertex) spheres so the crowns shade smoothly; lumpy so they read as foliage;
+    // darker underneath, where the leaves shade each other.
+    const crownGeo = (detail) => {
+      const geo = mergeVertices(new THREE.IcosahedronGeometry(1, detail));
+      const pos = geo.attributes.position;
+      const col = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const k = 1 + 0.1 * Math.sin(x * 5.1 + y * 2.3) + 0.08 * Math.sin(z * 6.7 - x * 3.1) + 0.06 * Math.sin(y * 9.3 + z * 4.2) + (rnd() - 0.5) * 0.06;
+        pos.setXYZ(i, x * k, y * k, z * k);
+        const l = 0.5 + 0.5 * Math.pow((y + 1) / 2, 0.8) + (rnd() - 0.5) * 0.08;
+        col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = l;
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      geo.computeVertexNormals();
+      return geo;
+    };
+    const pineGeo = (seg) => {
+      const parts = [];
+      for (let k = 0; k < 3; k++) {
+        const r = 1 - k * 0.27;
+        const cone = new THREE.ConeGeometry(r, 0.62, seg, 1);
+        cone.translate(0, 0.31 + k * 0.3, 0);
+        parts.push(cone);
+      }
+      const geo = mergeGeometries(parts.map((p) => p.toNonIndexed()));
+      const pos = geo.attributes.position;
+      const col = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        const r = Math.hypot(pos.getX(i), pos.getZ(i));
+        const l = 0.45 + 0.4 * (y / 1.25) + 0.25 * Math.min(1, r);
+        col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = l;
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      geo.computeVertexNormals();
+      return geo;
+    };
     const trunkGeo = new THREE.CylinderGeometry(0.5, 0.75, 1, 7);
     trunkGeo.translate(0, 0.5, 0);
-    const canopy = new THREE.InstancedMesh(canopyGeo, new THREE.MeshLambertMaterial({ color: 0xffffff }), n * 2);
-    const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshLambertMaterial({ color: 0x5a4632 }), n);
-    const greens = [0x3f7a35, 0x4f8a3a, 0x356b2e, 0x5b9442, 0x2f5f2c].map((c) => new THREE.Color(c));
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const p = new THREE.Vector3();
-    const s = new THREE.Vector3();
-    let ci = 0;
-    hole.trees.forEach((t, i) => {
-      const crown = t.r * 1.05;
-      p.set(t.x, 0, t.y);
-      s.set(t.r * 0.16, Math.max(1, t.h - crown * 1.4), t.r * 0.16);
-      m.compose(p, q.identity(), s);
-      trunks.setMatrixAt(i, m);
-      // two overlapping blobs per tree for a fuller, less geometric crown
-      for (let k = 0; k < 2; k++) {
-        const off = k === 0 ? 0 : 0.45;
-        p.set(t.x + Math.cos(t.rot) * crown * off, t.h - crown * (0.95 + off * 0.6), t.y + Math.sin(t.rot) * crown * off);
-        q.setFromAxisAngle(UP, t.rot + k);
-        s.set(crown * (1 - off * 0.3), crown * 1.15 * (1 - off * 0.25), crown * (1 - off * 0.3));
-        m.compose(p, q, s);
-        canopy.setMatrixAt(ci, m);
-        canopy.setColorAt(ci, greens[(t.v + k) % greens.length]);
-        ci++;
+    const leafMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const broad = [0x4a8a3a, 0x5b9a42, 0x3f7a35, 0x6aa448, 0x36682e, 0x7aa84a].map((c) => new THREE.Color(c));
+    const piney = [0x2f6238, 0x285a33, 0x3a6c3c].map((c) => new THREE.Color(c));
+
+    // Trees round the hole, then woods on the hills beyond it.
+    const list = hole.trees.map((t) => ({ ...t, pine: t.v >= 6 }));
+    const { w, h } = hole.bounds;
+    const far = [];
+    for (let i = 0; i < 2000; i++) {
+      const x = -300 + rnd() * (w + 600);
+      const y = -300 + rnd() * (h + 600);
+      const out = Math.hypot(Math.max(0, -x, x - w), Math.max(0, -y, y - h));
+      if (out < 38 || out > 290) continue;
+      if (rnd() > 0.85 - out / 600) continue;
+      const r = 4.5 + rnd() * 5;
+      far.push({ x, y, r, h: r * 2.3 + 4 + rnd() * 6, v: Math.floor(rnd() * 8), rot: rnd() * Math.PI * 2, pine: rnd() < 0.35 });
+    }
+
+    const make = (trees, detail, withTrunks, blobs = 3) => {
+      const broadTrees = trees.filter((t) => !t.pine);
+      const pines = trees.filter((t) => t.pine);
+      const crowns = new THREE.InstancedMesh(crownGeo(detail), leafMat, broadTrees.length * blobs || 1);
+      const cones = new THREE.InstancedMesh(pineGeo(detail > 1 ? 10 : 7), leafMat, pines.length || 1);
+      const trunks = withTrunks ? new THREE.InstancedMesh(trunkGeo, new THREE.MeshLambertMaterial({ color: 0x4e3c2b }), trees.length || 1) : null;
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion();
+      const p = new THREE.Vector3();
+      const sc = new THREE.Vector3();
+      const tint = new THREE.Color();
+      let ci = 0;
+      let ti = 0;
+      broadTrees.forEach((t) => {
+        const g = H(t.x, t.y) - 0.3;
+        const crown = t.r * 1.05;
+        if (trunks) {
+          p.set(t.x, g, t.y);
+          sc.set(t.r * 0.15, Math.max(1, t.h - crown * 1.4), t.r * 0.15);
+          trunks.setMatrixAt(ti++, m.compose(p, q.identity(), sc));
+        }
+        // three overlapping blobs per tree for a fuller, less geometric crown
+        for (let k = 0; k < blobs; k++) {
+          const off = k === 0 ? 0 : 0.5;
+          const ang = t.rot + k * 2.1;
+          p.set(t.x + Math.cos(ang) * crown * off, g + t.h - crown * (0.95 + off * 0.55), t.y + Math.sin(ang) * crown * off);
+          q.setFromAxisAngle(UP, t.rot + k);
+          sc.set(crown * (1 - off * 0.32), crown * 1.1 * (1 - off * 0.3), crown * (1 - off * 0.32));
+          crowns.setMatrixAt(ci, m.compose(p, q, sc));
+          tint.copy(broad[(t.v + k) % broad.length]).multiplyScalar(0.92 + ((t.v * 7 + k * 3) % 5) * 0.04);
+          crowns.setColorAt(ci++, tint);
+        }
+      });
+      pines.forEach((t, i) => {
+        const g = H(t.x, t.y) - 0.3;
+        const tall = t.h * 1.25;
+        if (trunks) {
+          p.set(t.x, g, t.y);
+          sc.set(t.r * 0.1, tall * 0.3, t.r * 0.1);
+          trunks.setMatrixAt(ti++, m.compose(p, q.identity(), sc));
+        }
+        p.set(t.x, g + tall * 0.18, t.y);
+        q.setFromAxisAngle(UP, t.rot);
+        sc.set(t.r * 0.78, tall * 0.85, t.r * 0.78);
+        cones.setMatrixAt(i, m.compose(p, q, sc));
+        cones.setColorAt(i, piney[t.v % piney.length]);
+      });
+      crowns.count = ci;
+      cones.count = pines.length;
+      for (const im of [crowns, cones, trunks]) {
+        if (!im) continue;
+        im.instanceMatrix.needsUpdate = true;
+        if (im.instanceColor) im.instanceColor.needsUpdate = true;
       }
-    });
-    canopy.count = ci;
-    canopy.instanceMatrix.needsUpdate = true;
-    canopy.instanceColor.needsUpdate = true;
-    trunks.instanceMatrix.needsUpdate = true;
-    this.holeGroup.add(trunks, canopy);
+      if (trunks) trunks.count = ti;
+      this.holeGroup.add(...[crowns, cones, trunks].filter(Boolean));
+    };
+    // full detail only for the trees lining the hole; the woods behind them get lighter crowns
+    const lining = [];
+    const deep = [];
+    for (const t of list) (distToPolyline(t.x, t.y, hole.centerline) < hole.clear + 28 ? lining : deep).push(t);
+    make(lining, 2, true);
+    make(deep, 1, true);
+    make(far, 1, false, 2);
   }
 
   buildFlag(hole) {
@@ -361,10 +693,11 @@ export class ShotView {
 
   buildFlagAt({ x, y }, waving) {
     const cup = new THREE.Group();
-    cup.position.set(x, 0, y);
+    const gy = this.hAt(x, y);
+    cup.position.set(x, gy, y);
     const punch = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 40), holePunchMat);
     punch.rotation.x = -Math.PI / 2;
-    punch.position.y = 0.004;
+    punch.position.y = 0.007;
     punch.renderOrder = 2;
     // Inside of the cup: a white liner ring at the top, then dark soil, then the bottom.
     const liner = new THREE.Mesh(
@@ -394,16 +727,16 @@ export class ShotView {
       m.renderOrder = 6;
       return m;
     };
-    const rim = flat(CUP_R * 0.9, CUP_R, 0xffffff, 0.95, 0.006);
-    const edge = flat(CUP_R, CUP_R + 0.014, 0x2f4a22, 0.55, 0.005);
+    const rim = flat(CUP_R * 0.9, CUP_R, 0xffffff, 0.95, 0.009);
+    const edge = flat(CUP_R, CUP_R + 0.014, 0x2f4a22, 0.55, 0.008);
     cup.add(punch, liner, wall, bottom, rim, edge);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 2.6 + CUP_DEPTH, 8), new THREE.MeshStandardMaterial({ color: 0xf5f1e6, roughness: 0.4 }));
-    pole.position.set(x, 1.3 - CUP_DEPTH / 2, y);
+    pole.position.set(x, gy + 1.3 - CUP_DEPTH / 2, y);
     pole.renderOrder = 4;
     const flagGeo = new THREE.PlaneGeometry(0.6, 0.4, 8, 4);
     flagGeo.translate(0.3, 0, 0);
     const flag = new THREE.Mesh(flagGeo, new THREE.MeshLambertMaterial({ color: 0xf2c14e, side: THREE.DoubleSide }));
-    flag.position.set(x, 2.38, y);
+    flag.position.set(x, gy + 2.38, y);
     this.holeGroup.add(cup, pole, flag);
     if (waving) {
       this.cup = cup;
@@ -418,15 +751,21 @@ export class ShotView {
     const S = 28;
     const ox = bx - size / 2;
     const oy = by - size / 2;
-    const img = paintGround(this.hole, S, ox, oy, size, size, this.noise);
+    const img = paintGround(this.hole, S, ox, oy, size, size, this.noise, { bed: true });
     const tex = new THREE.CanvasTexture(img);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     this.patch.material.map?.dispose();
     this.patch.material.map = tex;
     this.patch.material.needsUpdate = true;
-    this.patch.scale.set(size, size, 1);
-    this.patch.position.set(bx, 0.002, by);
+    const pg = new THREE.PlaneGeometry(size, size, 40, 40);
+    pg.rotateX(-Math.PI / 2);
+    pg.translate(bx, 0, by);
+    const pp = pg.attributes.position;
+    for (let i = 0; i < pp.count; i++) pp.setY(i, this.hAt(pp.getX(i), pp.getZ(i)) + 0.004);
+    pg.computeVertexNormals();
+    this.patch.geometry.dispose();
+    this.patch.geometry = pg;
     this.patch.visible = true;
   }
 
@@ -452,8 +791,8 @@ export class ShotView {
     const s = G.shot;
     const lx = s.landX ?? s.sim.x[s.sim.x.length - 1];
     const ly = s.landY ?? s.sim.y[s.sim.y.length - 1];
-    const land = new THREE.Vector3(lx, 0, ly);
-    const dir = land.clone().sub(new THREE.Vector3(s.sx, 0, s.sy));
+    const land = new THREE.Vector3(lx, this.hAt(lx, ly), ly);
+    const dir = new THREE.Vector3(lx - s.sx, 0, ly - s.sy);
     const carry = dir.length();
     dir.normalize();
     const dist = Math.min(20, Math.max(9, carry * 0.11));
@@ -511,6 +850,8 @@ export class ShotView {
     let ballY = resting ? lift + BALL_R : Math.max(BALL_R, b.z + BALL_R);
     if (G.state === 'holed' || G.state === 'done') ballY = BALL_R + (G.cupDrop || 0);
     const sunk = ballY < -BALL_R * 0.2;
+    const groundY = this.hAt(b.x, b.y);
+    ballY += groundY;
     const bm = this.ball.material;
     if (bm.stencilWrite !== sunk) {
       Object.assign(bm, sunk ? inCup : { depthTest: true, depthWrite: true, stencilWrite: false });
@@ -518,18 +859,19 @@ export class ShotView {
     }
     this.ball.position.set(b.x, ballY, b.y);
     this.tee.visible = onTee && (this.mode === 'address' || (this.mode === 'flight' && this.flightT < 1.5));
-    if (this.mode === 'address') this.tee.position.set(b.x, 0.015, b.y);
+    if (this.mode === 'address') this.tee.position.set(b.x, groundY + 0.015, b.y);
 
     // Golfer stands beside the ball, facing it, side-on to the aim line.
     const aim = this.mode === 'address' ? G.aim : this.shotAim ?? G.aim;
     if (this.mode === 'address') {
       this.shotAim = G.aim;
-      this.addressBall = new THREE.Vector3(b.x, 0, b.y);
+      this.addressBall = new THREE.Vector3(b.x, groundY, b.y);
     }
     const F = fwd3(aim);
     const D = right3(aim); // golfer's facing direction
     const base = this.addressBall;
     const gp = base.clone().addScaledVector(D, -this.golfer.standOff);
+    gp.y = this.hAt(gp.x, gp.z);
     this.golfer.root.position.copy(gp);
     this.golfer.root.rotation.y = Math.atan2(D.x, D.z);
     this.golfer.pose(swing);
@@ -568,11 +910,11 @@ export class ShotView {
     // Putts: sit a little to the right of the line (away from the golfer) so his body never hides the hole.
     const camSide = putt ? (tall ? 0.5 : 0.6) : tall ? -0.25 : 0.2;
     const camUp = putt ? (tall ? 2.0 : 1.85) : tall ? 1.7 : 1.55;
-    const pin3 = new THREE.Vector3(this.hole.pin.x, 0, this.hole.pin.y);
+    const pin3 = new THREE.Vector3(this.hole.pin.x, this.hAt(this.hole.pin.x, this.hole.pin.y), this.hole.pin.y);
     if (this.mode === 'land') {
       const o = this.orbit;
       this.landT += dt;
-      const ballGround = new THREE.Vector3(b.x, 0, b.y);
+      const ballGround = new THREE.Vector3(b.x, groundY, b.y);
       const airborne = G.state === 'moving' && G.shot?.phase === 'flight';
       // Once it's down, drift along with the ball as it bounces and rolls.
       if (!airborne) {
@@ -591,7 +933,7 @@ export class ShotView {
       look = airborne ? o.target.clone().addScaledVector(UP, 1).lerp(this.ball.position, 0.5) : this.ball.position.clone();
     } else if (this.mode === 'flight' && putt && this.flightT > 0.3) {
       // Ride along behind the putt, low to the green, then settle by the cup.
-      const bp = new THREE.Vector3(b.x, 0, b.y);
+      const bp = new THREE.Vector3(b.x, groundY, b.y);
       if (!this.puttDir) this.puttDir = F.clone();
       if (this.lastBall) {
         const vel = bp.clone().sub(this.lastBall);
@@ -636,12 +978,17 @@ export class ShotView {
       pos = ctr.clone().addScaledVector(D, Math.cos(a) * 4.6).addScaledVector(F, Math.sin(a) * 4.6).addScaledVector(UP, -0.4);
       look = ctr.clone().addScaledVector(F, 2.5).addScaledVector(UP, -0.05);
     }
+    // never let the camera end up inside a hill
+    pos.y = Math.max(pos.y, this.hAt(pos.x, pos.z) + 0.5);
     const k = this.snapCamera ? 1 : 1 - Math.exp(-dt * (this.titleCam ? 1.5 : this.mode === 'land' ? 5 : this.mode === 'flight' ? (putt ? 3.2 : 9) : 6));
     this.snapCamera = false;
     this.camPos.lerp(pos, k);
     this.camLook.lerp(look, k);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+    this.sky.position.copy(this.camPos);
+    this.sky.material.uniforms.uTime.value = now / 1000;
+    for (const wm of this.waterMats || []) wm.uniforms.uTime.value = now / 1000;
     // Zoom in a little as the ball flies away.
     let targetFov = this.mode === 'flight' && !putt ? this.baseFov * Math.max(0.55, 1 - this.flightT * 0.25) : this.baseFov;
     // Landing camera: wide while the ball drops in, then zoom in on it once it's down.
