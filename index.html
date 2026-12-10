@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#13281b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Overhead Golf</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --panel: rgba(11, 28, 19, 0.74);
+      --panel-solid: #10261a;
+      --line: rgba(243, 236, 219, 0.1);
+      --cream: #f3ecdb;
+      --muted: rgba(243, 236, 219, 0.6);
+      --brass: #e2b456;
+      --flag: #f2c14e;
+      --good: #7fd88f;
+      --ok: #f2c14e;
+      --bad: #ff8a7a;
+      --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+      --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', Roboto, system-ui, sans-serif;
+      --safe-t: env(safe-area-inset-top, 0px);
+      --safe-b: env(safe-area-inset-bottom, 0px);
+      --safe-l: env(safe-area-inset-left, 0px);
+      --safe-r: env(safe-area-inset-right, 0px);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%; overflow: hidden; background: #13281b; color: var(--cream);
+      font-family: var(--sans); -webkit-font-smoothing: antialiased;
+      user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+      touch-action: none; overscroll-behavior: none;
+    }
+    button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+    #world { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+    #view3d {
+      position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: ew-resize;
+      opacity: 0; pointer-events: none; transition: opacity 0.45s ease;
+    }
+    body.mode-3d #view3d { opacity: 1; pointer-events: auto; }
+    #modelNote {
+      position: fixed; z-index: 4; left: 50%; bottom: calc(var(--safe-b) + 12px); transform: translateX(-50%);
+      font-size: 11px; color: rgba(255,255,255,0.75); background: rgba(0,0,0,0.35); padding: 4px 10px; border-radius: 99px;
+      pointer-events: none; opacity: 0; transition: opacity 0.4s; white-space: nowrap;
+    }
+    body.mode-3d.standin #modelNote { opacity: 1; }
+    @media (max-width: 700px) { #modelNote { bottom: auto; top: calc(var(--safe-t) + 134px); } }
+
+    .card {
+      background: var(--panel);
+      backdrop-filter: blur(14px) saturate(140%);
+      -webkit-backdrop-filter: blur(14px) saturate(140%);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+    }
+    .hud { position: fixed; z-index: 5; }
+    .eyebrow { font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+
+    /* Hole card */
+    #holeCard { top: calc(var(--safe-t) + 12px); left: calc(var(--safe-l) + 12px); padding: 12px 14px 12px; min-width: 196px; }
+    #holeName { font-family: var(--serif); font-size: 20px; line-height: 1.15; margin: 2px 0 1px; }
+    .meta { font-size: 12.5px; color: var(--muted); }
+    .stats { display: flex; gap: 14px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
+    .stat label { display: block; font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+    .stat b { font-size: 15px; font-variant-numeric: tabular-nums; font-weight: 650; }
+
+    /* Wind + map */
+    #topRight { top: calc(var(--safe-t) + 12px); right: calc(var(--safe-r) + 12px); display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+    #wind { display: flex; align-items: center; gap: 10px; padding: 9px 13px 9px 10px; }
+    #windDial { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; background: rgba(255,255,255,0.04); }
+    #windArrow { width: 18px; height: 18px; transition: transform 0.6s ease; }
+    #wind b { font-size: 18px; font-variant-numeric: tabular-nums; }
+    #wind small { font-size: 11px; color: var(--muted); margin-left: 2px; }
+    .icon-btn { width: 44px; height: 44px; display: grid; place-items: center; }
+    .icon-btn svg { width: 20px; height: 20px; }
+    .icon-btn.on { background: rgba(226, 180, 86, 0.25); border-color: rgba(226, 180, 86, 0.6); }
+
+    /* Bottom left: spin + club */
+    #bottomLeft { left: calc(var(--safe-l) + 12px); bottom: calc(var(--safe-b) + 12px); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+    #club { display: flex; align-items: center; gap: 2px; padding: 6px; }
+    #club button { width: 40px; height: 48px; border-radius: 11px; font-size: 22px; color: var(--muted); }
+    #club button:active { background: rgba(255,255,255,0.08); }
+    #clubInfo { min-width: 112px; text-align: center; padding: 0 2px; }
+    #clubName { font-family: var(--serif); font-size: 17px; white-space: nowrap; }
+    #clubCarry { font-size: 11.5px; color: var(--brass); font-variant-numeric: tabular-nums; margin-top: 1px; }
+
+    #spinCtl { display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 8px; transition: opacity 0.2s; }
+    #spinCtl.disabled { opacity: 0.35; pointer-events: none; }
+    #spinBall {
+      position: relative; width: 48px; height: 48px; border-radius: 50%; touch-action: none; cursor: ns-resize;
+      background: radial-gradient(circle at 35% 30%, #fff 0%, #eceee8 60%, #aeb4a8 100%);
+      box-shadow: inset 0 -3px 6px rgba(0,0,0,0.15), 0 2px 6px rgba(0,0,0,0.3);
+    }
+    #spinBall::before { content: ''; position: absolute; left: 6px; right: 6px; top: 50%; border-top: 1px dashed rgba(0,0,0,0.18); }
+    #spinDot {
+      position: absolute; left: 50%; top: 50%; width: 13px; height: 13px; border-radius: 50%;
+      background: #c9412f; box-shadow: 0 0 0 2px rgba(255,255,255,0.8); transform: translate(-50%, -50%);
+    }
+    #spinText label { display: block; font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+    #spinLabel { font-size: 13px; font-weight: 600; }
+
+    /* Swing pad */
+    #pad {
+      position: fixed; z-index: 6;
+      right: calc(var(--safe-r) + 12px); bottom: calc(var(--safe-b) + 12px);
+      width: clamp(112px, 30vw, 156px); height: min(54vh, 430px);
+      border-radius: 24px; touch-action: none; cursor: grab;
+      background: linear-gradient(180deg, rgba(11, 28, 19, 0.55), rgba(11, 28, 19, 0.82));
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(226, 180, 86, 0.28);
+      box-shadow: 0 12px 34px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.06);
+      transition: opacity 0.25s;
+    }
+    #pad canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #pad.disabled { opacity: 0.55; }
+    #pad .pad-label { position: absolute; bottom: 9px; left: 0; right: 0; text-align: center; font-size: 9.5px; letter-spacing: 0.16em; color: var(--muted); font-weight: 650; pointer-events: none; }
+    #padMsg {
+      position: fixed; z-index: 7; right: calc(var(--safe-r) + 12px); bottom: calc(var(--safe-b) + 12px + min(54vh, 430px) + 8px);
+      max-width: 230px; padding: 8px 12px; border-radius: 12px; font-size: 13px; line-height: 1.3;
+      background: rgba(30, 15, 10, 0.85); color: #ffe1d8; opacity: 0; transform: translateY(6px); transition: 0.2s; pointer-events: none;
+    }
+    #padMsg.show { opacity: 1; transform: none; }
+
+    /* Shot report */
+    #report {
+      top: calc(var(--safe-t) + 12px); left: 50%; transform: translateX(-50%);
+      width: min(430px, calc(100vw - 24px)); padding: 12px 14px 12px; transition: opacity 0.25s;
+    }
+    #report.hidden { opacity: 0; pointer-events: none; }
+    #report.pop { animation: pop 0.35s cubic-bezier(.2,1.4,.4,1); }
+    @keyframes pop { from { transform: translateX(-50%) scale(0.94); opacity: 0; } to { transform: translateX(-50%) scale(1); opacity: 1; } }
+    .rep-head { display: flex; align-items: baseline; gap: 8px; }
+    #repShape { font-family: var(--serif); font-size: 21px; }
+    #repClub { font-size: 12px; color: var(--muted); }
+    .pill { margin-left: auto; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; padding: 3px 9px; border-radius: 99px; }
+    .pill.good { background: rgba(127, 216, 143, 0.18); color: var(--good); }
+    .pill.ok { background: rgba(242, 193, 78, 0.18); color: var(--ok); }
+    .pill.bad { background: rgba(255, 138, 122, 0.18); color: var(--bad); }
+    #repMetrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 9px; }
+    .metric { background: rgba(255,255,255,0.045); border-radius: 9px; padding: 6px 8px; border-left: 3px solid transparent; }
+    .metric span { display: block; font-size: 9.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+    .metric b { font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .metric.good { border-left-color: var(--good); }
+    .metric.ok { border-left-color: var(--ok); }
+    .metric.bad { border-left-color: var(--bad); }
+    .metric.neutral { border-left-color: rgba(243,236,219,0.25); }
+    #repLaunch { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 10px; margin: 0 0 9px; padding: 7px 9px; border-radius: 9px; background: rgba(0,0,0,0.18); }
+    #repLaunch span { display: block; font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+    #repLaunch b { font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--brass); }
+    #repTip { font-size: 13px; line-height: 1.35; color: var(--cream); opacity: 0.9; }
+    .rep-foot { display: flex; align-items: center; gap: 10px; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line); }
+    #repResult { font-size: 12.5px; color: var(--brass); font-variant-numeric: tabular-nums; flex: 1; }
+    #mulligan { font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 9px; background: rgba(255,255,255,0.07); white-space: nowrap; }
+    #mulligan.hidden { display: none; }
+    #report.compact { width: auto; max-width: calc(100vw - 24px); padding: 8px 12px; cursor: pointer; }
+    #report.compact #repMetrics, #report.compact #repTip, #report.compact #repLaunch { display: none !important; }
+    #report.compact #repShape { font-size: 16px; }
+    #report.compact .rep-foot { margin-top: 4px; padding-top: 5px; }
+    #report.compact .pill { margin-left: 10px; }
+    #report.compact #repResult::after { content: '  ▾'; color: var(--muted); }
+
+    /* Toast */
+    .toast {
+      position: fixed; z-index: 8; left: 50%; top: 42%; transform: translate(-50%, -50%) scale(0.9);
+      font-family: var(--serif); font-size: clamp(28px, 6vw, 46px); text-shadow: 0 3px 18px rgba(0,0,0,0.55);
+      opacity: 0; transition: 0.3s; pointer-events: none; white-space: nowrap;
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    .toast.good { color: #ffe08a; }
+    .toast.bad { color: #ffb4a8; }
+    .toast.warn { color: #ffe1b0; }
+    .toast.title { font-size: clamp(24px, 5vw, 36px); }
+
+    /* Overlays */
+    .overlay {
+      position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px;
+      background: radial-gradient(ellipse at center, rgba(10, 26, 17, 0.55), rgba(6, 16, 10, 0.88));
+      transition: opacity 0.35s;
+    }
+    .overlay.hidden { opacity: 0; pointer-events: none; }
+    .sheet { width: min(460px, 100%); padding: 26px 24px 22px; border-radius: 22px; background: rgba(14, 34, 23, 0.92); border: 1px solid rgba(226,180,86,0.25); box-shadow: 0 30px 80px rgba(0,0,0,0.5); }
+    .sheet h1 { font-family: var(--serif); font-weight: 500; font-size: 38px; line-height: 1.05; }
+    .sheet h1 em { color: var(--flag); font-style: italic; }
+    .sheet .sub { color: var(--muted); margin-top: 6px; font-size: 14px; }
+    .steps { list-style: none; margin: 20px 0 14px; display: grid; gap: 12px; }
+    .steps li { display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: center; }
+    .steps .n { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: rgba(226,180,86,0.16); color: var(--brass); font-weight: 700; }
+    .steps b { display: block; font-size: 14.5px; }
+    .steps span { font-size: 12.5px; color: var(--muted); line-height: 1.35; }
+    .tips { font-size: 12.5px; line-height: 1.5; color: var(--muted); background: rgba(255,255,255,0.04); border-radius: 12px; padding: 10px 12px; }
+    .tips b { color: var(--cream); font-weight: 600; }
+    .primary {
+      margin-top: 18px; width: 100%; padding: 14px; border-radius: 14px; font-weight: 700; font-size: 16px; letter-spacing: 0.02em;
+      background: linear-gradient(180deg, #f0c565, #d9a443); color: #1b170c; box-shadow: 0 6px 18px rgba(217,164,67,0.35);
+    }
+    .primary:active { transform: translateY(1px); }
+    #doneTitle { text-align: center; font-size: 44px; }
+    #doneSub { text-align: center; }
+    #doneCard table { width: 100%; border-collapse: collapse; margin-top: 18px; font-variant-numeric: tabular-nums; font-size: 14px; }
+    #doneCard th { font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); text-align: left; padding: 6px 4px; font-weight: 600; }
+    #doneCard td { padding: 8px 4px; border-top: 1px solid var(--line); }
+    #doneCard td:nth-child(3), #doneCard td:nth-child(4), #doneCard th:nth-child(3), #doneCard th:nth-child(4) { text-align: right; }
+    #doneCard tfoot td { font-weight: 700; border-top: 1px solid rgba(226,180,86,0.4); }
+    #doneCard small { color: var(--muted); font-weight: 500; }
+    td.under { color: #ffe08a; font-weight: 700; }
+    td.over { color: #ffb4a8; }
+
+    @media (max-width: 700px) {
+      #holeCard { min-width: 0; padding: 10px 12px; }
+      #holeName { font-size: 17px; }
+      .stats { gap: 11px; }
+      #report { top: calc(var(--safe-t) + 132px); }
+      #repShape { font-size: 18px; }
+      #repMetrics { gap: 5px; }
+      .metric { padding: 5px 6px; }
+      .metric b { font-size: 11.5px; }
+      #wind { padding: 7px 10px 7px 8px; }
+      #clubInfo { min-width: 92px; }
+      #clubName { font-size: 15px; }
+      #club button { width: 34px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="world"></canvas>
+  <canvas id="view3d"></canvas>
+  <div id="modelNote">Stand-in golfer · realistic model coming</div>
+
+  <div id="holeCard" class="hud card">
+    <div class="eyebrow">Hole <span id="holeNum">1</span> of <span id="holeCount">3</span></div>
+    <div id="holeName">—</div>
+    <div class="meta"><span id="holePar">Par 4</span> · <span id="holeYards">0 yds</span></div>
+    <div class="stats">
+      <div class="stat"><label>Shot</label><b id="stroke">1</b></div>
+      <div class="stat"><label>To pin</label><b id="toPin">—</b></div>
+      <div class="stat"><label>Lie</label><b id="lie">Tee</b></div>
+    </div>
+  </div>
+
+  <div id="topRight" class="hud">
+    <div id="wind" class="card" title="Wind">
+      <div id="windDial">
+        <svg id="windArrow" viewBox="0 0 24 24" fill="none" stroke="#f3ecdb" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
+      </div>
+      <div><b id="windMph">0</b><small>mph</small></div>
+    </div>
+    <button id="mapBtn" class="card icon-btn" title="Whole hole view">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#f3ecdb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>
+    </button>
+  </div>
+
+  <div id="report" class="hud card hidden">
+    <div class="rep-head"><span id="repShape">Straight</span><span id="repClub"></span><span id="repContact" class="pill good">Pure</span></div>
+    <div id="repMetrics"></div>
+    <div id="repLaunch"></div>
+    <div id="repTip"></div>
+    <div class="rep-foot"><span id="repResult"></span><button id="mulligan" class="hidden">↺ Mulligan</button></div>
+  </div>
+
+  <div id="bottomLeft" class="hud">
+    <div id="spinCtl" class="card">
+      <div id="spinBall" title="Drag up for topspin, down for backspin. Double-click to reset."><div id="spinDot"></div></div>
+      <div id="spinText"><label>Spin</label><span id="spinLabel">Normal</span></div>
+    </div>
+    <div id="club" class="card">
+      <button id="clubPrev" aria-label="Previous club">‹</button>
+      <div id="clubInfo"><div id="clubName">Driver</div><div id="clubCarry">240 y carry</div></div>
+      <button id="clubNext" aria-label="Next club">›</button>
+    </div>
+  </div>
+
+  <div id="pad" class="disabled"><canvas></canvas><div class="pad-label">SWING</div></div>
+  <div id="padMsg"></div>
+  <div id="toast" class="toast"></div>
+
+  <div id="title" class="overlay">
+    <div class="sheet">
+      <div class="eyebrow">Three-hole prototype</div>
+      <h1>Overhead <em>Golf</em></h1>
+      <p class="sub">The swing is everything. Your finger is the club.</p>
+      <ul class="steps">
+        <li><div class="n">1</div><div><b>Touch the ball</b><span>in the swing pad, bottom right.</span></div></li>
+        <li><div class="n">2</div><div><b>Pull down slowly</b><span>That’s your backswing — how far you pull sets the power.</span></div></li>
+        <li><div class="n">3</div><div><b>Swing up through the ball</b><span>Tempo, pace and how straight you swing decide how pure it is.</span></div></li>
+      </ul>
+      <div class="tips">
+        <b>Shape it:</b> swing up-and-right (in-to-out) to draw it, up-and-left (out-to-in) to fade it.
+        <b>Rushing</b> shuts the face (left); <b>decelerating</b> leaves it open (right).
+        Drag on the course to aim. Use the spin ball for backspin or topspin.
+      </div>
+      <button id="startBtn" class="primary">Tee off</button>
+    </div>
+  </div>
+
+  <div id="holeDone" class="overlay hidden">
+    <div class="sheet">
+      <h1 id="doneTitle">Par</h1>
+      <p id="doneSub" class="sub"></p>
+      <div id="doneCard"></div>
+      <button id="doneNext" class="primary">Next hole</button>
+    </div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

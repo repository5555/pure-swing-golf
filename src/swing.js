@@ -1,0 +1,485 @@
+// The swing pad: touch the ball, pull down (backswing), swing up through it.
+// Everything about the shot comes from how that finger/mouse stroke was made.
+import { clamp, gauss, deg } from './util.js';
+
+/** Knobs for the feel of the swing. Tweak these to make it easier or harder. */
+export const TUNING = {
+  ballYFrac: 0.27, // where the ball sits in the pad (fraction of pad height)
+  backswingFrac: 0.62, // pull this far below the ball (fraction of pad height) = 100% power
+  addressRadius: 48, // how close to the ball (px) your touch must start
+  reverseThreshold: 10, // px of upward movement that counts as starting the downswing
+  idealTempo: 3.0, // backswing time ÷ downswing time (tour players are ~3:1)
+  idealTempoPutt: 2.0,
+  tempoTolerance: 0.4, // how far (log-ratio) from ideal still counts as perfect
+  idealDownswing: (p) => 0.11 + 0.15 * Math.min(p, 1), // seconds from top to impact
+  paceTolerance: 0.25, // how far (log-ratio) from ideal pace still counts as perfect
+  straightTolerance: 0.08, // max sideways wobble, as a fraction of swing length
+  pathScale: 0.32, // finger angle → club path degrees
+  maxPath: 14,
+  faceFromPace: 14, // degrees of face rotation per unit of pace error
+};
+
+const score = (err, tol, span) => clamp(1 - Math.max(0, err - tol) / span, 0, 1);
+
+/**
+ * Turn the recorded stroke into swing numbers.
+ * samples: [{x, y, t}] in pad pixels / seconds, from address to just before impact.
+ */
+export function analyzeSwing(samples, impact, geo, putter) {
+  const { ballY, lmax } = geo;
+  let maxY = -Infinity;
+  for (const s of samples) maxY = Math.max(maxY, s.y);
+  const L = Math.max(1, maxY - ballY);
+  const rawPower = L / lmax;
+  const overswing = putter ? 0 : Math.max(0, rawPower - 1);
+  const power = Math.min(rawPower, putter ? 1 : 1.08);
+
+  const iStart = Math.max(0, samples.findIndex((s) => s.y - ballY > 5));
+  const iTopArrive = Math.max(0, samples.findIndex((s) => s.y >= maxY - 4));
+  let iTopLeave = iTopArrive;
+  for (let i = iTopArrive; i < samples.length; i++) if (samples[i].y >= maxY - 4) iTopLeave = i;
+
+  const tB = Math.max(0.04, samples[iTopArrive].t - samples[iStart].t);
+  const tD = Math.max(0.02, impact.t - samples[iTopLeave].t);
+  const pause = Math.max(0, samples[iTopLeave].t - samples[iTopArrive].t);
+  const tempo = tB / tD;
+  const idealTempo = putter ? TUNING.idealTempoPutt : TUNING.idealTempo;
+  const tempoLn = Math.log(tempo / idealTempo);
+  const tempoScore = score(Math.abs(tempoLn), TUNING.tempoTolerance, 0.9);
+
+  const idealD = TUNING.idealDownswing(power) * (putter ? 1.5 : 1);
+  const paceLn = Math.log(idealD / tD); // + means faster than ideal
+  const paceScore = score(Math.abs(paceLn), TUNING.paceTolerance, 0.8);
+
+  // Straightness: biggest sideways wobble from the top → impact line.
+  const A = samples[iTopLeave];
+  const B = impact;
+  const abx = B.x - A.x;
+  const aby = B.y - A.y;
+  const abl = Math.hypot(abx, aby) || 1;
+  let maxDev = 0;
+  for (let i = iTopLeave; i < samples.length; i++) {
+    const s = samples[i];
+    maxDev = Math.max(maxDev, Math.abs((s.x - A.x) * aby - (s.y - A.y) * abx) / abl);
+  }
+  const straightErr = maxDev / Math.max(L, 30);
+  const straightScore = score(straightErr, TUNING.straightTolerance, 0.22);
+
+  // Path: direction the finger travelled through the last part of the downswing.
+  let P = A;
+  for (let i = iTopLeave; i < samples.length; i++) {
+    if (samples[i].y <= ballY + 0.45 * L) {
+      P = samples[i];
+      break;
+    }
+  }
+  if (P.y - B.y < 8) P = A;
+  const fingerAngle = deg(Math.atan2(B.x - P.x, P.y - B.y)); // + = moving right (in-to-out)
+  let path = clamp(fingerAngle * TUNING.pathScale, -TUNING.maxPath, TUNING.maxPath);
+
+  // Face: rushing the downswing shuts the face, decelerating leaves it open.
+  const paceErr = Math.sign(paceLn) * Math.max(0, Math.abs(paceLn) - 0.08);
+  let face = clamp(-paceErr * TUNING.faceFromPace, -12, 12);
+  const sigma = 0.5 + (1 - tempoScore) * 3 + (1 - straightScore) * 4 + overswing * 30;
+  face += gauss() * sigma;
+  if (putter) {
+    face *= 0.3;
+    path *= 0.3;
+  }
+  const startDeg = 0.8 * face + 0.2 * path;
+  const curveDeg = putter ? 0 : face - path;
+
+  let contact = clamp(tempoScore * 0.38 + straightScore * 0.32 + paceScore * 0.3 - overswing * 3, 0, 1);
+  const quick = paceLn > 0.12 || tempoLn < -0.5;
+  let contactLabel;
+  if (contact >= 0.9) contactLabel = 'Pure';
+  else if (contact >= 0.72) contactLabel = 'Solid';
+  else if (contact >= 0.45) contactLabel = quick ? 'Thin' : 'Heavy';
+  else contactLabel = quick ? 'Topped' : 'Chunked';
+  if (putter && contact < 0.72) contactLabel = 'Mis-hit';
+  const contactMult = contact >= 0.9 ? 1 : 0.7 + 0.3 * (contact / 0.9);
+  const paceMult = paceLn < 0 ? clamp(1 + paceLn * 0.35, 0.7, 1) : 1 + Math.min(0.04, paceLn * 0.08);
+
+  const result = {
+    power,
+    rawPower,
+    overswing,
+    tB,
+    tD,
+    pause,
+    tempo,
+    idealTempo,
+    tempoScore,
+    paceLn,
+    paceScore,
+    straightErr,
+    straightScore,
+    fingerAngle,
+    path,
+    face,
+    startDeg,
+    curveDeg,
+    contact,
+    contactLabel,
+    contactMult,
+    paceMult,
+    putter,
+  };
+  result.shape = shapeName(result);
+  result.tip = tipFor(result);
+  return result;
+}
+
+function shapeName(r) {
+  if (r.putter) {
+    if (r.startDeg < -1) return 'Pulled';
+    if (r.startDeg > 1) return 'Pushed';
+    return 'On line';
+  }
+  const dir = r.startDeg < -2.5 ? 'Pull' : r.startDeg > 2.5 ? 'Push' : '';
+  const c = r.curveDeg;
+  let curve = '';
+  if (c <= -5) curve = 'Hook';
+  else if (c <= -1.5) curve = 'Draw';
+  else if (c >= 5) curve = 'Slice';
+  else if (c >= 1.5) curve = 'Fade';
+  return [dir, curve].filter(Boolean).join(' ') || 'Straight';
+}
+
+function tipFor(r) {
+  if (r.overswing > 0.03) return 'Overswing — the extra length cost you control. Stop at the 100% line.';
+  if (r.tempoScore < 0.8 && Math.log(r.tempo / r.idealTempo) < 0)
+    return `Backswing was rushed (${r.tempo.toFixed(1)}:1). Take it back slower — aim for about ${r.idealTempo}:1.`;
+  if (r.paceScore < 0.85 && r.paceLn > 0)
+    return r.putter
+      ? 'Jabbed it — a quick stroke pulls putts left. Let it swing.'
+      : 'Rushed the downswing — the face shut, so it started left. Smooth it out.';
+  if (r.paceScore < 0.85 && r.paceLn < 0)
+    return r.putter
+      ? 'Decelerated — the face stayed open. Accelerate through the ball.'
+      : 'Decelerated through the ball — the face stayed open (push/slice) and lost distance.';
+  if (r.tempoScore < 0.8) return `Very slow takeaway (${r.tempo.toFixed(1)}:1) — keep the swing flowing.`;
+  if (r.straightScore < 0.85) return 'Wobbly stroke — swing on one smooth line through the ball.';
+  if (r.putter) return 'Smooth stroke.';
+  if (r.path > 3 && r.curveDeg <= -5) return 'Big in-to-out path — the face was well closed to it, so it hooked. Lean less for a gentle draw.';
+  if (r.path < -3 && r.curveDeg >= 5) return 'Big out-to-in path — the face was well open to it, so it sliced. Lean less for a gentle fade.';
+  if (r.path > 2 && r.curveDeg < -1.5) return 'In-to-out path with the face closed to it — that’s a draw.';
+  if (r.path < -2 && r.curveDeg > 1.5) return 'Out-to-in path with the face open to it — that’s a fade.';
+  if (r.contactLabel === 'Pure') return 'Pure. Great tempo and pace.';
+  return 'Solid swing.';
+}
+
+export class SwingPad {
+  constructor(el, handlers) {
+    this.el = el;
+    this.canvas = el.querySelector('canvas');
+    this.ctx = this.canvas.getContext('2d');
+    this.handlers = handlers;
+    this.enabled = false;
+    this.phase = 'idle';
+    this.samples = [];
+    this.follow = [];
+    this.trace = null; // last swing's stroke, kept on screen until the next one
+    this.estimate = () => '';
+    this.ticks = () => [];
+    this.hint = true;
+    this.hintStart = performance.now();
+    this.flash = 0;
+    el.addEventListener('pointerdown', (e) => this.down(e));
+    el.addEventListener('pointermove', (e) => this.move(e));
+    el.addEventListener('pointerup', (e) => this.up(e));
+    el.addEventListener('pointercancel', (e) => this.up(e, true));
+    this.resize();
+  }
+
+  resize() {
+    const r = this.el.getBoundingClientRect();
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.w = r.width;
+    this.h = r.height;
+    this.canvas.width = Math.round(r.width * this.dpr);
+    this.canvas.height = Math.round(r.height * this.dpr);
+  }
+
+  get geo() {
+    return {
+      ballX: this.w / 2,
+      ballY: this.h * TUNING.ballYFrac,
+      lmax: this.h * TUNING.backswingFrac,
+    };
+  }
+
+  local(e) {
+    return { x: e.clientX - this.rect.left, y: e.clientY - this.rect.top, t: e.timeStamp / 1000 };
+  }
+
+  setEnabled(on) {
+    this.enabled = on;
+    this.el.classList.toggle('disabled', !on);
+    if (!on && this.phase !== 'through' && this.phase !== 'idle') this.phase = 'idle';
+  }
+
+  down(e) {
+    if (!this.enabled || this.phase !== 'idle') return;
+    e.preventDefault();
+    this.rect = this.el.getBoundingClientRect();
+    const p = this.local(e);
+    const g = this.geo;
+    if (Math.hypot(p.x - g.ballX, p.y - g.ballY) > TUNING.addressRadius) {
+      this.flash = performance.now();
+      this.handlers.onMessage?.('Start your swing on the ball');
+      return;
+    }
+    try {
+      this.el.setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic or already-released pointer */
+    }
+    this.pointerId = e.pointerId;
+    this.phase = 'address';
+    this.samples = [p];
+    this.follow = [];
+    this.maxY = p.y;
+    this.trace = null;
+    this.hint = false;
+    this.handlers.onAddress?.();
+  }
+
+  move(e) {
+    if (e.pointerId !== this.pointerId) return;
+    if (this.phase === 'idle' || this.phase === 'done') return;
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    for (const ev of evs.length ? evs : [e]) this.add(this.local(ev));
+  }
+
+  add(p) {
+    const g = this.geo;
+    if (this.phase === 'through') {
+      this.follow.push(p);
+      return;
+    }
+    const prev = this.samples[this.samples.length - 1];
+    if (p.t <= prev.t) p.t = prev.t + 0.001;
+    this.samples.push(p);
+    if (this.phase === 'address') {
+      if (p.y - g.ballY > 5) this.phase = 'back';
+      else if (g.ballY - p.y > 16) return this.cancel('Pull down first — that’s your backswing');
+    }
+    if (this.phase === 'back') {
+      if (p.y > this.maxY) this.maxY = p.y;
+      else if (p.y < this.maxY - TUNING.reverseThreshold) this.phase = 'down';
+    } else if (this.phase === 'down') {
+      if (p.y > this.maxY) {
+        this.maxY = p.y;
+        this.phase = 'back';
+      } else if (p.y <= g.ballY) {
+        // Impact! Interpolate the exact crossing moment.
+        const f = (prev.y - g.ballY) / Math.max(0.001, prev.y - p.y);
+        const impact = { x: prev.x + (p.x - prev.x) * f, y: g.ballY, t: prev.t + (p.t - prev.t) * f };
+        this.samples.pop();
+        if (this.maxY - g.ballY < 6) return this.cancel('');
+        const result = analyzeSwing(this.samples, impact, g, this.isPutter);
+        this.samples.push(impact);
+        this.phase = 'through';
+        this.follow = [impact, p];
+        this.trace = { samples: this.samples, follow: this.follow, result, impact, at: performance.now() };
+        this.impactAt = performance.now();
+        this.lastTopB = (this.maxY - g.ballY) / g.lmax;
+        this.lastResult = result;
+        this.handlers.onSwing?.(result);
+      }
+    }
+  }
+
+  up(e, cancelled) {
+    if (e.pointerId !== this.pointerId) return;
+    if (this.phase === 'back' || this.phase === 'down') {
+      const big = this.maxY - this.geo.ballY > 15;
+      this.cancel(big && !cancelled ? 'Swing up through the ball to hit it' : '');
+    } else if (this.phase === 'address') {
+      this.phase = 'idle';
+    } else if (this.phase === 'through') {
+      this.phase = 'idle';
+    }
+    this.pointerId = null;
+  }
+
+  cancel(msg) {
+    this.phase = 'idle';
+    this.samples = [];
+    if (msg) this.handlers.onMessage?.(msg);
+  }
+
+  draw(now) {
+    const { ctx, dpr, w, h } = this;
+    const g = this.geo;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const active = this.phase !== 'idle' && this.phase !== 'through';
+
+    // Target line
+    ctx.strokeStyle = 'rgba(243,236,219,0.13)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 6]);
+    ctx.beginPath();
+    ctx.moveTo(g.ballX, 8);
+    ctx.lineTo(g.ballX, h - 8);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Shape hints in the top corners
+    ctx.font = '600 9.5px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillStyle = 'rgba(243,236,219,0.38)';
+    ctx.textBaseline = 'top';
+    if (this.isPutter) {
+      ctx.textAlign = 'center';
+      ctx.fillText('PUTT', w / 2, 10);
+    } else {
+      ctx.textAlign = 'left';
+      ctx.fillText('↖ FADE', 10, 10);
+      ctx.textAlign = 'right';
+      ctx.fillText('DRAW ↗', w - 10, 10);
+    }
+
+    // Power ticks with distances for the selected club
+    const ticks = this.ticks();
+    ctx.font = '600 10px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textBaseline = 'middle';
+    for (const tk of ticks) {
+      const y = g.ballY + g.lmax * tk.p;
+      const full = tk.p === 1;
+      ctx.strokeStyle = full ? 'rgba(226,180,86,0.75)' : 'rgba(243,236,219,0.22)';
+      ctx.lineWidth = full ? 1.5 : 1;
+      const half = full ? w * 0.27 : w * 0.14;
+      ctx.beginPath();
+      ctx.moveTo(g.ballX - half, y);
+      ctx.lineTo(g.ballX + half, y);
+      ctx.stroke();
+      ctx.fillStyle = full ? 'rgba(226,180,86,0.9)' : 'rgba(243,236,219,0.45)';
+      ctx.textAlign = 'left';
+      ctx.fillText(tk.label, g.ballX + half + 4, y);
+    }
+    if (!this.isPutter) {
+      const y100 = g.ballY + g.lmax;
+      const grd = ctx.createLinearGradient(0, y100, 0, h);
+      grd.addColorStop(0, 'rgba(255,110,90,0.0)');
+      grd.addColorStop(1, 'rgba(255,110,90,0.22)');
+      ctx.fillStyle = grd;
+      ctx.fillRect(0, y100, w, h - y100);
+    }
+
+    // Stroke trace (live or last swing)
+    const samples = active ? this.samples : this.trace?.samples;
+    const follow = active ? null : this.trace?.follow;
+    if (samples && samples.length > 1) {
+      const fade = active ? 1 : clamp(1 - (now - this.trace.at - 6000) / 3000, 0.35, 1);
+      let maxI = 0;
+      samples.forEach((s, i) => {
+        if (s.y > samples[maxI].y) maxI = i;
+      });
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = `rgba(243,236,219,${0.45 * fade})`;
+      ctx.beginPath();
+      ctx.moveTo(samples[0].x, samples[0].y);
+      for (let i = 1; i <= maxI; i++) ctx.lineTo(samples[i].x, samples[i].y);
+      ctx.stroke();
+      if (samples.length - 1 > maxI) {
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = `rgba(242,193,78,${0.95 * fade})`;
+        ctx.beginPath();
+        ctx.moveTo(samples[maxI].x, samples[maxI].y);
+        for (let i = maxI + 1; i < samples.length; i++) ctx.lineTo(samples[i].x, samples[i].y);
+        ctx.stroke();
+      }
+      if (follow && follow.length > 1) {
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = `rgba(242,193,78,${0.35 * fade})`;
+        ctx.beginPath();
+        ctx.moveTo(follow[0].x, follow[0].y);
+        for (const p of follow) ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+      }
+    }
+
+    // The ball
+    const flashOn = now - this.flash < 500;
+    const br = 13;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath();
+    ctx.ellipse(g.ballX + 2, g.ballY + 3, br, br * 0.9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const bg = ctx.createRadialGradient(g.ballX - 4, g.ballY - 5, 1, g.ballX, g.ballY, br);
+    bg.addColorStop(0, '#ffffff');
+    bg.addColorStop(0.75, '#eceee8');
+    bg.addColorStop(1, '#b6bbb0');
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.arc(g.ballX, g.ballY, br, 0, Math.PI * 2);
+    ctx.fill();
+    if (this.enabled && this.phase === 'idle') {
+      const pulse = (now / 1100) % 1;
+      ctx.strokeStyle = flashOn ? 'rgba(255,120,100,0.9)' : `rgba(242,193,78,${0.8 * (1 - pulse)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(g.ballX, g.ballY, br + 4 + pulse * 14, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Live power read-out while swinging
+    if (active && this.phase !== 'address') {
+      const p = (this.maxY - g.ballY) / g.lmax;
+      const last = this.samples[this.samples.length - 1];
+      const label = this.estimate(p);
+      ctx.font = '700 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const over = !this.isPutter && p > 1.0;
+      const ly = clamp(last.y + 30, 20, h - 14);
+      const tw = ctx.measureText(label).width + 14;
+      ctx.fillStyle = over ? 'rgba(200,60,45,0.9)' : 'rgba(10,25,16,0.85)';
+      ctx.beginPath();
+      ctx.roundRect(clamp(last.x, tw / 2 + 2, w - tw / 2 - 2) - tw / 2, ly - 11, tw, 22, 11);
+      ctx.fill();
+      ctx.fillStyle = over ? '#fff' : '#f2c14e';
+      ctx.fillText(label, clamp(last.x, tw / 2 + 2, w - tw / 2 - 2), ly + 0.5);
+    }
+
+    // Ghost finger demo until the first swing
+    if (this.hint && this.enabled && this.phase === 'idle') {
+      const cyc = ((now - this.hintStart) / 2600) % 1;
+      let y = g.ballY;
+      let x = g.ballX;
+      let a = 0;
+      if (cyc < 0.12) a = cyc / 0.12;
+      else if (cyc < 0.55) {
+        a = 1;
+        y = g.ballY + g.lmax * 0.8 * ease((cyc - 0.12) / 0.43);
+        x = g.ballX - 6 * ease((cyc - 0.12) / 0.43);
+      } else if (cyc < 0.62) {
+        a = 1;
+        y = g.ballY + g.lmax * 0.8;
+        x = g.ballX - 6;
+      } else if (cyc < 0.78) {
+        a = 1;
+        const k = (cyc - 0.62) / 0.16;
+        y = g.ballY + g.lmax * 0.8 - (g.lmax * 0.8 + 50) * k * k;
+        x = g.ballX - 6 + 10 * k;
+      } else {
+        a = Math.max(0, 1 - (cyc - 0.78) / 0.1);
+        y = g.ballY - 50;
+        x = g.ballX + 4;
+      }
+      ctx.fillStyle = `rgba(255,255,255,${0.28 * a})`;
+      ctx.strokeStyle = `rgba(255,255,255,${0.6 * a})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x, y, 17, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+}
+
+const ease = (t) => t * t * (3 - 2 * t);

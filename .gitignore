@@ -1,0 +1,10 @@
+# Local Claude/editor settings
+.claude/
+node_modules/
+.DS_Store
+Thumbs.db
+
+# Raw Mixamo downloads stay private (Adobe's terms don't allow sharing the raw files);
+# only the converted models/golfer.glb inside the game gets published.
+models/mixamo/*.fbx
+models/mixamo/*.blend

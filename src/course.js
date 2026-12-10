@@ -1,0 +1,189 @@
+// Course data and geometry. All distances are in yards.
+// World axes: x to the right, y down the screen. Every hole plays "up" the screen.
+import {
+  mulberry32,
+  smoothClosedPath,
+  blobPoints,
+  ribbonPoints,
+  distToPolyline,
+  polylineLength,
+  dist,
+} from './util.js';
+
+export const HOLES = [
+  {
+    name: 'The Opener',
+    par: 4,
+    seed: 11,
+    bounds: { w: 220, h: 430 },
+    tee: { x: 95, y: 400, w: 14, h: 9 },
+    pin: { x: 149, y: 46 },
+    clear: 30,
+    centerline: [[95, 400], [96, 330], [100, 260], [112, 190], [130, 125], [142, 72], [149, 46]],
+    fairways: [
+      {
+        line: [[96, 368], [98, 300], [104, 235], [118, 170], [133, 115], [140, 84]],
+        widths: [12, 17, 19, 18, 16, 12],
+      },
+    ],
+    green: { cx: 146, cy: 50, rx: 16, ry: 13, rot: 0.3, seed: 11 },
+    slope: { x: -0.22, y: 0.3 },
+    bunkers: [
+      { cx: 127, cy: 207, rx: 7, ry: 4.5, rot: -0.5, seed: 3 },
+      { cx: 126, cy: 54, rx: 6, ry: 4, rot: 1.2, seed: 4 },
+      { cx: 164, cy: 67, rx: 7, ry: 3.8, rot: -0.6, seed: 5 },
+      { cx: 158, cy: 31, rx: 5.5, ry: 3.4, rot: 0.4, seed: 6 },
+    ],
+    water: [{ cx: 57, cy: 218, rx: 16, ry: 30, rot: 0.15, seed: 7 }],
+  },
+  {
+    name: 'Over the Pond',
+    par: 3,
+    seed: 23,
+    bounds: { w: 200, h: 230 },
+    tee: { x: 100, y: 205, w: 16, h: 9 },
+    pin: { x: 94, y: 41 },
+    clear: 42,
+    centerline: [[100, 205], [94, 41]],
+    fairways: [{ line: [[100, 80], [100, 66]], widths: [9, 13] }],
+    green: { cx: 100, cy: 45, rx: 17, ry: 13, rot: -0.15, seed: 5 },
+    slope: { x: 0.34, y: 0.12 },
+    bunkers: [
+      { cx: 79, cy: 38, rx: 6, ry: 4, rot: 0.8, seed: 8 },
+      { cx: 121, cy: 59, rx: 7, ry: 4, rot: -0.4, seed: 9 },
+      { cx: 111, cy: 25, rx: 7, ry: 3.5, rot: 0.1, seed: 10 },
+    ],
+    water: [{ cx: 101, cy: 113, rx: 60, ry: 21, rot: 0.04, seed: 21 }],
+  },
+  {
+    name: 'The Long Way Home',
+    par: 5,
+    seed: 37,
+    bounds: { w: 260, h: 565 },
+    tee: { x: 185, y: 537, w: 14, h: 9 },
+    pin: { x: 84, y: 43 },
+    clear: 31,
+    centerline: [
+      [185, 537], [184, 460], [176, 385], [155, 310], [122, 245], [95, 180], [82, 115], [80, 62], [84, 43],
+    ],
+    fairways: [
+      {
+        line: [[184, 502], [180, 430], [168, 352], [143, 286], [113, 226], [92, 166], [83, 112], [81, 79]],
+        widths: [12, 18, 20, 19, 17, 18, 16, 11],
+      },
+    ],
+    green: { cx: 80, cy: 47, rx: 15, ry: 14, rot: 0.5, seed: 9 },
+    slope: { x: 0.2, y: -0.28 },
+    bunkers: [
+      { cx: 158, cy: 397, rx: 7, ry: 4, rot: 0.3, seed: 12 },
+      { cx: 184, cy: 322, rx: 6, ry: 4, rot: -0.6, seed: 13 },
+      { cx: 62, cy: 50, rx: 4.5, ry: 6.5, rot: 0.2, seed: 14 },
+      { cx: 97, cy: 64, rx: 7, ry: 3.5, rot: -0.3, seed: 15 },
+      { cx: 92, cy: 28, rx: 6, ry: 3, rot: 0.1, seed: 16 },
+    ],
+    water: [
+      { cx: 107, cy: 212, rx: 31, ry: 7, rot: -0.39, seed: 31, wobble: 0.1, n: 13 },
+      { cx: 149, cy: 160, rx: 18, ry: 26, rot: 0.2, seed: 32 },
+    ],
+  },
+];
+
+const hitCtx = document.createElement('canvas').getContext('2d');
+const cache = new Map();
+
+export function buildHole(index) {
+  if (cache.has(index)) return cache.get(index);
+  const def = HOLES[index];
+  const hole = { ...def, index };
+  hole.fairwayPaths = def.fairways.map((f) => smoothClosedPath(ribbonPoints(f.line, f.widths)));
+  hole.greenPts = blobPoints({ ...def.green, wobble: 0.08, n: 10 });
+  hole.greenPath = smoothClosedPath(hole.greenPts);
+  hole.bunkerPaths = def.bunkers.map((b) => smoothClosedPath(blobPoints(b)));
+  hole.waterPaths = def.water.map((w) => smoothClosedPath(blobPoints(w)));
+  const t = def.tee;
+  hole.teePath = new Path2D();
+  hole.teePath.roundRect(t.x - t.w / 2, t.y - t.h / 2, t.w, t.h, 2.5);
+  hole.length = Math.round(polylineLength(def.centerline));
+  const g = def.green;
+  const r = Math.max(g.rx, g.ry) + 8;
+  hole.greenBox = { x: g.cx - r, y: g.cy - r, w: r * 2, h: r * 2 };
+  hole.trees = generateTrees(hole);
+  cache.set(index, hole);
+  return hole;
+}
+
+export function surfaceAt(hole, x, y) {
+  const { w, h } = hole.bounds;
+  if (x < 0 || y < 0 || x > w || y > h) return 'ob';
+  for (const p of hole.waterPaths) if (hitCtx.isPointInPath(p, x, y)) return 'water';
+  for (const p of hole.bunkerPaths) if (hitCtx.isPointInPath(p, x, y)) return 'bunker';
+  if (hitCtx.isPointInPath(hole.greenPath, x, y)) return 'green';
+  hitCtx.lineWidth = 3.4;
+  if (hitCtx.isPointInStroke(hole.greenPath, x, y)) return 'fringe';
+  if (hitCtx.isPointInPath(hole.teePath, x, y)) return 'tee';
+  for (const p of hole.fairwayPaths) if (hitCtx.isPointInPath(p, x, y)) return 'fairway';
+  return 'rough';
+}
+
+export const LIE_NAMES = {
+  tee: 'Tee',
+  fairway: 'Fairway',
+  rough: 'Rough',
+  bunker: 'Bunker',
+  green: 'Green',
+  fringe: 'Fringe',
+  water: 'Water',
+  ob: 'Out of bounds',
+};
+
+function generateTrees(hole) {
+  const rnd = mulberry32(hole.seed * 131 + 7);
+  const { w, h } = hole.bounds;
+  const trees = [];
+  const g = hole.green;
+  const greenR = Math.max(g.rx, g.ry);
+  const hazards = [...hole.waterPaths, ...hole.bunkerPaths];
+
+  const fits = (x, y, r, inside) => {
+    if (inside) {
+      if (distToPolyline(x, y, hole.centerline) < hole.clear + r) return false;
+      if (dist(x, y, hole.tee.x, hole.tee.y) < 24 + r) return false;
+      if (dist(x, y, g.cx, g.cy) < greenR + 15 + r) return false;
+      for (const p of hazards) {
+        for (const [ox, oy] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) {
+          if (hitCtx.isPointInPath(p, x + ox, y + oy)) return false;
+        }
+      }
+    }
+    for (const t of trees) if (dist(x, y, t.x, t.y) < (r + t.r) * 0.78) return false;
+    return true;
+  };
+
+  const add = (x, y, r) => {
+    trees.push({ x, y, r, h: r * 2.3 + 4 + rnd() * 5, v: Math.floor(rnd() * 8), rot: rnd() * Math.PI * 2 });
+  };
+
+  // Dense woods along (and just beyond) the out-of-bounds line.
+  const margin = 34;
+  for (let i = 0; i < ((w + h) * 2 * margin) / 28; i++) {
+    const x = -margin + rnd() * (w + margin * 2);
+    const y = -margin + rnd() * (h + margin * 2);
+    const inside = x > 6 && y > 6 && x < w - 6 && y < h - 6;
+    if (inside) continue;
+    const r = 4.5 + rnd() * 4.5;
+    if (fits(x, y, r, false)) add(x, y, r);
+  }
+  // Scattered stands of trees through the rough: thicker further from the playing line.
+  const attempts = (w * h) / 45;
+  for (let i = 0; i < attempts; i++) {
+    const x = 4 + rnd() * (w - 8);
+    const y = 4 + rnd() * (h - 8);
+    const d = distToPolyline(x, y, hole.centerline);
+    const density = Math.min(1, Math.max(0.08, (d - hole.clear) / 45));
+    if (rnd() > density * 0.55) continue;
+    const r = 3.8 + rnd() * 4.2;
+    if (fits(x, y, r, true)) add(x, y, r);
+  }
+  trees.sort((a, b) => a.y - b.y);
+  return trees;
+}

@@ -1,0 +1,557 @@
+// Drawing: the course is painted once per hole into an image, then the camera
+// moves over it. Trees, flag, ball and aim guides are drawn live each frame.
+import { mulberry32, fwd, clamp } from './util.js';
+
+const C = {
+  forest: '#1c3520',
+  forestFloor: '#26432a',
+  rough: '#4d7b3a',
+  firstCut: '#5f9145',
+  fairway: '#6fa64b',
+  tee: '#79b153',
+  fringe: '#6aa84a',
+  green: '#88c55b',
+  sand: '#ead9a6',
+  sandDark: '#cfb77c',
+  waterTop: '#3d8fbf',
+  waterDeep: '#1d5a87',
+  bank: '#3c6a31',
+};
+
+function makeNoise(size, seed, alpha) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  const img = g.createImageData(size, size);
+  const rnd = mulberry32(seed);
+  for (let i = 0; i < size * size; i++) {
+    const v = rnd();
+    const light = v > 0.5;
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = light ? 255 : 0;
+    img.data[i * 4 + 3] = Math.abs(v - 0.5) * 2 * alpha * 255;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+/** Pre-rendered tree canopies (with their soft shadow) in a few varieties. */
+function makeTreeSprites() {
+  const sprites = [];
+  const palettes = [
+    ['#8cc063', '#4f8a3a', '#2c5a2a'],
+    ['#7fb55c', '#3f7a35', '#23502a'],
+    ['#9bc76d', '#5b9442', '#30612d'],
+    ['#78ad57', '#3a7334', '#1f4826'],
+  ];
+  for (let v = 0; v < 8; v++) {
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const g = c.getContext('2d');
+    const rnd = mulberry32(v * 71 + 5);
+    const R = size * 0.27; // canopy radius in sprite pixels
+    const cx = size * 0.42;
+    const cy = size * 0.42;
+    const blobs = [];
+    const n = 6 + Math.floor(rnd() * 3);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + rnd() * 0.6;
+      const d = R * (0.35 + rnd() * 0.25);
+      blobs.push({ x: cx + Math.cos(a) * d, y: cy + Math.sin(a) * d, r: R * (0.48 + rnd() * 0.2) });
+    }
+    blobs.push({ x: cx, y: cy, r: R * 0.62 });
+    // Soft shadow, cast down and to the right (sun from the top left).
+    for (let k = 6; k >= 1; k--) {
+      g.fillStyle = `rgba(10, 30, 12, ${0.05})`;
+      for (const b of blobs) {
+        g.beginPath();
+        g.arc(b.x + R * 0.42, b.y + R * 0.55, b.r + k * 2.2, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+    const pal = palettes[v % palettes.length];
+    // Dark base, then lit tops for depth.
+    for (const b of blobs) {
+      g.fillStyle = pal[2];
+      g.beginPath();
+      g.arc(b.x + 3, b.y + 4, b.r, 0, Math.PI * 2);
+      g.fill();
+    }
+    for (const b of blobs) {
+      const gr = g.createRadialGradient(b.x - b.r * 0.35, b.y - b.r * 0.4, b.r * 0.1, b.x, b.y, b.r);
+      gr.addColorStop(0, pal[0]);
+      gr.addColorStop(0.55, pal[1]);
+      gr.addColorStop(1, pal[2]);
+      g.fillStyle = gr;
+      g.beginPath();
+      g.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      g.fill();
+    }
+    // Leaf texture speckles
+    for (let i = 0; i < 140; i++) {
+      const a = rnd() * Math.PI * 2;
+      const d = Math.sqrt(rnd()) * R * 1.05;
+      const x = cx + Math.cos(a) * d;
+      const y = cy + Math.sin(a) * d;
+      g.fillStyle = rnd() < 0.5 ? 'rgba(255,255,220,0.10)' : 'rgba(0,30,0,0.13)';
+      g.beginPath();
+      g.arc(x, y, 2 + rnd() * 4, 0, Math.PI * 2);
+      g.fill();
+    }
+    sprites.push({ canvas: c, R, cx, cy, size });
+  }
+  return sprites;
+}
+
+function stripes(g, x0, y0, w, h, band, alpha, angle = 0) {
+  g.save();
+  g.translate(x0 + w / 2, y0 + h / 2);
+  g.rotate(angle);
+  const L = Math.hypot(w, h);
+  g.fillStyle = `rgba(255,255,255,${alpha})`;
+  for (let y = -L / 2; y < L / 2; y += band * 2) g.fillRect(-L / 2, y, L, band);
+  g.restore();
+}
+
+function noiseFill(g, noise, S, path) {
+  const pat = g.createPattern(noise, 'repeat');
+  pat.setTransform(new DOMMatrix([1.5 / S, 0, 0, 1.5 / S, 0, 0]));
+  g.fillStyle = pat;
+  if (path) g.fill(path);
+  else g.fillRect(-100, -100, 2000, 2000);
+}
+
+/** Paint the ground for a region of the hole at S device pixels per yard. */
+export function paintGround(hole, S, ox, oy, wYd, hYd, noise) {
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(wYd * S);
+  c.height = Math.ceil(hYd * S);
+  const g = c.getContext('2d');
+  g.setTransform(S, 0, 0, S, -ox * S, -oy * S);
+  const { w, h } = hole.bounds;
+  const rnd = mulberry32(hole.seed * 7 + 1);
+
+  // Woods floor outside the course, rough inside.
+  g.fillStyle = C.forestFloor;
+  g.fillRect(ox, oy, wYd, hYd);
+  g.fillStyle = C.rough;
+  g.beginPath();
+  g.roundRect(-4, -4, w + 8, h + 8, 14);
+  g.fill();
+
+  // Large soft mottling so the rough isn't flat.
+  for (let i = 0; i < (w * h) / 700; i++) {
+    const x = rnd() * w;
+    const y = rnd() * h;
+    const r = 8 + rnd() * 24;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    const light = rnd() < 0.5;
+    gr.addColorStop(0, light ? 'rgba(170,205,100,0.13)' : 'rgba(15,45,20,0.14)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  noiseFill(g, noise, S);
+
+  // Fairways: darker first cut, mowing stripes, grain.
+  for (const fw of hole.fairwayPaths) {
+    g.save();
+    g.lineJoin = 'round';
+    g.strokeStyle = C.firstCut;
+    g.lineWidth = 5;
+    g.stroke(fw);
+    g.fillStyle = C.fairway;
+    g.fill(fw);
+    g.clip(fw);
+    stripes(g, 0, 0, w, h, 7, 0.06);
+    noiseFill(g, noise, S, fw);
+    g.restore();
+  }
+
+  // Tee box
+  g.save();
+  g.fillStyle = C.firstCut;
+  g.fill(hole.teePath);
+  g.clip(hole.teePath);
+  g.fillStyle = C.tee;
+  g.fill(hole.teePath);
+  stripes(g, hole.tee.x - 10, hole.tee.y - 10, 20, 20, 1.6, 0.07);
+  g.restore();
+
+  // Green with fringe and checkerboard mowing.
+  g.save();
+  g.lineJoin = 'round';
+  g.strokeStyle = C.fringe;
+  g.lineWidth = 3.4;
+  g.stroke(hole.greenPath);
+  g.fillStyle = C.green;
+  g.fill(hole.greenPath);
+  g.clip(hole.greenPath);
+  const gb = hole.greenBox;
+  stripes(g, gb.x, gb.y, gb.w, gb.h, 2.2, 0.045, 0.785);
+  stripes(g, gb.x, gb.y, gb.w, gb.h, 2.2, 0.03, -0.785);
+  const gr = g.createRadialGradient(hole.green.cx - 4, hole.green.cy - 4, 1, hole.green.cx, hole.green.cy, Math.max(hole.green.rx, hole.green.ry) * 1.2);
+  gr.addColorStop(0, 'rgba(255,255,220,0.12)');
+  gr.addColorStop(1, 'rgba(0,40,0,0.10)');
+  g.fillStyle = gr;
+  g.fill(hole.greenPath);
+  g.restore();
+
+  // Bunkers: grass lip, sand gradient, inner shadow under the top-left lip, grain.
+  hole.bunkerPaths.forEach((bp, i) => {
+    const b = hole.bunkers[i];
+    g.save();
+    g.lineJoin = 'round';
+    g.strokeStyle = 'rgba(40,75,30,0.55)';
+    g.lineWidth = 1.4;
+    g.stroke(bp);
+    const sg = g.createLinearGradient(b.cx - b.rx, b.cy - b.ry, b.cx + b.rx, b.cy + b.ry);
+    sg.addColorStop(0, '#f3e6bb');
+    sg.addColorStop(1, C.sandDark);
+    g.fillStyle = sg;
+    g.fill(bp);
+    g.clip(bp);
+    g.translate(0.7, 0.9);
+    g.strokeStyle = 'rgba(120,88,40,0.38)';
+    g.lineWidth = 2.6;
+    g.stroke(bp);
+    g.translate(-0.7, -0.9);
+    noiseFill(g, noise, S, bp);
+    g.restore();
+  });
+
+  // Water: bank, depth gradient, inner shadow, glints.
+  hole.waterPaths.forEach((wp, i) => {
+    const wd = hole.water[i];
+    g.save();
+    g.lineJoin = 'round';
+    g.strokeStyle = C.bank;
+    g.lineWidth = 2.6;
+    g.stroke(wp);
+    const big = Math.max(wd.rx, wd.ry);
+    const wg = g.createRadialGradient(wd.cx, wd.cy, 0, wd.cx, wd.cy, big);
+    wg.addColorStop(0, C.waterDeep);
+    wg.addColorStop(1, C.waterTop);
+    g.fillStyle = wg;
+    g.fill(wp);
+    g.clip(wp);
+    g.translate(0.9, 1.2);
+    g.strokeStyle = 'rgba(5,30,50,0.45)';
+    g.lineWidth = 4;
+    g.stroke(wp);
+    g.translate(-0.9, -1.2);
+    g.strokeStyle = 'rgba(255,255,255,0.18)';
+    g.lineCap = 'round';
+    g.lineWidth = 0.5;
+    const wr = mulberry32(wd.seed * 3 + 1);
+    for (let k = 0; k < big * 1.2; k++) {
+      const x = wd.cx + (wr() * 2 - 1) * wd.rx;
+      const y = wd.cy + (wr() * 2 - 1) * wd.ry;
+      const l = 1.5 + wr() * 4;
+      g.beginPath();
+      g.moveTo(x - l / 2, y);
+      g.lineTo(x + l / 2, y);
+      g.stroke();
+    }
+    g.restore();
+  });
+
+  return c;
+}
+
+export class Renderer {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.trees = makeTreeSprites();
+    this.noise = makeNoise(128, 99, 0.09);
+    this.resize();
+  }
+
+  resize() {
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.W = window.innerWidth;
+    this.H = window.innerHeight;
+    this.canvas.width = Math.round(this.W * this.dpr);
+    this.canvas.height = Math.round(this.H * this.dpr);
+    this.vcx = this.W / 2;
+    // Narrow screens have more HUD at the top, so centre the course view a little lower.
+    this.vcy = this.H * (this.W < 700 ? 0.56 : 0.5);
+  }
+
+  setHole(hole) {
+    this.hole = hole;
+    const M = 40;
+    const wYd = hole.bounds.w + M * 2;
+    const hYd = hole.bounds.h + M * 2;
+    const S = Math.min(8, Math.sqrt(6.5e6 / (wYd * hYd)));
+    this.ground = { img: paintGround(hole, S, -M, -M, wYd, hYd, this.noise), x: -M, y: -M, w: wYd, h: hYd, S };
+    const gb = hole.greenBox;
+    const S2 = 28;
+    this.greenHi = { img: paintGround(hole, S2, gb.x, gb.y, gb.w, gb.h, this.noise), x: gb.x, y: gb.y, w: gb.w, h: gb.h, S: S2 };
+  }
+
+  toWorld(sx, sy, cam) {
+    return { x: (sx - this.vcx) / cam.scale + cam.x, y: (sy - this.vcy) / cam.scale + cam.y };
+  }
+
+  draw(G, now) {
+    const { ctx, dpr, hole } = this;
+    const cam = G.cam;
+    const s = cam.scale;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = C.forest;
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    if (!hole) return;
+    ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * (this.vcx - cam.x * s), dpr * (this.vcy - cam.y * s));
+    const px = 1 / s; // one CSS pixel in yards
+
+    const gnd = this.ground;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(gnd.img, gnd.x, gnd.y, gnd.w, gnd.h);
+    if (s * dpr > gnd.S * 1.25) {
+      const gh = this.greenHi;
+      ctx.drawImage(gh.img, gh.x, gh.y, gh.w, gh.h);
+    }
+
+    // Visible world rectangle (for culling).
+    const view = {
+      x0: cam.x - this.vcx / s - 12,
+      x1: cam.x + (this.W - this.vcx) / s + 12,
+      y0: cam.y - this.vcy / s - 12,
+      y1: cam.y + (this.H - this.vcy) / s + 12,
+    };
+
+    this.drawTeeMarkers(ctx, px);
+    if (G.showSlope) this.drawSlope(ctx, now, px);
+    this.drawCup(ctx, px);
+    if (G.landMark) this.drawLandMark(ctx, G.landMark, now, px);
+    if (G.state === 'aim') this.drawAim(ctx, G, now, px);
+    this.drawTrail(ctx, G.trail, px);
+    this.drawBall(ctx, G, px, 'shadow');
+    this.drawTrees(ctx, view);
+    this.drawFlag(ctx, G, now, px);
+    this.drawBall(ctx, G, px, 'ball');
+  }
+
+  drawTeeMarkers(ctx, px) {
+    const t = this.hole.tee;
+    for (const dx of [-t.w / 2 + 2, t.w / 2 - 2]) {
+      const r = Math.max(0.6, 3 * px);
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.beginPath();
+      ctx.arc(t.x + dx + r * 0.4, t.y - 2 + r * 0.5, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f4f0e4';
+      ctx.beginPath();
+      ctx.arc(t.x + dx, t.y - 2, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  cupRadius(px) {
+    return clamp(0.36, 4.5 * px, 9 * px);
+  }
+
+  drawCup(ctx, px) {
+    const { x, y } = this.hole.pin;
+    const r = this.cupRadius(px);
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.beginPath();
+    ctx.arc(x, y, r + 1.2 * px, 0, Math.PI * 2);
+    ctx.fill();
+    const gr = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, 0, x, y, r);
+    gr.addColorStop(0, '#060d08');
+    gr.addColorStop(1, '#1d3221');
+    ctx.fillStyle = gr;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  drawFlag(ctx, G, now, px) {
+    const { x, y } = this.hole.pin;
+    const pole = clamp(2.6, 26 * px, 64 * px);
+    // shadow
+    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+    ctx.lineWidth = 2 * px;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + pole * 0.55, y + pole * 0.35);
+    ctx.stroke();
+    // pole
+    ctx.strokeStyle = '#f5f1e6';
+    ctx.lineWidth = 2 * px;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y - pole);
+    ctx.stroke();
+    // flag, streaming with the wind
+    const dir = G.wind.vx >= 0 ? 1 : -1;
+    const strength = clamp(G.wind.mph / 14, 0.25, 1);
+    const fl = pole * 0.5;
+    const fh = pole * 0.3;
+    const t = now / 1000;
+    ctx.fillStyle = '#f2c14e';
+    ctx.beginPath();
+    ctx.moveTo(x, y - pole);
+    const segs = 6;
+    for (let i = 1; i <= segs; i++) {
+      const k = i / segs;
+      const wave = Math.sin(t * 7 - k * 4) * fh * 0.12 * k * strength;
+      ctx.lineTo(x + dir * fl * k, y - pole + fh * 0.45 * k + wave);
+    }
+    for (let i = segs; i >= 0; i--) {
+      const k = i / segs;
+      const wave = Math.sin(t * 7 - k * 4) * fh * 0.12 * k * strength;
+      ctx.lineTo(x + dir * fl * k, y - pole + fh * (1 - 0.55 * k) + wave);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  drawSlope(ctx, now, px) {
+    const h = this.hole;
+    const sl = h.slope;
+    const mag = Math.hypot(sl.x, sl.y);
+    if (!mag) return;
+    const a = Math.atan2(sl.y, sl.x);
+    const g = h.green;
+    const step = 4.5;
+    const shift = ((now / 1000) * 1.2) % step;
+    ctx.save();
+    ctx.clip(h.greenPath);
+    ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+    ctx.lineWidth = 1.6 * px;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const span = Math.max(g.rx, g.ry) + 4;
+    for (let u = -span; u <= span; u += step) {
+      for (let v = -span; v <= span; v += step) {
+        const along = u + shift;
+        const cx = g.cx + Math.cos(a) * along - Math.sin(a) * v;
+        const cy = g.cy + Math.sin(a) * along + Math.cos(a) * v;
+        const l = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(cx - Math.cos(a - 0.6) * l, cy - Math.sin(a - 0.6) * l);
+        ctx.lineTo(cx, cy);
+        ctx.lineTo(cx - Math.cos(a + 0.6) * l, cy - Math.sin(a + 0.6) * l);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  drawAim(ctx, G, now, px) {
+    const b = G.ball;
+    const f = fwd(G.aim);
+    const L = G.aimDist;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.setLineDash([2 * px, 7 * px]);
+    ctx.lineDashOffset = -((now / 40) % 9) * px;
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 2.5 * px;
+    ctx.beginPath();
+    ctx.moveTo(b.x + f.x * 8 * px, b.y + f.y * 8 * px);
+    ctx.lineTo(b.x + f.x * L, b.y + f.y * L);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const tx = b.x + f.x * L;
+    const ty = b.y + f.y * L;
+    if (G.club.putter) {
+      // arrow head
+      const a = G.aim;
+      const s = 7 * px;
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.beginPath();
+      ctx.moveTo(tx + f.x * s, ty + f.y * s);
+      ctx.lineTo(tx - f.x * s * 0.3 + Math.cos(a) * s * 0.7, ty - f.y * s * 0.3 + Math.sin(a) * s * 0.7);
+      ctx.lineTo(tx - f.x * s * 0.3 - Math.cos(a) * s * 0.7, ty - f.y * s * 0.3 - Math.sin(a) * s * 0.7);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      const pulse = 1 + Math.sin(now / 300) * 0.08;
+      const r = Math.max(3, L * 0.035) * pulse;
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 2 * px;
+      ctx.beginPath();
+      ctx.ellipse(tx, ty, r, r * 0.9, G.aim, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.95)';
+      ctx.beginPath();
+      ctx.arc(tx, ty, 2.5 * px, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  drawTrail(ctx, trail, px) {
+    if (!trail || trail.length < 2) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 2 * px;
+    ctx.beginPath();
+    ctx.moveTo(trail[0].x, trail[0].y);
+    for (const p of trail) ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  drawLandMark(ctx, m, now, px) {
+    const age = (now - m.t) / 1000;
+    if (age > 2.5) return;
+    const a = 1 - age / 2.5;
+    ctx.strokeStyle = `rgba(255,255,255,${0.6 * a})`;
+    ctx.lineWidth = 1.5 * px;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, (4 + age * 10) * px, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  drawBall(ctx, G, px, layer) {
+    const b = G.ball;
+    if (G.ballHidden) return;
+    const z = b.z || 0;
+    const sink = G.sink ?? 1;
+    const base = clamp(0.3, 4.2 * px, 7 * px) * sink;
+    const r = base * (1 + z / 28);
+    if (layer === 'shadow') {
+      ctx.fillStyle = `rgba(0,0,0,${0.32 - Math.min(0.18, z / 120)})`;
+      ctx.beginPath();
+      ctx.ellipse(b.x + z * 0.35 + base * 0.3, b.y + z * 0.5 + base * 0.4, base * 1.05, base * 0.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+    const gr = ctx.createRadialGradient(b.x - r * 0.35, b.y - r * 0.4, r * 0.1, b.x, b.y, r);
+    gr.addColorStop(0, '#ffffff');
+    gr.addColorStop(0.7, '#eef0ea');
+    gr.addColorStop(1, '#b9beb4');
+    ctx.fillStyle = gr;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    if (G.state === 'aim') {
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+      ctx.lineWidth = 1.5 * px;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, r + (5 + Math.sin(performance.now() / 260) * 1.5) * px, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  drawTrees(ctx, view) {
+    for (const t of this.hole.trees) {
+      if (t.x < view.x0 || t.x > view.x1 || t.y < view.y0 || t.y > view.y1) continue;
+      const sp = this.trees[t.v];
+      const k = t.r / sp.R; // yards per sprite pixel
+      ctx.drawImage(sp.canvas, t.x - sp.cx * k, t.y - sp.cy * k, sp.size * k, sp.size * k);
+    }
+  }
+}
