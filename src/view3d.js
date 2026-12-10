@@ -206,16 +206,36 @@ export class ShotView {
     this.portrait = w / h < 1;
     this.baseFov = this.portrait ? 64 : 46;
     this.camera.fov = this.baseFov;
+    this.applyOffset();
+    this.trailMat.resolution.set(w, h);
+  }
+
+  /** Title screen on/off: the camera drifts round the golfer and the picture shifts clear of the menu. */
+  get titleCam() {
+    return !!this._title;
+  }
+  set titleCam(v) {
+    if (!!v === !!this._title) return;
+    this._title = !!v;
+    this.applyOffset();
+  }
+
+  applyOffset() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
     // On narrow screens the swing pad covers the right side: centre the picture in the space left of it.
     const pad = document.getElementById('pad');
-    if (w < 700 && pad) {
+    if (this._title) {
+      // Portrait: lift the golfer above the title. Wide: push the golfer right of the menu.
+      if (h > w) this.camera.setViewOffset(w, h, 0, h * 0.16, w, h);
+      else this.camera.setViewOffset(w, h, -w * 0.2, 0, w, h);
+    } else if (w < 700 && pad) {
       const visibleCentre = pad.getBoundingClientRect().left / 2;
       this.camera.setViewOffset(w, h, w / 2 - visibleCentre, 0, w, h);
     } else {
       this.camera.clearViewOffset();
     }
     this.camera.updateProjectionMatrix();
-    this.trailMat.resolution.set(w, h);
   }
 
   setHole(hole, ground, noise) {
@@ -607,7 +627,16 @@ export class ShotView {
       const w = Math.min(1, this.flightT / 0.5) * (putt ? 0.8 : 0.55);
       look = lead.clone().lerp(this.ball.position, w);
     }
-    const k = this.snapCamera ? 1 : 1 - Math.exp(-dt * (this.mode === 'land' ? 5 : this.mode === 'flight' ? (putt ? 3.2 : 9) : 6));
+    if (this.titleCam && this.mode === 'address') {
+      // Title screen: a slow drift round the golfer, from face-on towards down the line.
+      this.titleT = (this.titleT || 0) + dt;
+      // Low, behind and to the ball side, looking past the golfer down the hole; swings slowly to and fro.
+      const a = -1.15 + Math.sin(this.titleT * 0.09) * 0.35;
+      const ctr = base.clone().addScaledVector(D, -this.golfer.standOff).addScaledVector(UP, 0.95);
+      pos = ctr.clone().addScaledVector(D, Math.cos(a) * 4.6).addScaledVector(F, Math.sin(a) * 4.6).addScaledVector(UP, -0.4);
+      look = ctr.clone().addScaledVector(F, 2.5).addScaledVector(UP, -0.05);
+    }
+    const k = this.snapCamera ? 1 : 1 - Math.exp(-dt * (this.titleCam ? 1.5 : this.mode === 'land' ? 5 : this.mode === 'flight' ? (putt ? 3.2 : 9) : 6));
     this.snapCamera = false;
     this.camPos.lerp(pos, k);
     this.camLook.lerp(look, k);

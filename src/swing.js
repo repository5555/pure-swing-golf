@@ -7,12 +7,12 @@ import { drawGolfBall } from './ballart.js';
 export const TUNING = {
   ballYFrac: 0.235, // where the ball sits in the pad (fraction of pad height)
   ballXFrac: 0.56, // a little right of centre, so the arc has room on the golfer's side
-  ballR: 17, // ball radius on the pad (px)
+  ballR: 21, // ball radius on the pad (px)
   // The club swings on an arc around the golfer (a right-hander stands to the left of the ball):
   // back and inside, square at the ball, then inside again on the follow-through.
   arcDepth: 0.21, // how far inside the arc is at a full backswing (fraction of pad width)
   backswingFrac: 0.62, // pull this far below the ball (fraction of pad height) = 100% power
-  addressRadius: 48, // how close to the ball (px) your touch must start
+  addressRadius: 56, // how close to the ball (px) your touch must start
   reverseThreshold: 10, // px of upward movement that counts as starting the downswing
   idealTempo: 3.0, // backswing time ÷ downswing time (tour players are ~3:1)
   idealTempoPutt: 2.0,
@@ -24,8 +24,8 @@ export const TUNING = {
   maxPath: 14,
   faceFromPace: 14, // degrees of face rotation per unit of pace error
   // Where the downswing crosses the ball = where on the club face you hit it.
-  sweetSpot: 6, // px either side of the ball's centre that still counts as a centre strike
-  strikeRadius: 21, // px: pass further from the centre than this and you miss the ball completely
+  sweetSpot: 7.5, // px either side of the ball's centre that still counts as a centre strike
+  strikeRadius: 26, // px: pass further from the centre than this and you miss the ball completely
   gearEffect: 3.5, // degrees of curve from a toe/heel strike (toe draws, heel fades)
 };
 
@@ -179,7 +179,7 @@ export function analyzeSwing(samples, impact, geo, putter) {
   return result;
 }
 
-function shapeName(r) {
+export function shapeName(r) {
   if (r.shank) return 'Shank';
   if (r.putter) {
     if (r.startDeg < -1) return 'Pulled';

@@ -1,7 +1,8 @@
 import { HOLES, buildHole, buildRange, surfaceAt, lieAt, LIE_NAMES } from './course.js';
 import { Renderer } from './render.js';
 import { SwingPad } from './swing.js';
-import { CLUBS, createShot, advance, shotLanding, prepareClubs, expectedCarry, powerToCarry, powerToPutt, PUTT_MAX } from './shot.js';
+import { shapeName } from './swing.js';
+import { CLUBS, flightName, createShot, advance, shotLanding, prepareClubs, expectedCarry, powerToCarry, powerToPutt, PUTT_MAX } from './shot.js';
 import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { clamp, lerp, dist, fwd, headingTo, rad } from './util.js';
@@ -28,6 +29,8 @@ const G = {
   club: CLUBS[0],
   clubIdx: 0,
   spin: 0,
+  loftAdj: 0, // degrees of loft added (+) or taken off (−) at address
+  stance: 0, // degrees: + closed, − open
   wind: { mph: 0, angle: 0, vx: 0, vy: 0 },
   cam: { x: 0, y: 0, scale: 3 },
   camTarget: { x: 0, y: 0, scale: 3 },
@@ -188,7 +191,19 @@ function takeShot(r) {
   navigator.vibrate?.(r.contact >= 0.9 ? 12 : 35);
   G.prev = { x: G.ball.x, y: G.ball.y, strokes: G.strokes };
   G.strokes++;
-  G.shot = createShot({ ball: G.ball, aim: G.aim, club: G.club, lie: G.lie, spin: G.club.putter ? 0 : G.spin, wind: G.wind, swing: r, hole: G.hole });
+  // Set-up: an open stance swings out-to-in (fades), a closed one in-to-out (draws).
+  const loft = G.club.putter ? 0 : G.loftAdj;
+  r.loftAdj = loft;
+  r.loft = G.club.loft + loft;
+  r.flight = flightName(G.club, loft);
+  r.stance = G.club.putter ? 0 : G.stance;
+  if (r.stance && !r.shank) {
+    r.path += r.stance * 0.5;
+    r.curveDeg -= r.stance * 0.4;
+    r.startDeg += r.stance * 0.15;
+    r.shape = shapeName(r);
+  }
+  G.shot = createShot({ ball: G.ball, aim: G.aim, club: G.club, lie: G.lie, spin: G.club.putter ? 0 : G.spin, wind: G.wind, swing: r, hole: G.hole, loft });
   sfx.impact(r.contact, G.club, G.shot.launch.ballMph, { lie: G.lie, label: r.contactLabel });
   if (G.shot.phase === 'flight') sfx.flight(G.shot.launch.ballMph, G.shot.T);
   G.shotStart = { x: G.ball.x, y: G.ball.y, aim: G.aim };
@@ -198,7 +213,7 @@ function takeShot(r) {
   G.trail = [{ x: G.ball.x, y: G.ball.y }];
   G.showSlope = G.club.putter;
   pad.setEnabled(false);
-  hud.showReport(r, `${G.mode === 'range' ? 'Ball' : 'Shot'} ${G.strokes} · ${G.club.name}`, G.shot.launch);
+  hud.showReport(r, `${G.mode === 'range' ? 'Ball' : 'Shot'} ${G.strokes} · ${G.club.name}`, G.shot.launch, G.shot, G.club);
   hud.setMulligan(G.mode !== 'range');
   updateStatus();
   if (G.shot.phase === 'flight') {
@@ -291,7 +306,7 @@ function onShotEvent(ev, now) {
   switch (ev) {
     case 'tree':
       sfx.tree();
-      hud.toast('Clipped a tree!', 'warn');
+      hud.toast('Clipped a Tree!', 'warn');
       break;
     case 'land': {
       const surf = surfaceAt(G.hole, s.landX, s.landY);
@@ -305,21 +320,21 @@ function onShotEvent(ev, now) {
       break;
     case 'lip':
       sfx.lip();
-      hud.toast('Lipped out!', 'warn');
+      hud.toast('Lipped Out!', 'warn');
       break;
     case 'water':
       sfx.splash();
-      penalty('Water hazard');
+      penalty('Water Hazard');
       break;
     case 'ob':
-      penalty('Out of bounds');
+      penalty('Out of Bounds');
       break;
     case 'holed': {
       sfx.cup();
       if (G.mode === 'range') {
         setTimeout(sfx.chime, 250);
-        hud.toast('In the hole!', 'good', 1800);
-        rangeResult({ banner: 'Holed it!' });
+        hud.toast('In the Hole!', 'good', 1800);
+        rangeResult({ banner: 'Holed It!' });
         break;
       }
       G.state = 'holed';
@@ -332,7 +347,7 @@ function onShotEvent(ev, now) {
       hud.toast(name, G.strokes < G.hole.par ? 'good' : '', 2200);
       hud.setMulligan(false);
       hud.showResult({
-        banner: `In the hole! · ${name}`,
+        banner: `In the Hole! · ${name}`,
         outcome: [...shotOutcome(), ['Strokes', G.strokes]],
         next: 'Continue',
         delay: 1700,
@@ -357,7 +372,7 @@ function onShotEvent(ev, now) {
         outcome: [
           ...shotOutcome(),
           ['Lie', LIE_NAMES[lieAt(G.hole, G.ball.x, G.ball.y)]],
-          ['To pin', onGreen ? Math.round(toPin * 3) : Math.round(toPin), onGreen ? 'ft' : 'y'],
+          ['To Pin', onGreen ? Math.round(toPin * 3) : Math.round(toPin), onGreen ? 'ft' : 'y'],
         ],
       });
       G.state = 'settle';
@@ -395,7 +410,7 @@ function rangeResult({ banner = '', bad = false }) {
   const outcome = [...shotOutcome()];
   if (!G.shot?.putt) outcome.push(['Offline', Math.abs(off) < 0.5 ? '0' : `${Math.round(Math.abs(off))}`, Math.abs(off) < 0.5 ? 'y' : `y ${off > 0 ? 'R' : 'L'}`]);
   if (G.best[G.club.id]) outcome.push(['Best', Math.round(G.best[G.club.id]), 'y']);
-  hud.showResult({ banner, bad, outcome, next: 'Next ball' });
+  hud.showResult({ banner, bad, outcome, next: 'Next Ball' });
   G.after = nextBall;
   updateStatus();
 }
@@ -410,7 +425,7 @@ function penalty(title) {
   G.followBall = false;
   G.timer = 1.7;
   hud.toast(`${title} · +1`, 'bad', 1700);
-  hud.showResult({ banner: `${title} · +1 stroke`, bad: true, outcome: shotOutcome(), next: 'Replay from last spot', delay: 1300 });
+  hud.showResult({ banner: `${title} · +1 Stroke`, bad: true, outcome: shotOutcome(), next: 'Replay From Last Spot', delay: 1300 });
   G.after = () => {
     G.ball = { x: G.prev.x, y: G.prev.y, z: 0 };
     prepareShot();
@@ -426,7 +441,7 @@ function mulligan() {
   G.after = null;
   hud.hideReport();
   hud.setMulligan(false);
-  hud.toast('Mulligan — take it again');
+  hud.toast('Mulligan — Take It Again');
   prepareShot();
 }
 
@@ -452,8 +467,11 @@ function pickClub() {
 }
 
 function setClub(i) {
-  G.clubIdx = (i + CLUBS.length) % CLUBS.length;
+  const idx = (i + CLUBS.length) % CLUBS.length;
+  if (G.club !== CLUBS[idx]) G.loftAdj = 0; // each club starts at its own loft
+  G.clubIdx = idx;
   G.club = CLUBS[G.clubIdx];
+  updateSetup();
   pad.isPutter = !!G.club.putter;
   shotView.setClub(G.club);
   hud.setClub(G.club, expectedCarry(G.club, G.lie));
@@ -694,9 +712,9 @@ $('mapBtn').addEventListener('click', () => {
 const SOUND_KEY = 'pureSwing.muted';
 function applySound(m) {
   sfx.setMuted(m);
-  $('soundBtn').classList.toggle('muted', m);
-  $('soundBtn').setAttribute('aria-pressed', String(!m));
-  $('soundBtn').setAttribute('aria-label', m ? 'Sound off' : 'Sound on');
+  $('soundToggle').classList.toggle('muted', m);
+  $('soundToggle').setAttribute('aria-pressed', String(!m));
+  $('soundToggle').querySelector('span').textContent = m ? 'Sound Off' : 'Sound On';
 }
 let startMuted = false;
 try {
@@ -705,7 +723,7 @@ try {
   /* storage blocked */
 }
 applySound(startMuted);
-$('soundBtn').addEventListener('click', () => {
+$('soundToggle').addEventListener('click', () => {
   sfx.initAudio();
   const m = !sfx.isMuted();
   applySound(m);
@@ -754,6 +772,65 @@ const endTurn = (e) => {
 view3d.addEventListener('pointerup', endTurn);
 view3d.addEventListener('pointercancel', endTurn);
 $('mulligan').addEventListener('click', mulligan);
+
+// Set-up: drag the club face for loft, the feet for stance. Double-tap either to reset.
+function updateSetup() {
+  hud.setSetup(G.club, G.loftAdj, G.stance);
+  shotView.golfer.setStance(G.club.putter ? 0 : G.stance);
+  $('setup').classList.toggle('disabled', !!G.club.putter);
+}
+function dragControl(el, onMove, onReset) {
+  let id = null;
+  let x0 = 0;
+  let y0 = 0;
+  let lastTap = 0;
+  el.addEventListener('pointerdown', (e) => {
+    if (G.state !== 'aim') return;
+    id = e.pointerId;
+    x0 = e.clientX;
+    y0 = e.clientY;
+    el.setPointerCapture(id);
+    const now = performance.now();
+    if (now - lastTap < 320) {
+      onReset();
+      updateSetup();
+    }
+    lastTap = now;
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== id) return;
+    if (onMove(e.clientX - x0, e.clientY - y0)) {
+      x0 = e.clientX;
+      y0 = e.clientY;
+      updateSetup();
+    }
+  });
+  const end = (e) => e.pointerId === id && (id = null);
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+}
+// Loft: every 7 px of drag is half a degree (up adds loft).
+dragControl(
+  $('loftCtl'),
+  (dx, dy) => {
+    const steps = Math.trunc(-dy / 7);
+    if (!steps) return false;
+    G.loftAdj = clamp(G.loftAdj + steps * 0.5, G.club.minAdj ?? 0, G.club.maxAdj ?? 0);
+    return true;
+  },
+  () => (G.loftAdj = 0)
+);
+// Stance: every 6 px of drag is a degree (right closes, left opens), up to 12°.
+dragControl(
+  $('stanceCtl'),
+  (dx) => {
+    const steps = Math.trunc(dx / 6);
+    if (!steps) return false;
+    G.stance = clamp(G.stance + steps, -12, 12);
+    return true;
+  },
+  () => (G.stance = 0)
+);
 
 // Spin: drag the dot up for topspin (more roll), down for backspin (stops / spins back).
 const spinBall = $('spinBall');
@@ -811,6 +888,14 @@ $('menuBtn').addEventListener('click', () => {
   $('title').classList.remove('hidden');
 });
 $('resumeBtn').addEventListener('click', () => $('title').classList.add('hidden'));
+// While the title is up: hide the HUD and let the camera drift around the golfer on the tee.
+const syncTitle = () => {
+  const on = !$('title').classList.contains('hidden');
+  document.body.classList.toggle('at-title', on);
+  shotView.titleCam = on;
+};
+new MutationObserver(syncTitle).observe($('title'), { attributes: true, attributeFilter: ['class'] });
+syncTitle();
 $('doneNext').addEventListener('click', () => {
   hud.hideHoleDone();
   if (G.holeIdx === HOLES.length - 1) {
@@ -848,6 +933,13 @@ hud.setHole(G.hole, HOLES.length);
 G.ball = { x: G.hole.tee.x, y: G.hole.tee.y - 1, z: 0 };
 fitCamera([[0, 0], [G.hole.bounds.w, G.hole.bounds.h]], 0);
 G.cam = { ...G.camTarget };
+// …and the golfer standing on its tee in 3D, for the title screen's backdrop.
+shotView.setHole(G.hole, renderer.ground, renderer.noise);
+G.lie = 'tee';
+pickClub();
+autoAim();
+shotView.placeBall(G);
+setView('3d');
 
 // Handy for tuning from the browser console.
 window.__golf = { G, pad, startHole, shotView, prepareShot, takeShot };

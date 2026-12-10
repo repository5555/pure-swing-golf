@@ -51,6 +51,11 @@ export class Golfer {
     this.ballPos = new THREE.Vector3(0, ballY, this.ballZ);
   }
 
+  /** Stance in degrees: + closed (lead foot nearer the line), − open (lead foot pulled back). */
+  setStance(deg) {
+    if (this.legs) this.legs.rotation.y = (-deg * Math.PI) / 180;
+  }
+
   setClub(club) {
     this.putter = !!club.putter;
     this.wood = club.id === 'DR' || club.id === '3W';
@@ -80,16 +85,19 @@ export class Golfer {
     const body = new THREE.Group();
     body.scale.setScalar(s);
     this.root.add(body);
-    // legs
+    // legs (turned as a unit for an open or closed stance)
+    const legs = new THREE.Group();
+    this.legs = legs;
+    body.add(legs);
     for (const side of [1, -1]) {
       const hip = V(0.11 * side, 0.9, -0.08);
       const knee = V(0.15 * side, 0.48, 0.02);
       const ankle = V(0.19 * side, 0.08, -0.02);
-      body.add(between(cap(0.075, 0.3, pants), hip, knee));
-      body.add(between(cap(0.06, 0.3, pants), knee, ankle));
-      body.add(between(cap(0.045, 0.16, shoe), V(0.19 * side, 0.045, -0.08), V(0.22 * side, 0.045, 0.14)));
+      legs.add(between(cap(0.075, 0.3, pants), hip, knee));
+      legs.add(between(cap(0.06, 0.3, pants), knee, ankle));
+      legs.add(between(cap(0.045, 0.16, shoe), V(0.19 * side, 0.045, -0.08), V(0.22 * side, 0.045, 0.14)));
     }
-    body.add(between(cap(0.11, 0.18, pants), V(-0.1, 0.92, -0.08), V(0.1, 0.92, -0.08)));
+    legs.add(between(cap(0.11, 0.18, pants), V(-0.1, 0.92, -0.08), V(0.1, 0.92, -0.08)));
 
     // upper body turns around the spine
     this.upper = new THREE.Group();

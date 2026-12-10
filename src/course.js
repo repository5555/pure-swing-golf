@@ -204,14 +204,14 @@ export const lieSurface = (lie) => (lie === 'firstcut' || lie === 'deep' ? 'roug
 export const LIE_NAMES = {
   tee: 'Tee',
   fairway: 'Fairway',
-  firstcut: 'First cut',
+  firstcut: 'First Cut',
   rough: 'Rough',
-  deep: 'Deep rough',
+  deep: 'Deep Rough',
   bunker: 'Bunker',
   green: 'Green',
   fringe: 'Fringe',
   water: 'Water',
-  ob: 'Out of bounds',
+  ob: 'Out of Bounds',
 };
 
 function generateTrees(hole) {

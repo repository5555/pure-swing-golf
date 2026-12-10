@@ -9,7 +9,7 @@ import { strikeColor } from './swing.js';
 const TOUR = [
   {
     target: ['pad'],
-    title: 'Swing pad',
+    title: 'Swing Pad',
     text: 'This is your club. The curved guide is the club’s natural arc. Touch the ball, pull down it <b>slowly</b> for power, then swing <b>up through the middle</b> of the ball.',
   },
   {
@@ -19,13 +19,18 @@ const TOUR = [
   },
   {
     target: ['spinCtl'],
-    title: 'Spin and lie',
+    title: 'Spin and Lie',
     text: 'Drag the red dot <b>down for backspin</b> or <b>up for topspin</b>. You’ll see what each one does at the end. Underneath is your <b>lie</b>: the tee gives full distance; the fairway, rough, deep rough and sand each cost you some.',
   },
   {
+    target: ['setup'],
+    title: 'Loft and Stance',
+    text: 'Drag the <b>club face</b> up to add loft (high, soft shots, even a flop with a wedge) or down to take it off (low stingers that run). Drag the <b>feet</b> left to open your stance for a fade, right to close it for a draw. Double-tap either to reset.',
+  },
+  {
     target: ['holeCard'],
-    title: 'Hole card',
-    text: 'The hole and its par, your shot number, yards to the pin and your lie: tee, fairway, rough or sand.',
+    title: 'Hole Card',
+    text: 'Which hole you’re on, its par and length, your shot number and the yards left to the pin.',
   },
   {
     target: ['wind'],
@@ -33,20 +38,20 @@ const TOUR = [
     text: 'The arrow shows which way the wind blows, and how hard. It moves high, long shots the most.',
   },
   {
-    target: ['menuBtn', 'soundBtn', 'mapBtn'],
-    title: 'Menu, sound, map',
-    text: '<b>Menu</b> switches between the course and the range. The <b>speaker</b> turns sound on or off. The <b>map</b> button flips between the 3D view and the whole hole.',
+    target: ['menuBtn', 'mapBtn'],
+    title: 'Menu and Map',
+    text: '<b>Menu</b> switches between the course and the range, and turns the sound on or off. The <b>map</b> button flips between the 3D view and the whole hole.',
   },
   {
     target: null,
-    title: 'Aim & results',
+    title: 'Aim and Results',
     text: '<b>Drag on the course</b> to aim before you swing. After each shot a card shows how it went: tap <b>✕</b> or <b>Next</b> to move on.',
   },
 ];
 
 const SWINGS = [
   {
-    title: 'Flush it',
+    title: 'Flush It',
     tag: 'Pure',
     tagClass: 'good',
     text: 'Pull down <b>slowly</b> along the curved guide, then swing back up the same arc <b>through the middle</b> of the ball. Smooth rhythm: about three times longer going back than coming down.',
@@ -78,7 +83,7 @@ const SWINGS = [
     tagClass: 'bad',
     text: 'Come up past the <b>right edge</b> of the ball and you catch it on the heel of the club: it shoots off weakly to the right. Keep your swing through the middle.',
     top: 6,
-    strike: 13,
+    strike: 16,
     strikeOff: 0.95,
     flight: { start: 70, curve: 8, len: 0.34, shank: true },
   },

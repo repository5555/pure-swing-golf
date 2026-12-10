@@ -7,15 +7,29 @@ import { simulateShot, carryOf, SURF, YD } from './physics.js';
 // ballMph = full-swing ball speed (calibrated so a pure strike carries `carry` in still air),
 // launch = launch angle (°), spin = backspin (rpm) at full speed. roll is only used for club choice.
 export const CLUBS = [
-  { id: 'DR', name: 'Driver', carry: 240, roll: 22, launch: 13, spin: 2900, curveK: 1.1 },
-  { id: '3W', name: '3 Wood', carry: 215, roll: 17, launch: 12, spin: 3700, curveK: 1.05 },
-  { id: '5I', name: '5 Iron', carry: 180, roll: 11, launch: 14, spin: 5000, curveK: 1.0 },
-  { id: '7I', name: '7 Iron', carry: 155, roll: 7, launch: 17, spin: 6500, curveK: 0.95 },
-  { id: '9I', name: '9 Iron', carry: 130, roll: 4, launch: 21, spin: 8000, curveK: 0.85 },
-  { id: 'PW', name: 'Pitching Wedge', carry: 110, roll: 3, launch: 25, spin: 8800, curveK: 0.75 },
-  { id: 'SW', name: 'Sand Wedge', carry: 80, roll: 2, launch: 30, spin: 9500, curveK: 0.65, sand: true },
-  { id: 'PT', name: 'Putter', putter: true, roll: 30, curveK: 0 },
+// loft = the club's built-in loft (°); minAdj/maxAdj = how far you can take loft off (lean the shaft, ball back)
+// or add it (open the face, ball forward) at address.
+  { id: 'DR', name: 'Driver', carry: 240, roll: 22, launch: 13, spin: 2900, curveK: 1.1, loft: 10.5, minAdj: -3, maxAdj: 4 },
+  { id: '3W', name: '3 Wood', carry: 215, roll: 17, launch: 12, spin: 3700, curveK: 1.05, loft: 15, minAdj: -4, maxAdj: 5 },
+  { id: '5I', name: '5 Iron', carry: 180, roll: 11, launch: 14, spin: 5000, curveK: 1.0, loft: 26, minAdj: -8, maxAdj: 7 },
+  { id: '7I', name: '7 Iron', carry: 155, roll: 7, launch: 17, spin: 6500, curveK: 0.95, loft: 33, minAdj: -8, maxAdj: 8 },
+  { id: '9I', name: '9 Iron', carry: 130, roll: 4, launch: 21, spin: 8000, curveK: 0.85, loft: 41, minAdj: -8, maxAdj: 9 },
+  { id: 'PW', name: 'Pitching Wedge', carry: 110, roll: 3, launch: 25, spin: 8800, curveK: 0.75, loft: 46, minAdj: -8, maxAdj: 12 },
+  { id: 'SW', name: 'Sand Wedge', carry: 80, roll: 2, launch: 30, spin: 9500, curveK: 0.65, sand: true, loft: 56, minAdj: -8, maxAdj: 12 },
+  { id: 'PT', name: 'Putter', putter: true, roll: 30, curveK: 0, loft: 3, minAdj: 0, maxAdj: 0 },
 ];
+
+/** What a loft change does to the flight: a name for it. */
+export function flightName(club, adj) {
+  if (club.putter || Math.abs(adj) < 1) return 'Stock';
+  const wedge = club.id === 'PW' || club.id === 'SW';
+  if (adj >= 7 && wedge) return 'Flop';
+  if (adj >= 3) return 'High';
+  if (adj > 0) return 'A Touch Higher';
+  if (adj <= -4) return wedge || club.id === '9I' || club.id === '7I' ? 'Knockdown' : 'Stinger';
+  if (adj <= -2) return 'Low';
+  return 'A Touch Lower';
+}
 
 export const PUTT_MAX = 30; // yards of roll on the green for a full putting stroke
 
@@ -120,13 +134,15 @@ function treeTest(hole, ball) {
  * Build a shot from the swing analysis: work out launch conditions, simulate, and
  * return a playback object for advance().
  */
-export function createShot({ ball, aim, club, lie, spin, wind, swing, hole }) {
+export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft = 0 }) {
   const le = lieEffect(club, lie);
   let startDeg = swing.startDeg;
   let curveDeg = swing.curveDeg;
   if (!club.putter) {
-    startDeg += gauss() * le.scatter * 0.5;
-    curveDeg += gauss() * le.scatter;
+    // Manufactured shots (big loft changes) are harder to control.
+    const sc = le.scatter + Math.abs(loft) * 0.06;
+    startDeg += gauss() * sc * 0.5;
+    curveDeg += gauss() * sc;
     if (le.grab) {
       const g = le.grab * (0.4 + 0.6 * Math.random());
       startDeg -= g;
@@ -192,6 +208,12 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole }) {
     launch += 1.5 * back - 2 * top;
     spinRpm *= le.spin;
     launch += le.launch;
+    // Loft at address: take it off for a low, running flight with less spin; add it for a high, soft one.
+    if (loft) {
+      launch = Math.max(2, launch + loft * 0.8);
+      spinRpm *= clamp(1 + loft * 0.035, 0.55, 1.5);
+      f *= clamp(1 - loft * 0.006, 0.88, 1.04);
+    }
 
     // Face-to-path tilts the spin axis: that's what curves the ball.
     const axisDeg = clamp(curveDeg * 2.2 * club.curveK, -45, 45);
