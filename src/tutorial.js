@@ -19,28 +19,31 @@ const TOUR = [
   },
   {
     target: ['spinCtl'],
+    alt: ['shotBtn'],
     title: 'Spin and Lie',
     text: 'Drag the red dot <b>down for backspin</b> or <b>up for topspin</b>. You’ll see what each one does at the end. Underneath is your <b>lie</b>: the tee gives full distance; the fairway, rough, deep rough and sand each cost you some.',
   },
   {
     target: ['setup'],
+    alt: ['shotBtn'],
     title: 'Loft and Stance',
     text: 'Drag the <b>club face</b> up to add loft (high, soft shots, even a flop with a wedge) or down to take it off (low stingers that run). Drag the <b>feet</b> left to open your stance for a fade, right to close it for a draw. Double-tap either to reset.',
   },
   {
     target: ['holeCard'],
+    alt: ['clubHead'],
     title: 'Hole Card',
-    text: 'Which hole you’re on, its par and length, your shot number and the yards left to the pin.',
+    text: 'Which hole you’re on, its par, your shot number and the distance left to the pin. On a phone they sit in the club bar, with the distance on the swing pad.',
   },
   {
     target: ['wind'],
     title: 'Wind',
-    text: 'The arrow shows which way the wind blows, and how hard. It moves high, long shots the most.',
+    text: 'The arrow shows which way the wind blows, and the number how hard. It moves high, long shots the most.',
   },
   {
     target: ['menuBtn', 'mapBtn'],
     title: 'Menu and Map',
-    text: '<b>Menu</b> switches between the course and the range, and turns the sound on or off. The <b>map</b> button flips between the 3D view and the whole hole.',
+    text: '<b>Menu</b> turns the sound on or off and takes you back to the main menu (course or range). The <b>map</b> button flips between the 3D view and the whole hole.',
   },
   {
     target: null,
@@ -217,7 +220,10 @@ export class Tutorial {
     const vh = window.innerHeight;
     let r;
     if (st.target) {
-      const rects = st.target.map((id) => $(id).getBoundingClientRect());
+      // the step's controls, or its stand-ins when they're hidden (the phone layout folds some away)
+      const shown = (ids) => (ids || []).map((id) => $(id)).filter((e) => e && e.getBoundingClientRect().width > 0);
+      const els = shown(st.target).length ? shown(st.target) : shown(st.alt);
+      const rects = (els.length ? els : st.target.map((id) => $(id))).map((e) => e.getBoundingClientRect());
       r = {
         left: Math.min(...rects.map((q) => q.left)) - 6,
         top: Math.min(...rects.map((q) => q.top)) - 6,

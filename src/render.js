@@ -607,8 +607,9 @@ export class Renderer {
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-    ctx.lineWidth = 2 * px;
+    ctx.strokeStyle = this.trailColor || 'rgba(255,255,255,0.55)';
+    ctx.globalAlpha = 0.8;
+    ctx.lineWidth = 2.2 * px;
     ctx.beginPath();
     ctx.moveTo(trail[0].x, trail[0].y);
     for (const p of trail) ctx.lineTo(p.x, p.y);

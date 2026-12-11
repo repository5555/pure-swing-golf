@@ -516,8 +516,8 @@ export class SwingPad {
     ctx.setLineDash([]);
 
     // Shape hints in the top corners
-    ctx.font = '600 9.5px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.fillStyle = 'rgba(243,236,219,0.38)';
+    ctx.font = '600 10.5px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillStyle = 'rgba(243,236,219,0.42)';
     ctx.textBaseline = 'top';
     if (this.isPutter) {
       ctx.textAlign = 'center';
@@ -531,7 +531,7 @@ export class SwingPad {
 
     // Power ticks with distances for the selected club
     const ticks = this.ticks();
-    ctx.font = '600 10px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.font = '700 13.5px system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.textBaseline = 'middle';
     for (const tk of ticks) {
       const y = g.ballY + g.lmax * tk.p;
@@ -544,7 +544,7 @@ export class SwingPad {
       ctx.moveTo(ax - half, y);
       ctx.lineTo(ax + half, y);
       ctx.stroke();
-      ctx.fillStyle = full ? 'rgba(226,180,86,0.9)' : 'rgba(243,236,219,0.45)';
+      ctx.fillStyle = full ? 'rgba(226,180,86,0.95)' : 'rgba(243,236,219,0.7)';
       ctx.textAlign = 'left';
       ctx.fillText(tk.label, Math.min(ax + half + 4, w - ctx.measureText(tk.label).width - 4), y);
     }

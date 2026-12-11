@@ -134,10 +134,17 @@ function treeTest(hole, ball) {
  * Build a shot from the swing analysis: work out launch conditions, simulate, and
  * return a playback object for advance().
  */
-export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft = 0 }) {
+export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft = 0, slope = null }) {
   const le = lieEffect(club, lie);
   let startDeg = swing.startDeg;
   let curveDeg = swing.curveDeg;
+  // Sloping lies (degrees). Ball above the feet: the swing gets flatter and the ball goes left
+  // (more so with lofted clubs); below the feet: it goes right and loses a little.
+  if (slope && !club.putter) {
+    const k = 0.45 + club.loft / 60;
+    startDeg -= slope.across * 0.3 * k;
+    curveDeg -= slope.across * 0.32 * k;
+  }
   if (!club.putter) {
     // Manufactured shots (big loft changes) are harder to control.
     const sc = le.scatter + Math.abs(loft) * 0.06;
@@ -216,6 +223,12 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft
       f *= clamp(1 - loft * 0.006, 0.88, 1.04);
     }
 
+    // Uphill adds loft (higher and shorter); downhill takes it off (lower, and it runs).
+    if (slope) {
+      launch = Math.max(2, launch + slope.along * 0.75);
+      spinRpm *= clamp(1 + slope.along * 0.02, 0.75, 1.3);
+      f *= 1 - Math.max(0, slope.along) * 0.006 - Math.max(0, -slope.across) * 0.004;
+    }
     // Face-to-path tilts the spin axis: that's what curves the ball.
     const axisDeg = clamp(curveDeg * 2.2 * club.curveK, -45, 45);
     const speed = speedTable(club).full * f;

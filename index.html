@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#13281b" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Pure Swing" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/icon-180.png" />
+  <link rel="icon" type="image/png" href="icons/icon-192.png" />
   <title>Pure Swing Golf</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -14,22 +20,22 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./src/audio.js": "./src/audio.js?v=mxifw03i",
-        "./src/ballart.js": "./src/ballart.js?v=mxifw03i",
-        "./src/clubart.js": "./src/clubart.js?v=mxifw03i",
-        "./src/course.js": "./src/course.js?v=mxifw03i",
-        "./src/effects.js": "./src/effects.js?v=mxifw03i",
-        "./src/golfer.js": "./src/golfer.js?v=mxifw03i",
-        "./src/hud.js": "./src/hud.js?v=mxifw03i",
-        "./src/main.js": "./src/main.js?v=mxifw03i",
-        "./src/physics.js": "./src/physics.js?v=mxifw03i",
-        "./src/render.js": "./src/render.js?v=mxifw03i",
-        "./src/shot.js": "./src/shot.js?v=mxifw03i",
-        "./src/swing.js": "./src/swing.js?v=mxifw03i",
-        "./src/terrain.js": "./src/terrain.js?v=mxifw03i",
-        "./src/tutorial.js": "./src/tutorial.js?v=mxifw03i",
-        "./src/util.js": "./src/util.js?v=mxifw03i",
-        "./src/view3d.js": "./src/view3d.js?v=mxifw03i"
+        "./src/audio.js": "./src/audio.js?v=mxiialnb",
+        "./src/ballart.js": "./src/ballart.js?v=mxiialnb",
+        "./src/clubart.js": "./src/clubart.js?v=mxiialnb",
+        "./src/course.js": "./src/course.js?v=mxiialnb",
+        "./src/effects.js": "./src/effects.js?v=mxiialnb",
+        "./src/golfer.js": "./src/golfer.js?v=mxiialnb",
+        "./src/hud.js": "./src/hud.js?v=mxiialnb",
+        "./src/main.js": "./src/main.js?v=mxiialnb",
+        "./src/physics.js": "./src/physics.js?v=mxiialnb",
+        "./src/render.js": "./src/render.js?v=mxiialnb",
+        "./src/shot.js": "./src/shot.js?v=mxiialnb",
+        "./src/swing.js": "./src/swing.js?v=mxiialnb",
+        "./src/terrain.js": "./src/terrain.js?v=mxiialnb",
+        "./src/tutorial.js": "./src/tutorial.js?v=mxiialnb",
+        "./src/util.js": "./src/util.js?v=mxiialnb",
+        "./src/view3d.js": "./src/view3d.js?v=mxiialnb"
       }
     }
   </script>
@@ -98,19 +104,6 @@
     .stat.hidden { display: none; }
 
     /* Wind + map */
-    #readChip {
-      top: calc(var(--safe-t) + 12px); left: 50%; transform: translateX(-50%);
-      display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 9px; transition: opacity 0.3s;
-    }
-    #readChip.hidden { opacity: 0; pointer-events: none; }
-    #readDial { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; background: rgba(255,255,255,0.04); }
-    #readArrow { width: 18px; height: 18px; transition: transform 0.5s ease; }
-    #readChip label { display: block; font-family: var(--cond); font-size: 12px; color: var(--muted); font-weight: 600; }
-    #readText { font-size: 13px; white-space: nowrap; }
-    #readText b { color: var(--brass); font-weight: 650; }
-    @media (max-width: 700px) {
-      #readChip { left: calc(var(--safe-l) + 12px); transform: none; top: calc(var(--safe-t) + 76px); }
-    }
     #topRight { top: calc(var(--safe-t) + 12px); right: calc(var(--safe-r) + 12px); display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
     #wind { display: flex; align-items: center; gap: 10px; padding: 9px 13px 9px 10px; }
     #windDial { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; background: rgba(255,255,255,0.04); }
@@ -183,6 +176,10 @@
     #lieLabel { display: block; font-size: 13px; font-weight: 600; }
     #lieCost { display: block; font-size: 11px; color: var(--brass); font-variant-numeric: tabular-nums; }
     #lieCost.bad { color: #e8896f; }
+    #lieSlope { display: block; font-size: 11px; font-weight: 600; color: #9fd0ff; }
+    #lieSlope:empty, #lieToastSlope:empty { display: none; }
+    #lieToast small#lieToastSlope { color: #9fd0ff; }
+    .lieArt { transition: transform 0.5s ease; }
     #spinText label { display: block; font-family: var(--cond); font-size: 12px; color: var(--muted); font-weight: 600; }
     #spinLabel { font-size: 13px; font-weight: 600; }
 
@@ -210,10 +207,63 @@
       opacity: 0; transform: translateY(8px); transition: opacity 0.25s, transform 0.25s; pointer-events: none; }
     body.compact #lieToast.show { opacity: 1; transform: none; }
     body.compact.opts-open #lieToast { display: none; }
+    body.compact #lieToast { flex-wrap: wrap; row-gap: 3px; max-width: calc(100vw - var(--safe-l) - var(--safe-r) - 24px - clamp(132px, 37vw, 190px) - 10px); }
+    #lieToastSlope { flex-basis: 100%; }
     #lieToast label { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
     #lieToast b { font-size: 16px; font-weight: 700; }
     #lieToast small { font-size: 12.5px; color: var(--brass); font-weight: 600; }
     #lieToast small.bad { color: #e8896f; }
+
+    /* Options menu (the burger) */
+    #optsMenu { position: absolute; top: 0; right: 52px; display: flex; flex-direction: column; padding: 4px; width: 232px; z-index: 8; max-height: calc(100vh - 80px); overflow-y: auto; }
+    #optsMenu.hidden { display: none; }
+    #optsMenu button { display: flex; align-items: center; gap: 11px; padding: 11px 12px; border-radius: 7px; font: 700 17px/1 var(--cond); text-align: left; }
+    #optsMenu > button + button, #optsMenu .opt-group + button { border-top: 1px solid var(--line); }
+    #optsMenu select { width: 100%; padding: 9px 30px 9px 10px; border-radius: 7px; border: 1px solid var(--line); color: var(--cream); font: 700 15px/1.1 var(--cond); cursor: pointer;
+      appearance: none; -webkit-appearance: none; background: rgba(255,255,255,0.06) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f2c14e' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 8px center / 16px no-repeat; }
+    #optsMenu select option { background: #14251c; color: #f3ecdb; }
+    #optsMenu .opt-group { padding: 8px 10px 10px; border-top: 1px solid var(--line); }
+    #optsMenu .opt-group label { display: block; font: 600 11.5px/1 var(--cond); color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 7px; }
+    #optsMenu .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+    #optsMenu .seg.swatches { grid-template-columns: 1fr 1fr 1fr; }
+    #optsMenu .seg button { justify-content: center; padding: 8px 6px; font: 700 14px/1 var(--cond); border-radius: 7px; background: rgba(255,255,255,0.06); border: 1px solid transparent; }
+    #optsMenu .seg button[aria-pressed="true"] { border-color: var(--flag); color: var(--flag); background: rgba(242,193,78,0.1); }
+    #optsMenu .swatches button::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--c); margin-right: 6px; flex: none; }
+    #optsMenu .swatches button[aria-pressed="true"] { border-color: var(--c); color: var(--cream); }
+    #optsMenu button:hover { background: rgba(255,255,255,0.07); }
+    #optsMenu svg { width: 20px; height: 20px; flex: none; }
+    #optSound .snd-off { display: none; }
+    #optSound.muted .snd-off { display: inline; }
+    #optSound.muted .snd-on { display: none; }
+    #topRight { position: fixed; z-index: 10; }
+    #replayTop.hidden { display: none; }
+    body.replaying #topRight { visibility: hidden; }
+    #readBtn { display: flex; align-items: center; justify-content: center; gap: 7px; align-self: flex-start; padding: 10px 14px; font: 700 15px/1 var(--cond); letter-spacing: 0.03em; }
+    #readBtn svg { width: 19px; height: 19px; }
+    #readBtn.on { background: var(--flag); color: var(--ink); border-color: var(--flag); }
+    #readBtn.hidden { display: none; }
+    body.reading #spinCtl, body.reading #club, body.reading #lieToast { visibility: hidden; }
+    @media (max-height: 720px) { #topRight { flex-direction: row; align-items: flex-start; } }
+    #menuBtn[aria-expanded="true"] { background: var(--flag); border-color: var(--flag); }
+    #menuBtn[aria-expanded="true"] svg { stroke: var(--ink); }
+
+    /* Phones, kept minimal: no hole card (hole, par and shot sit in the club bar), the wind is a bare
+       small card, and the distance to the pin sits on the swing pad. */
+    #clubHead, #padPin { display: none; }
+    body.compact #holeCard { display: none; }
+    body.compact #topRight { flex-direction: row; align-items: flex-start; }
+    body.compact #clubHead { display: flex; gap: 8px; align-items: baseline; justify-content: center; padding: 3px 4px 4px; margin-bottom: 2px; border-bottom: 1px solid var(--line);
+      font: 600 12.5px/1 var(--cond); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); order: 0; }
+    body.compact #clubHead b { color: var(--flag); font-weight: 700; }
+    body.compact #clubHead span::before { content: '·'; margin-right: 8px; opacity: 0.6; }
+    body.compact #clubHead #chShot { color: var(--cream); font-weight: 700; }
+    body.compact #padPin { display: flex; flex-direction: column; align-items: center; position: absolute; left: 0; right: 0; top: 24px; pointer-events: none; font-family: var(--cond); }
+    #padPin b { font-size: 24px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: var(--cream); }
+    #padPin label { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-top: 1px; }
+    /* a short pad (phone on its side): the distance sits as a tab beside the pad's top */
+    @media (max-height: 520px) {
+      body.compact #padPin { position: absolute; top: 0; right: calc(100% + 8px); left: auto; padding: 6px 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); white-space: nowrap; }
+    }
 
     /* Swing pad */
     #pad {
@@ -295,6 +345,18 @@
     #repTip { font-size: 13.5px; line-height: 1.4; color: var(--cream); opacity: 0.9; margin-top: 4px; }
     #mulligan { font-size: 14px; font-weight: 600; padding: 0 16px; border-radius: 14px; background: rgba(255,255,255,0.08); white-space: nowrap; }
     #mulligan.hidden { display: none; }
+    #replayBtn { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; padding: 0 16px; border-radius: 14px; background: rgba(255,255,255,0.08); white-space: nowrap; }
+    #replayBtn svg { width: 15px; height: 15px; }
+    #replayBtn.hidden { display: none; }
+    /* While a replay runs: a tag top left, with a button to skip it */
+    #replayBar { top: calc(var(--safe-t) + 12px); left: calc(var(--safe-l) + 12px); display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; z-index: 9; }
+    #replayBar.hidden { display: none; }
+    #replayBar b { font: 700 15px/1 var(--cond); letter-spacing: 0.1em; color: var(--cream); display: flex; align-items: center; gap: 7px; }
+    #replayBar b::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #ff5a4a; animation: blink 1.2s infinite; }
+    #replayBar small { font: 600 12px/1 var(--cond); color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+    #replayBar button { padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,0.1); font: 700 14px/1 var(--cond); }
+    @keyframes blink { 50% { opacity: 0.25; } }
+    body.replaying #holeCard, body.replaying #bottomLeft, body.replaying #pad, body.replaying #padMsg { visibility: hidden; }
     #ffBtn.hidden { display: none; }
 
     /* Toast */
@@ -503,11 +565,24 @@
       </div>
       <div><b id="windMph">0</b><small>mph</small></div>
     </div>
-    <button id="menuBtn" class="card icon-btn" title="Menu" aria-label="Menu">
+    <div id="optsMenu" class="card hidden" role="menu" aria-label="Options">
+      <button id="optSound" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path class="snd-on" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path class="snd-off" d="m16 9 6 6M22 9l-6 6"/></svg><span>Sound On</span></button>
+      <button id="optSummary" role="menuitemcheckbox" aria-checked="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8.5h8M8 12.5h8M8 16.5h5"/></svg><span>Shot Summary: On</span></button>
+      <div class="opt-group"><label for="optCam">Shot Camera</label><select id="optCam"></select></div>
+      <div class="opt-group"><label for="optReplayCam">Replay Camera</label><select id="optReplayCam"></select></div>
+      <div class="opt-group"><label>Shot Tracer</label><div class="seg swatches" id="optTracer">
+        <button data-v="yellow" style="--c:#ffd23f">Yellow</button><button data-v="blue" style="--c:#4fb3ff">Blue</button><button data-v="red" style="--c:#ff4a3d">Red</button>
+      </div></div>
+      <button id="optMenu" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5"/></svg><span>Main Menu</span></button>
+    </div>
+    <button id="menuBtn" class="card icon-btn" title="Options" aria-label="Options" aria-haspopup="menu" aria-expanded="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="#f3ecdb" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
     </button>
     <button id="mapBtn" class="card icon-btn" title="Whole hole view">
       <svg viewBox="0 0 24 24" fill="none" stroke="#f3ecdb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>
+    </button>
+    <button id="replayTop" class="card icon-btn hidden" title="Replay the last shot" aria-label="Replay the last shot">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#f3ecdb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4 4.5V9h4.5"/><path d="M10.5 9.2v5.6l4.6-2.8z" fill="#f3ecdb"/></svg>
     </button>
     <button id="ffBtn" class="card icon-btn hidden" title="Fast forward" aria-label="Fast forward" aria-pressed="false">
       <svg viewBox="0 0 24 24" fill="#f3ecdb" stroke="#f3ecdb" stroke-width="1.5" stroke-linejoin="round"><path d="M3 6l8 6-8 6zM12 6l8 6-8 6z"/></svg>
@@ -530,17 +605,15 @@
       <div id="repLaunch"></div>
       <div id="repSwing"></div>
       <div id="repTip"></div>
-      <div class="rep-actions"><button id="mulligan" class="hidden">↺ Mulligan</button><button id="repNext" class="primary">Next Shot</button></div>
+      <div class="rep-actions"><button id="replayBtn" class="hidden"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>Replay</button><button id="mulligan" class="hidden">↺ Mulligan</button><button id="repNext" class="primary">Next Shot</button></div>
     </div>
   </div>
 
-  <div id="readChip" class="hud card hidden" aria-live="polite">
-    <div id="readDial"><svg id="readArrow" viewBox="0 0 24 24" fill="none" stroke="#f2c14e" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4M5 11l7-7 7 7"/></svg></div>
-    <div><label>Read · slope runs</label><span id="readText"></span></div>
-  </div>
+  <div id="replayBar" class="hud card hidden"><b>Replay</b><small id="replayCam"></small><button id="replaySkip">Skip ▸▸</button></div>
 
   <div id="bottomLeft" class="hud">
-    <div id="lieToast" class="card" aria-live="polite"><label>Lie</label><b id="lieToastName"></b><small id="lieToastCost"></small></div>
+    <div id="lieToast" class="card" aria-live="polite"><label>Lie</label><b id="lieToastName"></b><small id="lieToastCost"></small><small id="lieToastSlope"></small></div>
+    <button id="readBtn" class="card hidden" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Read Green</span></button>
     <div id="spinCtl" class="card">
       <div id="lieWrap">
         <canvas id="lieBack" class="lieArt"></canvas>
@@ -550,10 +623,11 @@
       </div>
       <div id="spinText">
         <label>Spin</label><span id="spinLabel">Normal</span>
-        <label class="lieHead">Lie</label><span id="lieLabel">Tee</span><span id="lieCost">Full distance</span>
+        <label class="lieHead">Lie</label><span id="lieLabel">Tee</span><span id="lieCost">Full distance</span><span id="lieSlope"></span>
       </div>
     </div>
     <div id="club" class="card">
+      <div id="clubHead"><b id="chHole">Hole 1</b><span id="chPar">Par 4</span><span id="chShot">Shot 1</span></div>
       <div class="club-row">
         <button id="clubPrev" aria-label="Previous club">‹</button>
         <div id="clubInfo"><div id="clubName">Driver</div><div id="clubCarry">240 y carry</div></div>
@@ -574,7 +648,7 @@
     </div>
   </div>
 
-  <div id="pad" class="disabled"><canvas></canvas><div class="pad-label">SWING</div></div>
+  <div id="pad" class="disabled"><canvas></canvas><div id="padPin"><b id="padPinVal">—</b><label id="padPinLabel">to pin</label></div><div class="pad-label">SWING</div></div>
   <div id="padMsg"></div>
   <div id="toast" class="toast"></div>
 
@@ -639,6 +713,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=mxifw03i"></script>
+  <script type="module" src="src/main.js?v=mxiialnb"></script>
 </body>
 </html>

@@ -8,7 +8,6 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Golfer } from './golfer.js';
 import { Effects } from './effects.js';
-import { lieAt } from './course.js';
 import { paintGround } from './render.js';
 import { mulberry32, distToPolyline } from './util.js';
 import { dimpleBumpCanvas } from './ballart.js';
@@ -111,8 +110,6 @@ const fwd3 = (h) => new THREE.Vector3(Math.sin(h), 0, -Math.cos(h));
 const right3 = (h) => new THREE.Vector3(Math.cos(h), 0, Math.sin(h));
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
-const GRASS_MAX = 4000;
-const GRASS_TONES = [0x46752c, 0x507f32, 0x3f6b28, 0x5a8638, 0x4b7a2e].map((c) => new THREE.Color(c));
 
 /** The flag's cloth: yellow with a faint weave, a stitched hem and the hole number. */
 function flagTexture(num) {
@@ -474,7 +471,7 @@ export class ShotView {
 
     // Shot tracer
     this.trailGeo = new LineGeometry();
-    this.trailMat = new LineMaterial({ color: 0xffffff, linewidth: 3, transparent: true, opacity: 0.9, worldUnits: false });
+    this.trailMat = new LineMaterial({ color: 0xffd23f, linewidth: 3.5, transparent: true, opacity: 0.95, worldUnits: false });
     this.trail = new Line2(this.trailGeo, this.trailMat);
     this.trail.visible = false;
     this.trail.frustumCulled = false;
@@ -583,7 +580,6 @@ export class ShotView {
     this.holeGroup.add(this.patch);
 
     this.buildTrees(hole);
-    this.buildGrass();
     this.buildRidges(hole);
     this.buildFlag(hole);
     this.buildSlope(hole);
@@ -626,8 +622,8 @@ export class ShotView {
   buildWater(hole) {
     const H = this.hAt;
     this.waterMats = [];
-    const level = WATER_LEVEL + 0.04;
     for (const wd of hole.water || []) {
+      const level = (this.terrain.waterLevelAt(wd.cx, wd.cy) ?? WATER_LEVEL) + 0.04;
       const r = Math.max(wd.rx, wd.ry) + 8;
       const n = Math.round(r * 2);
       const geo = new THREE.PlaneGeometry(r * 2, r * 2, n, n);
@@ -835,103 +831,6 @@ export class ShotView {
     make(far, 1, false, 2);
   }
 
-  /** Tufts of longer grass through the rough (thicker in the deep stuff), swaying in the wind. */
-  buildGrass() {
-    if (!this.grassGeo) {
-      // one tuft: seven tapering blades leaning out from the middle
-      const v = [];
-      const c = [];
-      const br = mulberry32(3);
-      for (let k = 0; k < 7; k++) {
-        const a = (k / 7) * Math.PI * 2 + br() * 0.6;
-        const lean = 0.25 + br() * 0.35;
-        const h = 0.7 + br() * 0.5;
-        const w = 0.06;
-        const ox = Math.cos(a) * 0.08;
-        const oz = Math.sin(a) * 0.08;
-        const px = Math.cos(a + Math.PI / 2) * w;
-        const pz = Math.sin(a + Math.PI / 2) * w;
-        v.push(ox - px, 0, oz - pz, ox + px, 0, oz + pz, ox + Math.cos(a) * lean, h, oz + Math.sin(a) * lean);
-        c.push(0.45, 0.45, 0.45, 0.45, 0.45, 0.45, 0.95, 0.95, 0.95);
-      }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
-      g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
-      g.computeVertexNormals();
-      // light the blades as if they faced up, so both sides look alike
-      const n = g.attributes.normal;
-      for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);
-      this.grassGeo = g;
-      this.grassMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-      this.grassTime = { value: 0 };
-      this.grassMat.onBeforeCompile = (sh) => {
-        sh.uniforms.uTime = this.grassTime;
-        sh.vertexShader = sh.vertexShader
-          .replace('#include <common>', '#include <common>\nuniform float uTime;')
-          .replace('#include <begin_vertex>', `#include <begin_vertex>
-            #ifdef USE_INSTANCING
-              vec3 wp = instanceMatrix[3].xyz;
-            #else
-              vec3 wp = vec3(0.0);
-            #endif
-            float sway = sin(uTime * 1.9 + wp.x * 0.35 + wp.z * 0.21) * 0.6 + sin(uTime * 3.7 + wp.x * 1.3) * 0.25;
-            transformed.x += sway * 0.12 * position.y * position.y;`);
-        // both faces lit alike (a blade seen from behind isn't black)
-        sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);');
-      };
-    }
-    this.grass = new THREE.InstancedMesh(this.grassGeo, this.grassMat, GRASS_MAX);
-    this.grass.count = 0;
-    this.grass.receiveShadow = true;
-    this.grass.frustumCulled = false;
-    this.holeGroup.add(this.grass);
-  }
-
-  /**
-   * Fill the grass round a spot (the ball, or where it lands): tufts thick in the deep rough,
-   * scattered through the rough, the odd one in the first cut. Same spot, same tufts.
-   */
-  scatterGrass(bx, by) {
-    const im = this.grass;
-    if (!im) return;
-    const hole = this.hole;
-    const H = this.hAt;
-    const rnd = mulberry32(Math.round(bx * 7) * 7919 + Math.round(by * 7) * 104729 + hole.seed);
-    const R = 15;
-    const cell = 0.5;
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const pos = new THREE.Vector3();
-    const sc = new THREE.Vector3();
-    const tint = new THREE.Color();
-    const tones = GRASS_TONES;
-    let n = 0;
-    const x0 = Math.floor((bx - R) / cell) * cell;
-    const y0 = Math.floor((by - R) / cell) * cell;
-    for (let gx = x0; gx < bx + R && n < GRASS_MAX; gx += cell) {
-      for (let gy = y0; gy < by + R && n < GRASS_MAX; gy += cell) {
-        const d = Math.hypot(gx - bx, gy - by);
-        if (d > R || rnd() > 1 - Math.max(0, (d - R * 0.7) / (R * 0.3))) continue;
-        const lie = lieAt(hole, gx, gy);
-        const k = lie === 'deep' ? 2 : lie === 'rough' ? (rnd() < 0.75 ? 1 : 0) : lie === 'firstcut' ? (rnd() < 0.06 ? 1 : 0) : 0;
-        for (let j = 0; j < k && n < GRASS_MAX; j++) {
-          const x = gx + rnd() * cell;
-          const y = gy + rnd() * cell;
-          if (Math.hypot(x - bx, y - by) < 0.25) continue; // never over the ball itself
-          pos.set(x, H(x, y) - 0.01, y);
-          q.setFromAxisAngle(UP, rnd() * Math.PI * 2);
-          const size = (lie === 'deep' ? 0.2 : 0.14) * (0.7 + rnd() * 0.6);
-          sc.set(size, size * (0.85 + rnd() * 0.5), size);
-          im.setMatrixAt(n, m.compose(pos, q, sc));
-          im.setColorAt(n++, tint.copy(tones[Math.floor(rnd() * tones.length)]));
-        }
-      }
-    }
-    im.count = n;
-    im.instanceMatrix.needsUpdate = true;
-    if (im.instanceColor) im.instanceColor.needsUpdate = true;
-  }
-
   /** Far-off ridges behind the woods: wooded hills fading into the haze, two layers deep. */
   buildRidges(hole) {
     const { w, h } = hole.bounds;
@@ -1049,6 +948,7 @@ export class ShotView {
     this.holeGroup.add(cup, stick, flag);
     if (waving) {
       this.cup = cup;
+      this.stick = stick;
       this.flag = flag;
       this.flagBase = flagGeo.attributes.position.array.slice();
     }
@@ -1056,7 +956,6 @@ export class ShotView {
 
   /** Repaint the high-detail ground patch around the ball. */
   paintPatch(bx, by) {
-    this.scatterGrass(bx, by);
     const size = 34;
     const S = 28;
     const ox = bx - size / 2;
@@ -1087,6 +986,9 @@ export class ShotView {
   /** Ball at rest: place golfer, ball and camera for the next shot. */
   placeBall(G) {
     this.mode = 'address';
+    this.ball.visible = true;
+    this.userYaw = 0;
+    this.userPitch = 0;
     this.trail.visible = false;
     this.trailPts = [];
     this.paintPatch(G.ball.x, G.ball.y);
@@ -1097,7 +999,7 @@ export class ShotView {
    * Cut to a camera down by where the ball will land, looking back up the shot so the ball
    * (and its tracer) drops in towards us. Drag to swivel it round; it follows the ball's roll.
    */
-  startLanding(G) {
+  startLanding(G, opt = {}) {
     const s = G.shot;
     const lx = s.landX ?? s.sim.x[s.sim.x.length - 1];
     const ly = s.landY ?? s.sim.y[s.sim.y.length - 1];
@@ -1105,19 +1007,13 @@ export class ShotView {
     const dir = new THREE.Vector3(lx - s.sx, 0, ly - s.sy);
     const carry = dir.length();
     dir.normalize();
-    const dist = Math.min(20, Math.max(9, carry * 0.11));
+    const dist = opt.dist ?? Math.min(20, Math.max(9, carry * 0.11));
     // Beyond the landing spot and off to one side, looking back up the shot: try angles until
     // the camera isn't inside a tree and can see both the landing spot and the way the ball comes in.
-    const trees = this.hole.trees || [];
-    const blocked = (ax, ay, bx, by, pad) =>
-      trees.some((t) => {
-        const dx = bx - ax;
-        const dy = by - ay;
-        const u = Math.max(0, Math.min(1, ((t.x - ax) * dx + (t.y - ay) * dy) / (dx * dx + dy * dy || 1)));
-        return Math.hypot(ax + dx * u - t.x, ay + dy * u - t.y) < t.r * 0.85 + pad;
-      });
-    let yaw = 0.6;
-    for (const y of [0.6, -0.6, 0.95, -0.95, 0.3, -0.3, 1.3, -1.3, 0]) {
+    const blocked = (ax, ay, bx, by, pad) => this.treeBlocked(ax, ay, bx, by, pad);
+    const tries = opt.yaws || [0.6, -0.6, 0.95, -0.95, 0.3, -0.3, 1.3, -1.3, 0];
+    let yaw = tries[0];
+    for (const y of tries) {
       const ax = Math.cos(y) * dir.x - Math.sin(y) * dir.z;
       const az = Math.sin(y) * dir.x + Math.cos(y) * dir.z;
       const cx = lx + ax * dist;
@@ -1128,23 +1024,182 @@ export class ShotView {
         break;
       }
     }
-    this.orbit = { target: land.clone(), land, dir, yaw, pitch: 0.24, dist };
+    // "From the target": start well off to the side and sweep round to face the ball coming in.
+    const sweepTo = opt.sweep ? Math.sign(yaw || 1) * 0.15 : null;
+    this.orbit = { target: land.clone(), land, dir, yaw, pitch: opt.pitch ?? 0.24, dist, sweepTo, track: !!opt.track };
     this.mode = 'land';
+    this.userYaw = 0;
+    this.userPitch = 0;
     this.landT = 0;
     this.paintPatch(lx, ly);
     this.snapCamera = true;
   }
 
+  /** Does a tree stand between two points (or on the first, with pad)? */
+  treeBlocked(ax, ay, bx, by, pad) {
+    return (this.hole.trees || []).some((t) => {
+      const dx = bx - ax;
+      const dy = by - ay;
+      const u = Math.max(0, Math.min(1, ((t.x - ax) * dx + (t.y - ay) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(ax + dx * u - t.x, ay + dy * u - t.y) < t.r * 0.85 + pad;
+    });
+  }
+
+  /**
+   * Cut to a named camera mid-shot:
+   *  golfer     behind the golfer (the TV look)       land    down by the landing spot
+   *  chase      riding behind the ball (+ High, Low)  pov     from inside the ball
+   *  side       side-on, wide, panning with the ball  target  out where it lands, sweeping round
+   *  hole       just behind the hole, looking back    cup     from down in the cup
+   */
+  cut(name, G) {
+    this.chaseStyle = 'chase';
+    if (name === 'land') return this.startLanding(G);
+    if (name === 'target') {
+      const s = G.shot;
+      const carry = Math.hypot((s.landX ?? s.sim.x[s.sim.x.length - 1]) - s.sx, (s.landY ?? s.sim.y[s.sim.y.length - 1]) - s.sy);
+      return this.startLanding(G, { dist: Math.min(48, Math.max(14, carry * 0.2)), pitch: 0.09, track: true, sweep: true, yaws: [1.25, -1.25, 1.0, -1.0, 0.7, -0.7, 0.4, -0.4] });
+    }
+    if (name === 'golfer' || name === 'flight') return this.setCam('flight');
+    if (name === 'pov') return this.setCam('pov');
+    if (name.startsWith('chase')) {
+      this.setCam('chase');
+      this.chaseStyle = name;
+      return;
+    }
+    this.startFixed(name, G);
+  }
+
+  /** A camera that stays put and turns to follow the ball: side-on, behind the hole, or in the cup. */
+  startFixed(name, G) {
+    const s = G.shot;
+    const sx = s.sim.x[0];
+    const sy = s.sim.y[0];
+    const end = shotLanding(s);
+    const pin = this.hole.pin;
+    const H = (x, y) => this.hAt(x, y);
+    let pos;
+    let pivot;
+    if (name === 'side') {
+      const dx = end.x - sx;
+      const dy = end.y - sy;
+      const L = Math.hypot(dx, dy) || 1;
+      const ux = dx / L;
+      const uy = dy / L;
+      let apex = 0;
+      for (const z of s.sim.z) apex = Math.max(apex, z);
+      const mx = sx + dx * 0.5;
+      const my = sy + dy * 0.5;
+      // Out to the side, face-on first. Where the trees would hide the ball, go up above them, like a crane.
+      let best = null;
+      // (kept inside the hole's corridor: further out is forest)
+      for (const k of [1, 0.75, 0.5]) {
+        for (const side of [1, -1]) {
+          const off = Math.max(7, Math.min(32, L * 0.22) * k) * side;
+          const cx = mx - uy * off;
+          const cy = my + ux * off;
+          if (this.treeBlocked(cx, cy, cx, cy, 2.5)) continue; // standing in a tree
+          const clear = !this.treeBlocked(cx, cy, mx, my, 0.5) && !this.treeBlocked(cx, cy, sx, sy, 0.5) && !this.treeBlocked(cx, cy, end.x, end.y, 0.5);
+          if (!best || (clear && !best.clear)) best = { cx, cy, clear };
+          if (clear) break;
+        }
+        if (best?.clear) break;
+      }
+      if (!best) best = { cx: mx - uy * 10, cy: my + ux * 10, clear: false };
+      pivot = new THREE.Vector3(mx, H(mx, my), my);
+      const lift = Math.max(1.6, Math.min(9, apex * 0.15 + L * 0.025));
+      pos = new THREE.Vector3(best.cx, Math.max(H(best.cx, best.cy), pivot.y) + (best.clear ? lift : Math.max(lift, 20)), best.cy);
+    } else {
+      // On the line the ball comes in on, beyond the hole.
+      let ux = pin.x - sx;
+      let uy = pin.y - sy;
+      const L = Math.hypot(ux, uy) || 1;
+      ux /= L;
+      uy /= L;
+      const pg = H(pin.x, pin.y);
+      pivot = new THREE.Vector3(pin.x, pg, pin.y);
+      if (name === 'cup') {
+        pos = new THREE.Vector3(pin.x + ux * 0.1, pg + 0.07, pin.y + uy * 0.1);
+      } else {
+        const back = Math.min(9, Math.max(3.5, L * 0.12));
+        pos = new THREE.Vector3(pin.x + ux * back, pg + 0.75 + back * 0.08, pin.y + uy * back);
+      }
+    }
+    this.fixed = { name, pos, pivot };
+    this.mode = 'fixed';
+    this.chase = null;
+    this.userYaw = 0;
+    this.userPitch = 0;
+    this.snapCamera = true;
+  }
+
+  /** Read the green: crouch down behind the ball, eyes low, looking along the line to the hole. */
+  startRead() {
+    this.mode = 'read';
+    this.readYaw = 0;
+    this.readUp = 0.22;
+  }
+  endRead() {
+    if (this.mode === 'read') this.mode = 'address';
+  }
+
   /** Swivel the landing camera (pixels dragged). */
   swivel(dx, dy) {
-    if (this.mode !== 'land' || !this.orbit) return;
-    this.orbit.yaw -= dx * 0.008;
-    this.orbit.pitch = Math.max(0.04, Math.min(1.2, this.orbit.pitch + dy * 0.005));
+    if (this.mode === 'read') {
+      this.readYaw -= dx * 0.006;
+      this.readUp = Math.max(0.12, Math.min(2.5, this.readUp + dy * 0.004));
+    } else if (this.mode === 'land' && this.orbit) {
+      this.orbit.yaw -= dx * 0.008;
+      this.orbit.pitch = Math.max(0.04, Math.min(1.2, this.orbit.pitch + dy * 0.005));
+    } else if (this.canSwivel()) {
+      this.userYaw = (this.userYaw || 0) - dx * 0.008;
+      this.userPitch = Math.max(-0.4, Math.min(1.1, (this.userPitch || 0) + dy * 0.005));
+    }
+  }
+
+  /** Chase and ball's-eye cameras: ride along with the ball, looking where it's going. */
+  followCam(dt, G, F) {
+    const bp = this.ball.position;
+    const ch = this.chase || (this.chase = { vel: F.clone().multiplyScalar(25).addScaledVector(UP, 8), last: bp.clone(), dir: F.clone() });
+    if (dt > 0) {
+      const v = bp.clone().sub(ch.last).divideScalar(dt);
+      if (v.lengthSq() < 2e4) ch.vel.lerp(v, Math.min(1, dt * (this.mode === 'pov' ? 7 : 3.5)));
+    }
+    ch.last.copy(bp);
+    const speed = ch.vel.length();
+    const moving = G.state === 'moving' && speed > 0.4;
+    const h = new THREE.Vector3(ch.vel.x, 0, ch.vel.z);
+    if (moving && h.lengthSq() > 0.25) ch.dir.copy(h.normalize());
+    const dir = ch.dir;
+    let pos;
+    let look;
+    if (this.mode === 'pov' && moving) {
+      const d = ch.vel.clone().normalize();
+      pos = bp.clone().addScaledVector(d, -0.4).addScaledVector(UP, 0.08);
+      look = bp.clone().addScaledVector(d, 25);
+    } else if (this.chaseStyle === 'chaseHigh') {
+      // a drone up behind and above, looking down on the ball
+      const back = moving ? 5 + Math.min(4, speed * 0.06) : 5;
+      pos = bp.clone().addScaledVector(dir, -back).addScaledVector(UP, moving ? 4.2 : 3.6);
+      look = bp.clone().addScaledVector(dir, moving ? 3 : 0);
+    } else if (this.chaseStyle === 'chaseLow') {
+      // tucked in low and a little to the side, looking up at the ball against the sky
+      const side = new THREE.Vector3(dir.z, 0, -dir.x);
+      const back = moving ? 2.3 + Math.min(2, speed * 0.03) : 2.6;
+      pos = bp.clone().addScaledVector(dir, -back).addScaledVector(side, 0.7).addScaledVector(UP, moving ? -0.35 : 0.5);
+      look = bp.clone().addScaledVector(dir, moving ? 6 : 0).addScaledVector(UP, moving ? 0.6 : 0);
+    } else {
+      const back = moving ? 3.4 + Math.min(3, speed * 0.05) : 3.6;
+      pos = bp.clone().addScaledVector(dir, -back).addScaledVector(UP, moving ? 0.95 : 1.5);
+      look = bp.clone().addScaledVector(dir, moving ? 5 : 0).addScaledVector(UP, moving ? Math.max(-1.5, Math.min(1, ch.vel.y * 0.04)) : 0);
+    }
+    return { pos, look };
   }
 
   /** At the strike: a divot from the fairway with an iron (not topped or thin), sand out of a bunker. */
-  impactFx({ x, y, aim, lie, club, label }) {
+  impactFx({ x, y, aim, lie, club, label, replay = false }) {
     if (club.putter) return;
+    this.fx.noMarks = replay;
     const at = new THREE.Vector3(x, this.hAt(x, y), y);
     const f = fwd3(aim);
     const fat = label === 'Heavy' || label === 'Chunked';
@@ -1154,6 +1209,7 @@ export class ShotView {
     } else if (lie === 'fairway' && club.id !== 'DR' && club.id !== '3W' && label !== 'Topped' && label !== 'Thin') {
       this.fx.divot(fat ? 'chunk' : ['9I', 'PW', 'SW'].includes(club.id) ? 'strip' : 'scrape', at, f);
     }
+    this.fx.noMarks = false;
   }
 
   /** The ball goes in the water: the splash depends on how fast and how steeply it comes in. */
@@ -1164,23 +1220,57 @@ export class ShotView {
     while (k > 0 && sim.t[n] - sim.t[k] < 0.015) k--;
     const dt = sim.t[n] - sim.t[k] || 1 / 60;
     const v = new THREE.Vector3((sim.x[n] - sim.x[k]) / dt, (sim.z[n] - sim.z[k]) / dt, (sim.y[n] - sim.y[k]) / dt);
-    const at = new THREE.Vector3(sim.x[n], WATER_LEVEL + 0.04, sim.y[n]);
+    const at = new THREE.Vector3(sim.x[n], (this.terrain.waterLevelAt(sim.x[n], sim.y[n]) ?? this.hAt(sim.x[n], sim.y[n])) + 0.04, sim.y[n]);
     const air = sim.z[k] > 0.02;
     const hs = Math.hypot(v.x, v.z);
     this.fx.splash(!air || Math.hypot(hs, v.y) < 5 ? 'plop' : -v.y > 0.6 * hs ? 'plunge' : 'skip', at, v);
   }
 
   /** A ball dropping into a bunker (speed in m/s). */
-  sandLandFx(x, y, speed) {
+  sandLandFx(x, y, speed, replay = false) {
+    this.fx.noMarks = replay;
     this.fx.sandLand(new THREE.Vector3(x, this.hAt(x, y), y), speed * 1.09);
+    this.fx.noMarks = false;
+  }
+
+  /**
+   * Switch the flight camera: 'flight' (behind the golfer, the TV look), 'chase' (riding behind
+   * the ball) or 'pov' (from the ball itself). The landing camera has its own startLanding().
+   */
+  setCam(mode) {
+    this.mode = mode;
+    this.chaseStyle = 'chase';
+    this.chase = null;
+    this.userYaw = 0;
+    this.userPitch = 0;
+    this.snapCamera = true;
+  }
+
+  /** Can the player drag the camera round right now? (Not from inside the ball.) */
+  canSwivel() {
+    return ['land', 'chase', 'flight', 'read'].includes(this.mode) || (this.mode === 'fixed' && this.fixed?.name !== 'cup');
+  }
+
+  /** Where the golfer addresses the ball (a replay puts him back where he was). */
+  setAddress(ball, aim) {
+    this.shotAim = aim;
+    this.addressBall = new THREE.Vector3(ball.x, this.hAt(ball.x, ball.y), ball.y);
   }
 
   startShot() {
     this.mode = 'flight';
+    this.chase = null;
+    this.userYaw = 0;
+    this.userPitch = 0;
     this.flightT = 0;
     this.trailPts = [];
     this.trail.visible = true;
-    this.trailMat.opacity = 0.9;
+    this.trailMat.opacity = 0.95;
+  }
+
+  /** The shot tracer's colour. */
+  setTracerColor(hex) {
+    this.trailMat.color.set(hex);
   }
 
   update(dt, now, G, swing) {
@@ -1203,7 +1293,8 @@ export class ShotView {
         const end = shotLanding(sh);
         const x0 = sh.sim.x[0];
         const y0 = sh.sim.y[0];
-        const h1 = Math.max(this.hAt(end.x, end.y), WATER_LEVEL);
+        const lvl = this.terrain.waterLevelAt(end.x, end.y);
+        const h1 = lvl == null ? this.hAt(end.x, end.y) : Math.max(this.hAt(end.x, end.y), lvl);
         this.flightBase = { shot: sh, x0, y0, h0: this.hAt(x0, y0), h1, dx: end.x - x0, dy: end.y - y0 };
       }
       const f = this.flightBase;
@@ -1220,7 +1311,7 @@ export class ShotView {
       bm.needsUpdate = true;
     }
     this.ball.position.set(b.x, ballY, b.y);
-    this.tee.visible = onTee && (this.mode === 'address' || (this.mode === 'flight' && this.flightT < 1.5));
+    this.tee.visible = onTee && (this.mode === 'address' || (this.mode !== 'land' && this.flightT < 1.5));
     if (this.mode === 'address') this.tee.position.set(b.x, groundY + 0.015, b.y);
 
     // Golfer stands beside the ball, facing it, side-on to the aim line.
@@ -1248,7 +1339,8 @@ export class ShotView {
     if (this.mode !== 'address') {
       this.flightT += dt;
       const last = this.trailPts[this.trailPts.length - 1];
-      if (G.state === 'moving' && (!last || last.distanceTo(this.ball.position) > 0.3)) {
+      const flying = G.state === 'moving' && G.shot?.phase === 'flight' && !G.club.putter;
+      if (flying && (!last || last.distanceTo(this.ball.position) > 0.3)) {
         this.trailPts.push(this.ball.position.clone());
         if (this.trailPts.length > 1) {
           const arr = [];
@@ -1260,7 +1352,7 @@ export class ShotView {
           this.trail.computeLineDistances();
         }
       }
-      this.trail.visible = this.trailPts.length > 1;
+      this.trail.visible = this.trailPts.length > 1 && this.mode !== 'pov';
     }
 
     // Camera
@@ -1285,6 +1377,7 @@ export class ShotView {
         // and push in close so you can see how it's sitting
         o.dist += (3 - o.dist) * Math.min(1, dt * 0.7);
       }
+      if (o.sweepTo != null && airborne) o.yaw += (o.sweepTo - o.yaw) * Math.min(1, dt * 0.55);
       const c = Math.cos(o.yaw);
       const sn = Math.sin(o.yaw);
       const away = new THREE.Vector3(o.dir.x * c - o.dir.z * sn, 0, o.dir.x * sn + o.dir.z * c);
@@ -1293,7 +1386,7 @@ export class ShotView {
         .addScaledVector(away, o.dist * Math.cos(o.pitch))
         .addScaledVector(UP, Math.max(0.8, o.dist * Math.sin(o.pitch)));
       // In the air: frame the landing spot with the ball coming in; on the ground: watch the ball.
-      look = airborne ? o.target.clone().addScaledVector(UP, 1).lerp(this.ball.position, 0.5) : this.ball.position.clone();
+      look = airborne && !o.track ? o.target.clone().addScaledVector(UP, 1).lerp(this.ball.position, 0.5) : this.ball.position.clone();
     } else if (this.mode === 'flight' && putt && this.flightT > 0.3) {
       // Ride along behind the putt, low to the green, then settle by the cup.
       const bp = new THREE.Vector3(b.x, groundY, b.y);
@@ -1316,6 +1409,23 @@ export class ShotView {
         const ahead = bp.clone().addScaledVector(this.puttDir, 2.2).addScaledVector(UP, 0.05);
         look = ahead.lerp(pin3, near * 0.85);
       }
+    } else if (this.mode === 'chase' || this.mode === 'pov') {
+      ({ pos, look } = this.followCam(dt, G, F));
+    } else if (this.mode === 'fixed') {
+      pos = this.fixed.pos.clone();
+      look = this.ball.position.clone();
+    } else if (this.mode === 'read') {
+      // Low behind the ball looking down the line; drag to walk round the putt.
+      const bp = new THREE.Vector3(b.x, groundY, b.y);
+      const u = pin3.clone().sub(bp).setY(0);
+      const L = Math.max(0.5, u.length());
+      u.normalize();
+      const mid = bp.clone().addScaledVector(u, L / 2);
+      const back = u.clone().multiplyScalar(-1).applyAxisAngle(UP, this.readYaw);
+      pos = mid.clone().addScaledVector(back, L / 2 + 1.5);
+      pos.y = this.hAt(pos.x, pos.z) + this.readUp;
+      look = this.readYaw === 0 ? pin3.clone().addScaledVector(UP, 0.05) : mid.clone().addScaledVector(UP, 0.05);
+      look.y = Math.min(look.y, pos.y - 0.02);
     } else if (this.mode === 'address') {
       this.puttDir = null;
       this.lastBall = null;
@@ -1342,9 +1452,22 @@ export class ShotView {
       pos = ctr.clone().addScaledVector(D, Math.cos(a) * R).addScaledVector(F, Math.sin(a) * R).addScaledVector(UP, -0.4);
       look = ctr.clone().addScaledVector(F, 2.5).addScaledVector(UP, -0.05);
     }
+    // The player can drag the camera round: about the ball when chasing it, about the golfer behind him.
+    if ((this.userYaw || this.userPitch) && (this.mode === 'chase' || this.mode === 'flight' || this.mode === 'fixed')) {
+      const pivot = this.mode === 'chase' ? this.ball.position.clone() : this.mode === 'fixed' ? this.fixed.pivot.clone() : base.clone().addScaledVector(UP, 1);
+      const q = new THREE.Quaternion().setFromAxisAngle(UP, this.userYaw);
+      const off = pos.clone().sub(pivot).applyQuaternion(q);
+      const r = off.length();
+      off.y += this.userPitch * r;
+      off.setLength(r);
+      pos = pivot.clone().add(off);
+      look = pivot.clone().add(look.clone().sub(pivot).applyQuaternion(q));
+    }
     // never let the camera end up inside a hill
-    pos.y = Math.max(pos.y, this.hAt(pos.x, pos.z) + 0.5);
-    const k = this.snapCamera ? 1 : 1 - Math.exp(-dt * (this.titleCam ? 1.5 : this.mode === 'land' ? 5 : this.mode === 'flight' ? (putt ? 3.2 : 9) : 6));
+    const lowCam = this.mode === 'pov' ? 0.12 : this.mode === 'read' ? 0.1 : this.mode === 'fixed' && this.fixed.name === 'cup' ? 0.05 : this.mode === 'fixed' && this.fixed.name === 'hole' ? 0.3 : 0.5;
+    pos.y = Math.max(pos.y, this.hAt(pos.x, pos.z) + lowCam);
+    const kRate = this.titleCam ? 1.5 : this.mode === 'land' ? 5 : this.mode === 'chase' ? 14 : this.mode === 'pov' ? 40 : this.mode === 'fixed' ? 10 : this.mode === 'read' ? 3 : this.mode === 'flight' ? (putt ? 3.2 : 9) : 6;
+    const k = this.snapCamera ? 1 : 1 - Math.exp(-dt * kRate);
     this.snapCamera = false;
     this.camPos.lerp(pos, k);
     this.camLook.lerp(look, k);
@@ -1352,10 +1475,18 @@ export class ShotView {
     this.camera.lookAt(this.camLook);
     this.sky.position.copy(this.camPos);
     this.sky.material.uniforms.uTime.value = now / 1000;
-    if (this.grassTime) this.grassTime.value = now / 1000;
     for (const wm of this.waterMats || []) wm.uniforms.uTime.value = now / 1000;
     // Zoom in a little as the ball flies away.
     let targetFov = this.mode === 'flight' && !putt ? this.baseFov * Math.max(0.55, 1 - this.flightT * 0.25) : this.baseFov;
+    if (this.mode === 'pov') targetFov = Math.max(this.baseFov, 72);
+    if (this.mode === 'fixed') targetFov = this.fixed.name === 'cup' ? Math.max(this.baseFov, 74) : this.fixed.name === 'hole' ? this.baseFov * 0.8 : this.baseFov;
+    if (this.mode === 'read') targetFov = this.baseFov * 0.85;
+    // in the cup the flagstick would be right in your face; reading, the golfer steps away
+    const inCup = this.mode === 'fixed' && this.fixed.name === 'cup';
+    if (this.stick) this.stick.visible = this.flag.visible = !inCup;
+    this.golfer.root.visible = this.mode !== 'read';
+    // from inside the ball you don't see the ball
+    this.ball.visible = !(this.mode === 'pov' && G.state === 'moving');
     // Landing camera: wide while the ball drops in, then zoom in on it once it's down.
     if (this.mode === 'land') targetFov = G.state === 'moving' && G.shot?.phase === 'flight' ? this.baseFov : this.baseFov * 0.6;
     if (this.snapCamera === false && this.mode === 'land' && this.landT < 0.05) this.camera.fov = targetFov;

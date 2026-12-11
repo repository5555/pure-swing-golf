@@ -33,6 +33,9 @@ export function setHole(hole, holeCount) {
   $('holePar').textContent = `Par ${hole.par}`;
   $('holeYards').textContent = `${hole.length} Yds`;
   setLabels('Shot', 'To Pin', '');
+  $('chHole').textContent = `Hole ${hole.index + 1}`;
+  $('chPar').textContent = `Par ${hole.par}`;
+  $('padPinLabel').textContent = 'to pin';
 }
 
 /** Hole card for the driving range. */
@@ -43,6 +46,9 @@ export function setRange() {
   $('holePar').textContent = 'Driving Range';
   $('holeYards').textContent = 'Flags Every 50 Yds';
   setLabels('Ball', 'Last', 'Best');
+  $('chHole').textContent = 'Range';
+  $('chPar').textContent = 'Practice';
+  $('padPinLabel').textContent = 'last';
 }
 
 function setLabels(a, b, c) {
@@ -55,12 +61,16 @@ function setLabels(a, b, c) {
 export function setRangeStatus({ ball, last, best }) {
   $('stroke').textContent = ball;
   $('toPin').textContent = last == null ? '—' : `${Math.round(last)} y`;
+  $('chShot').textContent = `Ball ${ball}`;
+  $('padPinVal').textContent = last == null ? '—' : `${Math.round(last)} y`;
   $('lie').textContent = best == null ? '—' : `${Math.round(best)} y`;
 }
 
 export function setStatus({ strokes, toPin, onGreen, lie }) {
   $('stroke').textContent = strokes + 1;
   $('toPin').textContent = onGreen ? `${Math.round(toPin * 3)} ft` : `${Math.round(toPin)} y`;
+  $('chShot').textContent = `Shot ${strokes + 1}`;
+  $('padPinVal').textContent = $('toPin').textContent;
 }
 
 export function setWind(w) {
@@ -189,12 +199,17 @@ export function setSetup(club, adj, stance) {
 
 let shownLie = null;
 /** The lie under the spin ball: a picture of how the ball sits, and what it costs. */
-export function setLie(lie, club) {
+export function setLie(lie, club, slope) {
   if (lie !== shownLie) {
     shownLie = lie;
     drawLie($('lieBack'), $('lieFront'), lie, { cx: 42, cy: 40, r: 32 });
   }
   $('lieLabel').textContent = LIE_NAMES[lie] || lie;
+  // A sloping lie: tilt the picture (seen from behind, the golfer on the left) and say which way.
+  const sl = !club.putter && slope ? slope : { across: 0, along: 0 };
+  const tilt = Math.max(-17, Math.min(17, -sl.across * 1.5));
+  for (const id of ['lieBack', 'lieFront']) $(id).style.transform = `rotate(${tilt.toFixed(1)}deg)`;
+  $('lieSlope').textContent = slopeText(sl);
   const cost = $('lieCost');
   if (club.putter) {
     cost.textContent = lie === 'green' ? 'Putting' : '';
@@ -206,6 +221,16 @@ export function setLie(lie, club) {
   cost.classList.toggle('bad', pct >= 15);
 }
 
+/** "Ball Above Feet · Downhill" — or nothing for a flat lie. */
+export function slopeText(sl) {
+  const out = [];
+  if (sl.across > 2.5) out.push(`Ball Above Feet`);
+  else if (sl.across < -2.5) out.push(`Ball Below Feet`);
+  if (sl.along > 2.5) out.push('Uphill');
+  else if (sl.along < -2.5) out.push('Downhill');
+  return out.join(' · ');
+}
+
 let lieTimer = 0;
 /** Pop up the lie for a moment (compact layout, where the lie card is tucked away). */
 export function flashLie() {
@@ -214,6 +239,7 @@ export function flashLie() {
   const cost = $('lieCost');
   $('lieToastCost').textContent = cost.textContent;
   $('lieToastCost').classList.toggle('bad', cost.classList.contains('bad'));
+  $('lieToastSlope').textContent = $('lieSlope').textContent;
   t.classList.add('show');
   clearTimeout(lieTimer);
   lieTimer = setTimeout(() => t.classList.remove('show'), 2800);
@@ -565,6 +591,12 @@ let resultPending = 0;
  * Open the full result card once the ball has stopped.
  * { banner, bad, eyebrow, outcome: [[label, value, unit]], next } — closed with ✕ / Next / Esc.
  */
+let quickResults = false;
+/** Skip the result card and go straight on to the next shot. */
+export function setQuickResults(on) {
+  quickResults = on;
+}
+
 export function showResult({ banner = '', bad = false, eyebrow, outcome = [], next = 'Next Shot', delay = 650 }) {
   const b = $('repBanner');
   b.textContent = banner;
@@ -575,6 +607,14 @@ export function showResult({ banner = '', bad = false, eyebrow, outcome = [], ne
     .join('');
   $('repNext').textContent = next;
   clearTimeout(resultPending);
+  if (quickResults) {
+    // a beat to watch the ball settle, then on (penalties still get a word)
+    resultPending = setTimeout(() => {
+      resultPending = 0;
+      if (bad && banner) toast(banner, '', 2200);
+    }, delay + 500);
+    return;
+  }
   // A short beat so you see the ball settle first.
   resultPending = setTimeout(() => {
     resultPending = 0;

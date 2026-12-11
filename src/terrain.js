@@ -54,14 +54,17 @@ function outside(hole, x, y) {
 
 /** The ground away from any feature: broad rolls, plus hills climbing beyond the boundary. */
 function natural(hole, x, y, s) {
-  const roll = (fbm(x / 55, y / 55, s) - 0.5) * 3.2 + (fbm(x / 16, y / 16, s + 5) - 0.5) * 0.7;
+  const roll = (fbm(x / 55, y / 55, s) - 0.5) * 4.4 + (fbm(x / 16, y / 16, s + 5) - 0.5) * 0.8;
+  // broad rises and dips that the whole hole sits on (fairways and greens included): tees up on
+  // a rise, fairways dropping into a valley and climbing to the green
+  const broad = (fbm(x / 140, y / 140, s + 41, 2) - 0.5) * 28 + (fbm(x / 70, y / 70, s + 57, 2) - 0.5) * 7;
   const out = outside(hole, x, y);
   // nearby wooded hills, then higher ridges far off in the haze
   const hills =
-    smooth(0, 90, out) * (5 + 22 * fbm(x / 110, y / 110, s + 13)) +
+    smooth(0, 90, out) * (8 + 34 * fbm(x / 110, y / 110, s + 13)) +
     smooth(60, 260, out) * 18 +
     smooth(240, 650, out) * (30 + 80 * fbm(x / 260, y / 260, s + 29));
-  return { roll, hills };
+  return { roll, hills, broad };
 }
 
 /** Separable box blur, run twice (close to a gaussian). */
@@ -122,6 +125,27 @@ export function buildTerrain(hole) {
   const greens = [hole.greenPath, ...(hole.targets || []).map((t) => t.path)];
   const water = mask(fill(hole.waterPaths), 2);
   const waterWide = mask(fill(hole.waterPaths), 9);
+  // Each pond sits on its own level: the big rises and dips flatten out round it to the height of
+  // the ground at the pond, and nothing near it dips below its bank, so it neither floods the grass
+  // nor sits dry above its water. (zone: 1 under the pond's water surface, fading out 35 yd beyond.)
+  const ponds = (hole.water || []).map((wd) => ({ ...wd, r: Math.max(wd.rx, wd.ry) + 10, bank: natural(hole, wd.cx, wd.cy, s).broad }));
+  const pondAt = (x, y) => {
+    let best = null;
+    let wBest = 0;
+    for (const pd of ponds) {
+      const d = Math.max(Math.abs(x - pd.cx), Math.abs(y - pd.cy));
+      const w = 1 - smooth(pd.r, pd.r + 35, d);
+      if (w > wBest) {
+        wBest = w;
+        best = pd;
+      }
+    }
+    return { pd: best, w: wBest };
+  };
+  const settle = (broad, x, y) => {
+    const { pd, w } = pondAt(x, y);
+    return pd ? broad + (pd.bank - broad) * w : broad;
+  };
   const sand = mask(fill(hole.bunkerPaths), 1);
   const sandWide = mask(fill(hole.bunkerPaths), 3);
   const play = mask((c) => {
@@ -154,10 +178,17 @@ export function buildTerrain(hole) {
   // Green surfaces: a tilted plane through the ground at the green's centre, matching the putting slope.
   const g = hole.green;
   const gn = natural(hole, g.cx, g.cy, s);
-  const gBase = gn.roll * 0.25;
+  // a green or tee with a pond nearby sits well clear of its water
+  const clear = (base, x, y, extra) => {
+    let v = base;
+    for (const pd of ponds) if (Math.hypot(x - pd.cx, y - pd.cy) - pd.r < 70) v = Math.max(v, pd.bank + 1.2 + extra);
+    return v;
+  };
+  const gBase = clear(gn.roll * 0.25 + settle(gn.broad, g.cx, g.cy), g.cx, g.cy, 0);
   const sl = hole.slope || { x: 0, y: 0 };
   const t = hole.tee;
-  const tBase = natural(hole, t.x, t.y, s).roll * 0.25 + 0.4 + lift;
+  const tn = natural(hole, t.x, t.y, s);
+  const tBase = clear(tn.roll * 0.25 + settle(tn.broad, t.x, t.y) + 0.4 + lift, t.x, t.y, lift);
 
   const field = new Float32Array(W * H);
   for (let j = 0; j < H; j++) {
@@ -165,25 +196,28 @@ export function buildTerrain(hole) {
     for (let i = 0; i < W; i++) {
       const x = x0 + i;
       const k = j * W + i;
-      const { roll, hills } = natural(hole, x, y, s);
+      const { roll, hills, broad } = natural(hole, x, y, s);
       const near = 1 - smooth(0, 0.35, waterWide[k]);
       const flat = play[k];
       // mounds rise through the rough as you get further from the line of play
       const d = distToPolyline(x, y, hole.centerline);
       const rough = smooth(hole.clear * 0.55, hole.clear + 35, d);
-      const mounds = rough * fbm(x / 20, y / 20, s + 9) * 3.2;
+      const mounds = rough * (fbm(x / 20, y / 20, s + 9) * 5.5 + fbm(x / 45, y / 45, s + 23) * 4);
       // along the line of play the ground only undulates gently, so greens and hazards stay in view
       const rollAmt = (0.22 + 0.78 * rough) * (1 - 0.6 * flat);
-      let z = (roll * rollAmt + mounds * (1 - flat)) * near + hills;
+      const pz = pondAt(x, y);
+      let z = (roll * rollAmt + mounds * (1 - flat)) * near + hills + (pz.pd ? broad + (pz.pd.bank - broad) * pz.w : broad);
       if (lift && hillMax > 0) z += lift * smooth(0, 1, teeHill[k] / hillMax);
       // greens: tilt down the slope (downhill is along the slope vector)
       const gz = gBase - (sl.x * (x - g.cx) + sl.y * (y - g.cy)) * 0.06;
       z += (gz - z) * smooth(0.15, 0.85, greenM[k]);
       z += (tBase - z) * smooth(0.2, 0.9, teeM[k]);
+      // round a pond nothing dips below the bank, so the water never spills onto dry ground
+      if (pz.pd) z += (Math.max(z, pz.pd.bank) - z) * smooth(0, 0.35, pz.w);
       // bunkers: dug in, with a little lip of turf round them
       z += 0.32 * sandWide[k] - 0.85 * smooth(0, 1, sand[k]);
       // ponds: the bank meets the water level right on the painted water line
-      z -= 1.5 * smooth(0, 1, water[k]);
+      z -= 1.5 * smooth(0.25, 1, water[k]);
       field[k] = z;
     }
   }
@@ -193,7 +227,7 @@ export function buildTerrain(hole) {
     const fy = y - y0;
     if (fx < 0 || fy < 0 || fx > W - 1 || fy > H - 1) {
       const n = natural(hole, x, y, s);
-      return n.roll + n.hills;
+      return n.roll + n.hills + n.broad;
     }
     const i = Math.min(W - 2, Math.floor(fx));
     const j = Math.min(H - 2, Math.floor(fy));
@@ -204,6 +238,19 @@ export function buildTerrain(hole) {
     const b = field[k + W] + (field[k + W + 1] - field[k + W]) * u;
     return a + (b - a) * v;
   };
-  hole.terrain = { heightAt, field, x0, y0, W, H };
+  // the water surface of the pond at a spot (null away from any pond)
+  const waterLevelAt = (x, y) => {
+    let best = ponds[0];
+    let dBest = Infinity;
+    for (const pd of ponds) {
+      const d = Math.hypot(x - pd.cx, y - pd.cy) - pd.r;
+      if (d < dBest) {
+        dBest = d;
+        best = pd;
+      }
+    }
+    return best && dBest < 0 ? best.bank + WATER_LEVEL : null; // null: no pond here
+  };
+  hole.terrain = { heightAt, field, x0, y0, W, H, ponds: ponds.map((pd) => ({ ...pd, level: pd.bank + WATER_LEVEL })), waterLevelAt };
   return hole.terrain;
 }

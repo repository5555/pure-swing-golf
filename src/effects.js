@@ -286,7 +286,7 @@ export class Effects {
 
   /** A mark on the ground (divot scar, sand crater), lying flat along the direction of the shot. */
   mark(kind, p, yaw, len, wid, opacity = 1) {
-    if (!this.group) return;
+    if (!this.group || this.noMarks) return; // a replay doesn't dig the ground up twice
     const mat = new THREE.MeshLambertMaterial({
       map: this.markTex[kind], transparent: true, opacity, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,

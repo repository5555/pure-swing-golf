@@ -465,7 +465,8 @@ export class Golfer {
       const dur = this.putter ? 0.5 : Math.max(0.45, Math.min(1.0, 0.75 * Math.sqrt((sw.tD || 0.25) / 0.25)));
       const f = 1 - Math.pow(1 - clamp01(sw.t / dur), 2.2);
       const reach = Math.min(1, (sw.topB ?? 1) * 1.1);
-      this.mPose(k, K.imp + (K.fin - K.imp) * f * (0.35 + 0.65 * reach));
+      // the finish mirrors the backswing: a chip stops low, a full swing wraps right round
+      this.mPose(k, K.imp + (K.fin - K.imp) * f * (0.14 + 0.86 * Math.pow(reach, 1.5)));
     } else {
       this.mPose(k, K.addr);
     }
