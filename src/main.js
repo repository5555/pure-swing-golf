@@ -190,6 +190,7 @@ function prepareShot() {
   frameShot();
   shotView.placeBall(G);
   setView(G.overview ? 'map' : '3d');
+  if (isCompact()) hud.flashLie();
 }
 
 /**
@@ -241,6 +242,9 @@ function takeShot(r) {
   }
   G.shot = createShot({ ball: G.ball, aim: G.aim, club: G.club, lie: G.lie, spin: G.club.putter ? 0 : G.spin, wind: G.wind, swing: r, hole: G.hole, loft });
   sfx.impact(r.contact, G.club, G.shot.launch.ballMph, { lie: G.lie, label: r.contactLabel });
+  G.shouted = false;
+  galleryShout(r);
+  shotView.impactFx({ x: G.ball.x, y: G.ball.y, aim: G.aim, lie: G.lie, club: G.club, label: r.contactLabel });
   if (G.shot.phase === 'flight') sfx.flight(G.shot.launch.ballMph, G.shot.T);
   G.shotStart = { x: G.ball.x, y: G.ball.y, aim: G.aim };
   G.carry = null;
@@ -249,7 +253,7 @@ function takeShot(r) {
   G.trail = [{ x: G.ball.x, y: G.ball.y }];
   G.showSlope = G.club.putter;
   pad.setEnabled(false);
-  closeShotMenu();
+  setOpts(false);
   hud.showReport(r, `${G.mode === 'range' ? 'Ball' : 'Shot'} ${G.strokes} · ${G.club.name}`, G.shot.launch, G.shot, G.club);
   hud.setMulligan(G.mode !== 'range');
   updateStatus();
@@ -338,6 +342,30 @@ function whiff() {
   hud.padHint('Missed the ball — swing back up through the middle of it');
 }
 
+/**
+ * The gallery: now and then, after a flushed tee shot, somebody yells. Big drives get the classics;
+ * a good iron off a par-3 tee gets told to go in; anything landing on the green close to the pin may too.
+ */
+const SHOUTS = {
+  drive: ['Mashed potatoes!', 'Baba Booey!', 'You da man!', 'Get in the hole!', 'Mashed potatoes!', 'Baba Booey!', 'Grip it and rip it!', 'Bombs away!'],
+  par3: ['Get in the hole!', 'Get in the hole!', 'Be the right club!', 'Sit! Sit!', 'Go in!'],
+  close: ['Get in the hole!', 'Bite! Bite!', 'Get in!', 'Go in!'],
+};
+function shoutNow(list, delay) {
+  if (G.shouted) return;
+  G.shouted = true;
+  const line = list[Math.floor(Math.random() * list.length)];
+  setTimeout(() => sfx.shout(line), delay);
+}
+function galleryShout(r) {
+  if (G.club.putter || G.lie !== 'tee' || !['Pure', 'Solid'].includes(r.contactLabel)) return;
+  const chance = (G.mode === 'range' ? 0.25 : 0.55) * (r.contactLabel === 'Pure' ? 1 : 0.6);
+  if (Math.random() > chance) return;
+  const wood = G.club.id === 'DR' || G.club.id === '3W';
+  if (wood) shoutNow(SHOUTS.drive, 650 + Math.random() * 500);
+  else if (G.mode !== 'range' && G.hole.par === 3) shoutNow(SHOUTS.par3, 500 + Math.random() * 400);
+}
+
 function onShotEvent(ev, now) {
   const s = G.shot;
   switch (ev) {
@@ -348,12 +376,15 @@ function onShotEvent(ev, now) {
     case 'land': {
       const surf = surfaceAt(G.hole, s.landX, s.landY);
       sfx.land(surf, s.lastEvent?.speed ?? 10);
+      if (surf === 'bunker') shotView.sandLandFx(s.landX, s.landY, s.lastEvent?.speed ?? 10);
       G.landMark = { x: s.landX, y: s.landY, t: now };
       G.carry = dist(G.shotStart.x, G.shotStart.y, s.landX, s.landY);
+      if (!G.club.putter && surf === 'green' && dist(s.landX, s.landY, G.hole.pin.x, G.hole.pin.y) < 7 && Math.random() < 0.45) shoutNow(SHOUTS.close, 80);
       break;
     }
     case 'bounce':
       sfx.land(s.lastEvent.surface, s.lastEvent.speed);
+      if (s.lastEvent.surface === 'bunker') shotView.sandLandFx(G.ball.x, G.ball.y, s.lastEvent.speed);
       break;
     case 'lip':
       sfx.lip();
@@ -361,6 +392,7 @@ function onShotEvent(ev, now) {
       break;
     case 'water':
       sfx.splash();
+      shotView.waterFx(s.sim);
       penalty('Water Hazard');
       break;
     case 'ob':
@@ -941,8 +973,31 @@ function updateShotBtn() {
   const m = matchShot();
   if (!m || m.id !== G.shotChoice) G.shotChoice = null; // edited by hand: no longer a one-shot preset
   $('shotName').textContent = G.club.putter ? 'Putt' : m ? m.name : 'Custom';
-  $('shotBtn').classList.toggle('disabled', !!G.club.putter);
+  $('shotBtn').classList.toggle('disabled', !!G.club.putter && !isCompact());
+  // the open options panel follows the club (a putter has no quick shots)
+  if (isCompact() && document.body.classList.contains('opts-open')) {
+    if (G.club.putter) closeShotMenu();
+    else openShotMenu();
+  }
 }
+
+// Compact layout (phones): the shot options live in a panel that opens from the Shot button.
+const compactMQ = matchMedia('(max-width: 700px), (max-height: 520px)');
+function isCompact() {
+  return compactMQ.matches;
+}
+function setOpts(open) {
+  document.body.classList.toggle('opts-open', open);
+  if (open && !G.club.putter) openShotMenu();
+  else closeShotMenu();
+  $('shotBtn').setAttribute('aria-expanded', String(open));
+}
+function applyCompact() {
+  document.body.classList.toggle('compact', isCompact());
+  setOpts(false);
+  if (G.club) updateShotBtn();
+}
+compactMQ.addEventListener('change', applyCompact);
 function closeShotMenu() {
   $('shotMenu').classList.add('hidden');
   $('shotBtn').setAttribute('aria-expanded', 'false');
@@ -959,7 +1014,8 @@ function openShotMenu() {
     b.innerHTML = `<b>${p.name}</b><small>${p.note}</small>`;
     b.addEventListener('click', () => {
       applyShot(p);
-      closeShotMenu();
+      if (isCompact()) setOpts(false);
+      else closeShotMenu();
     });
     menu.append(b);
   }
@@ -967,13 +1023,18 @@ function openShotMenu() {
   $('shotBtn').setAttribute('aria-expanded', 'true');
 }
 $('shotBtn').addEventListener('click', () => {
-  if (G.state !== 'aim' || G.club.putter) return;
+  if (G.state !== 'aim') return;
+  if (isCompact()) return setOpts(!document.body.classList.contains('opts-open'));
+  if (G.club.putter) return;
   if ($('shotMenu').classList.contains('hidden')) openShotMenu();
   else closeShotMenu();
 });
 document.addEventListener('pointerdown', (e) => {
-  if (!$('shotMenu').classList.contains('hidden') && !e.target.closest('#shotMenu, #shotBtn')) closeShotMenu();
+  if (isCompact()) {
+    if (document.body.classList.contains('opts-open') && !e.target.closest('#bottomLeft')) setOpts(false);
+  } else if (!$('shotMenu').classList.contains('hidden') && !e.target.closest('#shotMenu, #shotBtn')) closeShotMenu();
 });
+applyCompact();
 hud.setSpin(0);
 
 $('startBtn').addEventListener('click', () => {

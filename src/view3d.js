@@ -7,6 +7,8 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Golfer } from './golfer.js';
+import { Effects } from './effects.js';
+import { lieAt } from './course.js';
 import { paintGround } from './render.js';
 import { mulberry32, distToPolyline } from './util.js';
 import { dimpleBumpCanvas } from './ballart.js';
@@ -109,6 +111,38 @@ const fwd3 = (h) => new THREE.Vector3(Math.sin(h), 0, -Math.cos(h));
 const right3 = (h) => new THREE.Vector3(Math.cos(h), 0, Math.sin(h));
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
+const GRASS_MAX = 4000;
+const GRASS_TONES = [0x46752c, 0x507f32, 0x3f6b28, 0x5a8638, 0x4b7a2e].map((c) => new THREE.Color(c));
+
+/** The flag's cloth: yellow with a faint weave, a stitched hem and the hole number. */
+function flagTexture(num) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 170;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f3c531';
+  g.fillRect(0, 0, 256, 170);
+  for (let y = 0; y < 170; y += 2) {
+    g.fillStyle = y % 4 ? 'rgba(255,255,255,0.05)' : 'rgba(120,80,0,0.05)';
+    g.fillRect(0, y, 256, 1);
+  }
+  g.fillStyle = 'rgba(150,100,0,0.35)'; // the sleeve against the pole and the hem
+  g.fillRect(0, 0, 14, 170);
+  g.strokeStyle = 'rgba(140,95,0,0.45)';
+  g.setLineDash([5, 4]);
+  g.lineWidth = 1.5;
+  g.strokeRect(19, 6, 230, 158);
+  g.setLineDash([]);
+  g.fillStyle = '#1d2a4a';
+  g.font = 'bold 104px Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(String(num), 136, 92);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
 
 const SKY_TOP = new THREE.Color('#3d74bd');
 const SKY_HORIZON = new THREE.Color('#d3e2ea');
@@ -422,6 +456,7 @@ export class ShotView {
 
     this.holeGroup = new THREE.Group();
     this.scene.add(this.holeGroup);
+    this.fx = new Effects(this.scene);
 
     // Ball + tee
     // Dimpled ball: a bump map of ~360 dimples, slightly glossy cover.
@@ -514,6 +549,7 @@ export class ShotView {
 
     this.terrain = buildTerrain(hole);
     const H = (this.hAt = this.terrain.heightAt);
+    this.fx.setGround(this.holeGroup, H);
 
     // Ground: the painted course draped over the terrain (with pond beds instead of the map's blue water).
     const img = hole.water?.length ? paintGround(hole, ground.S, ground.x, ground.y, ground.w, ground.h, noise, { bed: true }) : ground.img;
@@ -547,6 +583,8 @@ export class ShotView {
     this.holeGroup.add(this.patch);
 
     this.buildTrees(hole);
+    this.buildGrass();
+    this.buildRidges(hole);
     this.buildFlag(hole);
     this.buildSlope(hole);
   }
@@ -690,6 +728,30 @@ export class ShotView {
     const trunkGeo = new THREE.CylinderGeometry(0.5, 0.75, 1, 7);
     trunkGeo.translate(0, 0.5, 0);
     const leafMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    leafMat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vLeafP;')
+        .replace('#include <project_vertex>', `#include <project_vertex>
+          vec4 lp = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            lp = instanceMatrix * lp;
+          #endif
+          vLeafP = (modelMatrix * lp).xyz;`);
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', `#include <common>
+          varying vec3 vLeafP;
+          float lh(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+          float ln(vec3 p) {
+            vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(mix(lh(i), lh(i + vec3(1,0,0)), f.x), mix(lh(i + vec3(0,1,0)), lh(i + vec3(1,1,0)), f.x), f.y),
+                       mix(mix(lh(i + vec3(0,0,1)), lh(i + vec3(1,0,1)), f.x), mix(lh(i + vec3(0,1,1)), lh(i + vec3(1,1,1)), f.x), f.y), f.z);
+          }`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          float clump = ln(vLeafP * 0.55) * 0.6 + ln(vLeafP * 1.7) * 0.3 + ln(vLeafP * 5.0) * 0.1;
+          float leaf = smoothstep(0.32, 0.72, clump);
+          diffuseColor.rgb *= mix(0.62, 1.16, leaf);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.1, 0.82), smoothstep(0.6, 0.85, clump) * 0.6);`);
+    };
     const broad = [0x4a8a3a, 0x5b9a42, 0x3f7a35, 0x6aa448, 0x36682e, 0x7aa84a].map((c) => new THREE.Color(c));
     const piney = [0x2f6238, 0x285a33, 0x3a6c3c].map((c) => new THREE.Color(c));
 
@@ -773,6 +835,145 @@ export class ShotView {
     make(far, 1, false, 2);
   }
 
+  /** Tufts of longer grass through the rough (thicker in the deep stuff), swaying in the wind. */
+  buildGrass() {
+    if (!this.grassGeo) {
+      // one tuft: seven tapering blades leaning out from the middle
+      const v = [];
+      const c = [];
+      const br = mulberry32(3);
+      for (let k = 0; k < 7; k++) {
+        const a = (k / 7) * Math.PI * 2 + br() * 0.6;
+        const lean = 0.25 + br() * 0.35;
+        const h = 0.7 + br() * 0.5;
+        const w = 0.06;
+        const ox = Math.cos(a) * 0.08;
+        const oz = Math.sin(a) * 0.08;
+        const px = Math.cos(a + Math.PI / 2) * w;
+        const pz = Math.sin(a + Math.PI / 2) * w;
+        v.push(ox - px, 0, oz - pz, ox + px, 0, oz + pz, ox + Math.cos(a) * lean, h, oz + Math.sin(a) * lean);
+        c.push(0.45, 0.45, 0.45, 0.45, 0.45, 0.45, 0.95, 0.95, 0.95);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+      g.computeVertexNormals();
+      // light the blades as if they faced up, so both sides look alike
+      const n = g.attributes.normal;
+      for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);
+      this.grassGeo = g;
+      this.grassMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+      this.grassTime = { value: 0 };
+      this.grassMat.onBeforeCompile = (sh) => {
+        sh.uniforms.uTime = this.grassTime;
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nuniform float uTime;')
+          .replace('#include <begin_vertex>', `#include <begin_vertex>
+            #ifdef USE_INSTANCING
+              vec3 wp = instanceMatrix[3].xyz;
+            #else
+              vec3 wp = vec3(0.0);
+            #endif
+            float sway = sin(uTime * 1.9 + wp.x * 0.35 + wp.z * 0.21) * 0.6 + sin(uTime * 3.7 + wp.x * 1.3) * 0.25;
+            transformed.x += sway * 0.12 * position.y * position.y;`);
+        // both faces lit alike (a blade seen from behind isn't black)
+        sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);');
+      };
+    }
+    this.grass = new THREE.InstancedMesh(this.grassGeo, this.grassMat, GRASS_MAX);
+    this.grass.count = 0;
+    this.grass.receiveShadow = true;
+    this.grass.frustumCulled = false;
+    this.holeGroup.add(this.grass);
+  }
+
+  /**
+   * Fill the grass round a spot (the ball, or where it lands): tufts thick in the deep rough,
+   * scattered through the rough, the odd one in the first cut. Same spot, same tufts.
+   */
+  scatterGrass(bx, by) {
+    const im = this.grass;
+    if (!im) return;
+    const hole = this.hole;
+    const H = this.hAt;
+    const rnd = mulberry32(Math.round(bx * 7) * 7919 + Math.round(by * 7) * 104729 + hole.seed);
+    const R = 15;
+    const cell = 0.5;
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const pos = new THREE.Vector3();
+    const sc = new THREE.Vector3();
+    const tint = new THREE.Color();
+    const tones = GRASS_TONES;
+    let n = 0;
+    const x0 = Math.floor((bx - R) / cell) * cell;
+    const y0 = Math.floor((by - R) / cell) * cell;
+    for (let gx = x0; gx < bx + R && n < GRASS_MAX; gx += cell) {
+      for (let gy = y0; gy < by + R && n < GRASS_MAX; gy += cell) {
+        const d = Math.hypot(gx - bx, gy - by);
+        if (d > R || rnd() > 1 - Math.max(0, (d - R * 0.7) / (R * 0.3))) continue;
+        const lie = lieAt(hole, gx, gy);
+        const k = lie === 'deep' ? 2 : lie === 'rough' ? (rnd() < 0.75 ? 1 : 0) : lie === 'firstcut' ? (rnd() < 0.06 ? 1 : 0) : 0;
+        for (let j = 0; j < k && n < GRASS_MAX; j++) {
+          const x = gx + rnd() * cell;
+          const y = gy + rnd() * cell;
+          if (Math.hypot(x - bx, y - by) < 0.25) continue; // never over the ball itself
+          pos.set(x, H(x, y) - 0.01, y);
+          q.setFromAxisAngle(UP, rnd() * Math.PI * 2);
+          const size = (lie === 'deep' ? 0.2 : 0.14) * (0.7 + rnd() * 0.6);
+          sc.set(size, size * (0.85 + rnd() * 0.5), size);
+          im.setMatrixAt(n, m.compose(pos, q, sc));
+          im.setColorAt(n++, tint.copy(tones[Math.floor(rnd() * tones.length)]));
+        }
+      }
+    }
+    im.count = n;
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+  }
+
+  /** Far-off ridges behind the woods: wooded hills fading into the haze, two layers deep. */
+  buildRidges(hole) {
+    const { w, h } = hole.bounds;
+    const cx = w / 2;
+    const cz = h / 2;
+    const rnd = mulberry32(hole.seed * 41 + 5);
+    const layers = [
+      { r: 720, lo: 45, hi: 120, haze: 0.3, col: 0x2a5236 },
+      { r: 1050, lo: 95, hi: 230, haze: 0.5, col: 0x3a5a58 },
+    ];
+    for (const L of layers) {
+      const seg = 220;
+      const ph = [rnd() * 9, rnd() * 9, rnd() * 9];
+      const v = [];
+      const col = [];
+      const idx = [];
+      const base = new THREE.Color(L.col).lerp(SKY_HORIZON, L.haze);
+      const top = new THREE.Color(L.col).lerp(SKY_HORIZON, L.haze - 0.08);
+      for (let i = 0; i <= seg; i++) {
+        const a = (i / seg) * Math.PI * 2;
+        const n = 0.5 + 0.3 * Math.sin(a * 3 + ph[0]) + 0.15 * Math.sin(a * 7 + ph[1]) + 0.05 * Math.sin(a * 19 + ph[2]) + (rnd() - 0.5) * 0.04;
+        const y = L.lo + (L.hi - L.lo) * Math.max(0, Math.min(1, n));
+        const x = cx + Math.cos(a) * L.r;
+        const z = cz + Math.sin(a) * L.r;
+        v.push(x, -30, z, x, y, z);
+        col.push(base.r, base.g, base.b, top.r, top.g, top.b);
+        if (i < seg) {
+          const k = i * 2;
+          idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.setIndex(idx);
+      const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide }));
+      mesh.renderOrder = -5;
+      mesh.frustumCulled = false;
+      this.holeGroup.add(mesh);
+    }
+  }
+
   buildFlag(hole) {
     // Extra flags (range targets) are static; the main one waves.
     for (const t of hole.targets || []) this.buildFlagAt(t.pin, false);
@@ -818,14 +1019,34 @@ export class ShotView {
     const rim = flat(CUP_R * 0.9, CUP_R, 0xffffff, 0.95, 0.009);
     const edge = flat(CUP_R, CUP_R + 0.005, 0x4a6a34, 0.3, 0.008); // a faint cut edge to the turf
     cup.add(punch, liner, wall, bottom, rim, edge);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 2.6 + CUP_DEPTH, 8), new THREE.MeshStandardMaterial({ color: 0xf5f1e6, roughness: 0.4 }));
-    pole.position.set(x, gy + 1.3 - CUP_DEPTH / 2, y);
-    pole.renderOrder = 4;
-    const flagGeo = new THREE.PlaneGeometry(0.6, 0.4, 8, 4);
-    flagGeo.translate(0.3, 0, 0);
-    const flag = new THREE.Mesh(flagGeo, new THREE.MeshLambertMaterial({ color: 0xf2c14e, side: THREE.DoubleSide }));
-    flag.position.set(x, gy + 2.38, y);
-    this.holeGroup.add(cup, pole, flag);
+    // A fibreglass flagstick: glossy white, tapering slightly, with a black ferrule down in the cup,
+    // a rounded cap and the two clips that hold the flag.
+    const stick = new THREE.Group();
+    stick.position.set(x, gy, y);
+    const H = 2.6;
+    const gloss = new THREE.MeshStandardMaterial({ color: 0xf7f5ee, roughness: 0.28, metalness: 0.05 });
+    const black = new THREE.MeshStandardMaterial({ color: 0x1b1b1b, roughness: 0.45, metalness: 0.3 });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0095, 0.0135, H, 12), gloss);
+    shaft.position.y = H / 2;
+    const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.0135, 0.0105, CUP_DEPTH, 12), black);
+    ferrule.position.y = -CUP_DEPTH / 2;
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.011, 12, 8), gloss);
+    cap.position.y = H;
+    const clipGeo = new THREE.TorusGeometry(0.012, 0.003, 6, 14).rotateX(Math.PI / 2);
+    for (const cy of [H - 0.035, H - 0.37]) {
+      const clip = new THREE.Mesh(clipGeo, black);
+      clip.position.y = cy;
+      stick.add(clip);
+    }
+    stick.add(shaft, ferrule, cap);
+    stick.traverse((o) => { o.renderOrder = 4; o.castShadow = true; });
+    // The flag: cloth with a hemmed edge and the hole number, rippling with the wind.
+    const flagGeo = new THREE.PlaneGeometry(0.6, 0.4, 18, 8);
+    flagGeo.translate(0.3 + 0.007, -0.2, 0);
+    const flag = new THREE.Mesh(flagGeo, new THREE.MeshStandardMaterial({ map: flagTexture((this.hole.index ?? 0) + 1), roughness: 0.92, side: THREE.DoubleSide }));
+    flag.position.set(x, gy + H - 0.025, y);
+    flag.castShadow = true;
+    this.holeGroup.add(cup, stick, flag);
     if (waving) {
       this.cup = cup;
       this.flag = flag;
@@ -835,6 +1056,7 @@ export class ShotView {
 
   /** Repaint the high-detail ground patch around the ball. */
   paintPatch(bx, by) {
+    this.scatterGrass(bx, by);
     const size = 34;
     const S = 28;
     const ox = bx - size / 2;
@@ -920,6 +1142,39 @@ export class ShotView {
     this.orbit.pitch = Math.max(0.04, Math.min(1.2, this.orbit.pitch + dy * 0.005));
   }
 
+  /** At the strike: a divot from the fairway with an iron (not topped or thin), sand out of a bunker. */
+  impactFx({ x, y, aim, lie, club, label }) {
+    if (club.putter) return;
+    const at = new THREE.Vector3(x, this.hAt(x, y), y);
+    const f = fwd3(aim);
+    const fat = label === 'Heavy' || label === 'Chunked';
+    if (lie === 'bunker') {
+      const wedge = club.id === 'PW' || club.id === 'SW';
+      this.fx.sand(fat ? 'fat' : label === 'Thin' || label === 'Topped' || !wedge ? 'picked' : 'blast', at, f);
+    } else if (lie === 'fairway' && club.id !== 'DR' && club.id !== '3W' && label !== 'Topped' && label !== 'Thin') {
+      this.fx.divot(fat ? 'chunk' : ['9I', 'PW', 'SW'].includes(club.id) ? 'strip' : 'scrape', at, f);
+    }
+  }
+
+  /** The ball goes in the water: the splash depends on how fast and how steeply it comes in. */
+  waterFx(sim) {
+    const n = sim.x.length - 1;
+    if (n < 1) return;
+    let k = n - 1;
+    while (k > 0 && sim.t[n] - sim.t[k] < 0.015) k--;
+    const dt = sim.t[n] - sim.t[k] || 1 / 60;
+    const v = new THREE.Vector3((sim.x[n] - sim.x[k]) / dt, (sim.z[n] - sim.z[k]) / dt, (sim.y[n] - sim.y[k]) / dt);
+    const at = new THREE.Vector3(sim.x[n], WATER_LEVEL + 0.04, sim.y[n]);
+    const air = sim.z[k] > 0.02;
+    const hs = Math.hypot(v.x, v.z);
+    this.fx.splash(!air || Math.hypot(hs, v.y) < 5 ? 'plop' : -v.y > 0.6 * hs ? 'plunge' : 'skip', at, v);
+  }
+
+  /** A ball dropping into a bunker (speed in m/s). */
+  sandLandFx(x, y, speed) {
+    this.fx.sandLand(new THREE.Vector3(x, this.hAt(x, y), y), speed * 1.09);
+  }
+
   startShot() {
     this.mode = 'flight';
     this.flightT = 0;
@@ -983,6 +1238,7 @@ export class ShotView {
     this.golfer.root.rotation.y = Math.atan2(D.x, D.z);
     this.golfer.pose(swing);
     this.golfer.update(dt);
+    this.fx.update(dt, this.camera, this.renderer.domElement.height);
 
     // Sun + shadow follow the golfer.
     this.sun.target.position.copy(gp);
@@ -1096,6 +1352,7 @@ export class ShotView {
     this.camera.lookAt(this.camLook);
     this.sky.position.copy(this.camPos);
     this.sky.material.uniforms.uTime.value = now / 1000;
+    if (this.grassTime) this.grassTime.value = now / 1000;
     for (const wm of this.waterMats || []) wm.uniforms.uTime.value = now / 1000;
     // Zoom in a little as the ball flies away.
     let targetFov = this.mode === 'flight' && !putt ? this.baseFov * Math.max(0.55, 1 - this.flightT * 0.25) : this.baseFov;
@@ -1123,12 +1380,24 @@ export class ShotView {
 
     // Flag ripples in the wind.
     if (this.flag) {
-      const a = this.flag.geometry.attributes.position;
+      // Light wind: the flag hangs and stirs. Strong wind: it flies out straight and snaps.
+      const geo = this.flag.geometry;
+      const a = geo.attributes.position;
+      const w = Math.min(1, Math.max(0, (G.wind.mph - 1) / 16));
+      const droop = (1 - w) * 1.15;
+      const t = now / 1000;
+      const freq = 3 + 9 * w;
+      const amp = 0.035 + 0.035 * w;
       for (let i = 0; i < a.count; i++) {
-        const x0 = this.flagBase[i * 3];
-        a.setZ(i, Math.sin(now / 180 - x0 * 9) * 0.04 * x0 * 2);
+        const x0 = Math.max(0, this.flagBase[i * 3] - 0.007);
+        const y0 = this.flagBase[i * 3 + 1];
+        const u = x0 / 0.6;
+        const d = droop * Math.pow(u, 0.8) + Math.sin(t * 0.7 + u * 2) * 0.08 * (1 - w);
+        const wave = Math.sin(t * freq - u * 7.5) * amp * Math.pow(u, 1.2) + Math.sin(t * freq * 1.7 - u * 13 + y0 * 9) * amp * 0.3 * u;
+        a.setXYZ(i, 0.007 + x0 * Math.cos(d), y0 - x0 * Math.sin(d) * 0.9, wave);
       }
       a.needsUpdate = true;
+      geo.computeVertexNormals();
       this.flag.rotation.y = -G.wind.angle + Math.PI / 2;
     }
   }

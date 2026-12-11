@@ -40,23 +40,27 @@ export const TUNING = {
 /**
  * Difficulty: Easy and Medium widen every tolerance and soften every penalty, so a swing that is
  * close to right still produces the shot you meant. Hard is the game as originally tuned.
+ * The ball on the pad is bigger on Easy and smaller on Hard, and the strike zone (sweet spot and
+ * how far off-centre still makes contact) grows and shrinks with it: you have to swing through the ball.
  */
 export const LEVELS = {
-  easy: { tol: 2.6, sweet: 2.2, reach: 2.3, aim: 0.28, luck: 0.25, shank: 2, miss: 0.4, over: 0.3 },
-  medium: { tol: 1.6, sweet: 1.5, reach: 1.35, aim: 0.62, luck: 0.55, shank: 0.8, miss: 0.7, over: 0.65 },
-  hard: { tol: 1, sweet: 1, reach: 1, aim: 1, luck: 1, shank: 0.6, miss: 1, over: 1 },
+  easy: { ball: 28, tol: 2.6, sweet: 1.65, reach: 1.73, aim: 0.28, luck: 0.25, shank: 2, miss: 0.4, over: 0.3 },
+  medium: { ball: 23, tol: 1.6, sweet: 1.37, reach: 1.23, aim: 0.62, luck: 0.55, shank: 0.8, miss: 0.7, over: 0.65 },
+  hard: { ball: 18, tol: 1, sweet: 1, reach: 1, aim: 1, luck: 1, shank: 0.6, miss: 1, over: 1 },
 };
 const BASE = { ...TUNING };
 export function setDifficulty(level) {
   const L = LEVELS[level] ? LEVELS[level] : LEVELS.medium;
+  const size = L.ball / BASE.ballR; // strike zones scale with the ball you can see
   Object.assign(TUNING, BASE, {
     level: LEVELS[level] ? level : 'medium',
+    ballR: L.ball,
     tempoTolerance: BASE.tempoTolerance * L.tol,
     paceTolerance: BASE.paceTolerance * L.tol,
     straightTolerance: BASE.straightTolerance * L.tol,
     spanScale: L.tol,
-    sweetSpot: BASE.sweetSpot * L.sweet,
-    strikeRadius: BASE.strikeRadius * L.reach,
+    sweetSpot: BASE.sweetSpot * L.sweet * size,
+    strikeRadius: BASE.strikeRadius * L.reach * size,
     aim: L.aim,
     luck: L.luck,
     shankAt: L.shank,

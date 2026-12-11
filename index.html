@@ -14,21 +14,22 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./src/audio.js": "./src/audio.js?v=mxi9d705",
-        "./src/ballart.js": "./src/ballart.js?v=mxi9d705",
-        "./src/clubart.js": "./src/clubart.js?v=mxi9d705",
-        "./src/course.js": "./src/course.js?v=mxi9d705",
-        "./src/golfer.js": "./src/golfer.js?v=mxi9d705",
-        "./src/hud.js": "./src/hud.js?v=mxi9d705",
-        "./src/main.js": "./src/main.js?v=mxi9d705",
-        "./src/physics.js": "./src/physics.js?v=mxi9d705",
-        "./src/render.js": "./src/render.js?v=mxi9d705",
-        "./src/shot.js": "./src/shot.js?v=mxi9d705",
-        "./src/swing.js": "./src/swing.js?v=mxi9d705",
-        "./src/terrain.js": "./src/terrain.js?v=mxi9d705",
-        "./src/tutorial.js": "./src/tutorial.js?v=mxi9d705",
-        "./src/util.js": "./src/util.js?v=mxi9d705",
-        "./src/view3d.js": "./src/view3d.js?v=mxi9d705"
+        "./src/audio.js": "./src/audio.js?v=mxifw03i",
+        "./src/ballart.js": "./src/ballart.js?v=mxifw03i",
+        "./src/clubart.js": "./src/clubart.js?v=mxifw03i",
+        "./src/course.js": "./src/course.js?v=mxifw03i",
+        "./src/effects.js": "./src/effects.js?v=mxifw03i",
+        "./src/golfer.js": "./src/golfer.js?v=mxifw03i",
+        "./src/hud.js": "./src/hud.js?v=mxifw03i",
+        "./src/main.js": "./src/main.js?v=mxifw03i",
+        "./src/physics.js": "./src/physics.js?v=mxifw03i",
+        "./src/render.js": "./src/render.js?v=mxifw03i",
+        "./src/shot.js": "./src/shot.js?v=mxifw03i",
+        "./src/swing.js": "./src/swing.js?v=mxifw03i",
+        "./src/terrain.js": "./src/terrain.js?v=mxifw03i",
+        "./src/tutorial.js": "./src/tutorial.js?v=mxifw03i",
+        "./src/util.js": "./src/util.js?v=mxifw03i",
+        "./src/view3d.js": "./src/view3d.js?v=mxifw03i"
       }
     }
   </script>
@@ -184,6 +185,35 @@
     #lieCost.bad { color: #e8896f; }
     #spinText label { display: block; font-family: var(--cond); font-size: 12px; color: var(--muted); font-weight: 600; }
     #spinLabel { font-size: 13px; font-weight: 600; }
+
+    /* Compact (phones): a short hole card the same height as the wind, and one slim club bar.
+       Spin, lie, quick shots, loft and stance open from the Shot button; the lie pops up briefly each shot. */
+    #lieToast { display: none; }
+    body.compact #holeCard, body.compact #wind { height: 48px; box-sizing: border-box; }
+    body.compact .hole-num { padding: 3px 10px; }
+    body.compact .hole-num small { font-size: 10px; }
+    body.compact .hole-num b { font-size: 23px; }
+    body.compact .hole-info { padding: 3px 11px 3px 9px; display: flex; flex-direction: column; justify-content: center; }
+    body.compact .meta { font-size: 12.5px; line-height: 1.15; }
+    body.compact #holeYards, body.compact .meta .sep, body.compact #holeName, body.compact #statCWrap { display: none; }
+    body.compact .stats { margin-top: 0; gap: 10px; }
+    body.compact .stat label { font-size: 12px; }
+    body.compact .stat b { font-size: 17px; line-height: 1.15; }
+    body.compact #wind { padding: 0 11px 0 7px; }
+    body.compact #windDial { width: 32px; height: 32px; }
+    body.compact:not(.opts-open) #spinCtl, body.compact:not(.opts-open) #setup { display: none; }
+    body.compact #club { display: flex; flex-direction: column; }
+    body.compact #shotMenu { position: static; order: 1; box-shadow: none; background: transparent; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 5px 0 3px; margin-top: 3px; }
+    body.compact #setup { order: 2; }
+    body.compact #club #shotBtn { order: 3; }
+    body.compact #lieToast { display: flex; align-items: baseline; gap: 7px; align-self: flex-start; padding: 7px 12px 7px 11px; font-family: var(--cond);
+      opacity: 0; transform: translateY(8px); transition: opacity 0.25s, transform 0.25s; pointer-events: none; }
+    body.compact #lieToast.show { opacity: 1; transform: none; }
+    body.compact.opts-open #lieToast { display: none; }
+    #lieToast label { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+    #lieToast b { font-size: 16px; font-weight: 700; }
+    #lieToast small { font-size: 12.5px; color: var(--brass); font-weight: 600; }
+    #lieToast small.bad { color: #e8896f; }
 
     /* Swing pad */
     #pad {
@@ -457,7 +487,7 @@
   <div id="holeCard" class="hud card">
     <div class="hole-num"><small id="holeEyebrow">Hole</small><b id="holeNum">1</b></div>
     <div class="hole-info">
-      <div class="meta"><b id="holePar">Par 4</b> · <span id="holeYards">0 Yds</span><span id="holeName" class="hole-name"></span></div>
+      <div class="meta"><b id="holePar">Par 4</b><span class="sep"> · </span><span id="holeYards">0 Yds</span><span id="holeName" class="hole-name"></span></div>
       <div class="stats">
         <div class="stat"><label id="statA">Shot</label><b id="stroke">1</b></div>
         <div class="stat"><label id="statB">To Pin</label><b id="toPin">—</b></div>
@@ -510,6 +540,7 @@
   </div>
 
   <div id="bottomLeft" class="hud">
+    <div id="lieToast" class="card" aria-live="polite"><label>Lie</label><b id="lieToastName"></b><small id="lieToastCost"></small></div>
     <div id="spinCtl" class="card">
       <div id="lieWrap">
         <canvas id="lieBack" class="lieArt"></canvas>
@@ -608,6 +639,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=mxi9d705"></script>
+  <script type="module" src="src/main.js?v=mxifw03i"></script>
 </body>
 </html>

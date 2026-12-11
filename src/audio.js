@@ -15,6 +15,7 @@ const VOLUME = 0.9;
 export function setMuted(m) {
   muted = !!m;
   if (master) master.gain.setTargetAtTime(muted ? 0 : VOLUME, ac.currentTime, 0.03);
+  if (muted) window.speechSynthesis?.cancel();
 }
 export const isMuted = () => muted;
 
@@ -282,6 +283,37 @@ export function splash() {
     const f = rnd(900, 2100);
     mode(t + rnd(0.08, 0.7), f, rnd(0.02, 0.06), 0.03, { fEnd: f * 1.7, wet: 0.2 });
   }
+}
+
+/**
+ * Someone in the gallery yells after a big shot: a spoken line (the browser's own voice) over a
+ * swell of crowd noise. Quietly does nothing if sound is off or the device has no voices.
+ */
+let voices = [];
+const loadVoices = () => {
+  const all = window.speechSynthesis?.getVoices() || [];
+  voices = all.filter((v) => /^en[-_]/i.test(v.lang));
+};
+if (window.speechSynthesis) {
+  loadVoices();
+  window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
+}
+export function shout(text) {
+  if (muted || !ac) return;
+  const t = ac.currentTime;
+  // the crowd: a murmur that rises, a few whoops and claps
+  noise(t, { type: 'bandpass', f: 700, q: 0.5, peak: 0.05, attack: 0.35, decay: 1.6, wet: 0.5 });
+  noise(t + 0.1, { type: 'bandpass', f: 1500, q: 0.8, peak: 0.025, attack: 0.3, decay: 1.2, wet: 0.5 });
+  for (let i = 0; i < 40; i++) noise(t + 0.4 + Math.random() * 1.6, { type: 'bandpass', f: rnd(1000, 2400), q: 1.4, peak: rnd(0.01, 0.03), decay: 0.018, wet: 0.45 });
+  const sy = window.speechSynthesis;
+  if (!sy || !window.SpeechSynthesisUtterance) return;
+  const u = new SpeechSynthesisUtterance(text);
+  if (voices.length) u.voice = voices[Math.floor(Math.random() * voices.length)];
+  u.rate = rnd(1.05, 1.25);
+  u.pitch = rnd(0.8, 1.25);
+  u.volume = 0.9;
+  sy.cancel();
+  sy.speak(u);
 }
 
 /** Gallery applause for a birdie or better. */

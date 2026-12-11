@@ -8,3 +8,6 @@ Thumbs.db
 # only the converted models/golfer.glb inside the game gets published.
 models/mixamo/*.fbx
 models/mixamo/*.blend
+
+# Local test helpers (never published)
+devtest/

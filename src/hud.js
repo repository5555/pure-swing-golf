@@ -206,6 +206,19 @@ export function setLie(lie, club) {
   cost.classList.toggle('bad', pct >= 15);
 }
 
+let lieTimer = 0;
+/** Pop up the lie for a moment (compact layout, where the lie card is tucked away). */
+export function flashLie() {
+  const t = $('lieToast');
+  $('lieToastName').textContent = $('lieLabel').textContent;
+  const cost = $('lieCost');
+  $('lieToastCost').textContent = cost.textContent;
+  $('lieToastCost').classList.toggle('bad', cost.classList.contains('bad'));
+  t.classList.add('show');
+  clearTimeout(lieTimer);
+  lieTimer = setTimeout(() => t.classList.remove('show'), 2800);
+}
+
 export function setSpin(s) {
   const dot = $('spinDot');
   dot.style.transform = `translate(-50%, -50%) translateY(${-s * 23}px)`;

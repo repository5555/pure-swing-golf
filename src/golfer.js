@@ -34,9 +34,14 @@ const HANDS_Z_PUTT = 0.32;
 const MODEL_DIR = new URL('../models/', import.meta.url);
 const VER = new URL(import.meta.url).searchParams.get('v');
 const CLIPS = {
-  drive: { file: 'golfer.glb', addr: 0, top: 26 / 30, fin: 54 / 30 },
-  putt: { file: 'golfer_putt.glb', addr: 9 / 30, top: 24 / 30, fin: 51 / 30 },
+  drive: { file: 'golfer.glb', addr: 0, top: 26 / 30, fin: 54 / 30, relax: 1.25, stand: 1 },
+  putt: { file: 'golfer_putt.glb', addr: 9 / 30, top: 24 / 30, fin: 51 / 30, relax: 99, stand: 0.6 },
 };
+// Posture: the capture is quite hunched over the ball, so the spine is eased back towards upright
+// (radians, about each bone's side-to-side axis) and the neck tips forward again to keep his eyes on the ball.
+// It fades out after impact (from clip time 'relax'), so the finish stays as captured.
+const POSTURE = [['Spine', 0.11], ['Spine1', 0.1], ['Spine2', 0.08], ['Neck', -0.12], ['Head', -0.1]];
+const POSTURE_SIGN = -1;
 const DRACO = 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/';
 /** Time at fraction f (0–1) of the way along a sampled path (by distance the hands travel). */
 const atFrac = (tab, f) => {
@@ -315,7 +320,13 @@ export class Golfer {
         return a;
       });
     }
-    this.m = { body, holder, mixer, acts, k: 'drive', keys: {}, lh: bone('LeftHand'), lg: bone('LeftHandMiddle1'), rg: bone('RightHandMiddle1') };
+    this.m = {
+      body, holder, mixer, acts, k: 'drive', keys: {},
+      lh: bone('LeftHand'), rh: bone('RightHand'), lg: bone('LeftHandMiddle1'), rg: bone('RightHandMiddle1'),
+      post: POSTURE.map(([n, a]) => ({ bone: bone(n), a })).filter((b) => b.bone),
+      qx: new THREE.Quaternion(),
+      xAxis: new THREE.Vector3(1, 0, 0),
+    };
     this.root.add(body);
     this.body.visible = false;
     this.isModel = true;
@@ -335,7 +346,16 @@ export class Golfer {
     b.time = Math.max(0, Math.min(b.getClip().duration, t2));
     b.setEffectiveWeight(w2);
     b.enabled = w2 > 0;
+    // The mixer only writes a bone when its value changes, so put back the uncorrected pose first.
+    for (const p of m.post) if (p.base) p.bone.quaternion.copy(p.base);
     m.mixer.update(0);
+    // stand him up a little (see POSTURE)
+    const C = CLIPS[k];
+    const w = C.stand * (1 - smooth(clamp01((t - C.relax) / 0.35)));
+    for (const p of m.post) {
+      p.base = (p.base || new THREE.Quaternion()).copy(p.bone.quaternion);
+      if (w > 0) p.bone.quaternion.multiply(m.qx.setFromAxisAngle(m.xAxis, POSTURE_SIGN * p.a * w));
+    }
   }
 
   /** Fit the club to the model's hands at address, place the ball, and map out the swing. */
@@ -351,7 +371,7 @@ export class Golfer {
       this.root.updateMatrixWorld(true);
       return m.body.worldToLocal(o.getWorldPosition(new THREE.Vector3()));
     };
-    const grip = () => local(m.lg).add(local(m.rg)).multiplyScalar(0.5);
+    const grip = () => local(m.lh).lerp(local(m.lg), 0.55).add(local(m.rh).lerp(local(m.rg), 0.55)).multiplyScalar(0.5);
     let g = grip();
     m.holder.position.x = -g.x; // hands (and so the ball) on the golfer's centre line
     g = grip();
@@ -409,7 +429,14 @@ export class Golfer {
     const b = m.body.localToWorld(this.ballPos.clone()).applyMatrix4(inv).sub(club.position).normalize();
     m.fix = new THREE.Quaternion().setFromUnitVectors(a, b);
     m.q0 = club.quaternion.clone();
+    m.p0 = club.position.clone();
     m.qTmp = new THREE.Quaternion();
+    // ...and the few cm the hands are higher or lower than at address: slide the club that far in the grip
+    club.quaternion.premultiply(m.fix);
+    this.root.updateMatrixWorld(true);
+    const headNow = club.userData.head.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
+    m.slide = m.body.localToWorld(this.ballPos.clone()).applyMatrix4(inv).sub(headNow);
+    club.quaternion.copy(m.q0);
     this.mPose(k, K.addr);
   }
 
@@ -423,6 +450,7 @@ export class Golfer {
     // how much of the impact correction to apply (see calibrateModel)
     const fixW = sw.stage === 'down' ? smooth(clamp01((sw.d - 0.4) / 0.6)) : sw.stage === 'through' ? 1 - smooth(clamp01(sw.t / 0.15)) : 0;
     m.club.quaternion.multiplyQuaternions(m.qTmp.identity().slerp(m.fix, fixW), m.q0);
+    m.club.position.copy(m.p0).addScaledVector(m.slide, fixW);
     if (sw.stage === 'back') {
       this.mPose(k, tBack(sw.b));
     } else if (sw.stage === 'down') {
