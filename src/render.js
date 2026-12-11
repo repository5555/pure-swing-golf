@@ -6,8 +6,8 @@ import { valueNoise } from './course.js';
 const C = {
   forest: '#1c3520',
   forestFloor: '#26432a',
-  rough: '#4a7838',
-  deep: '#3a6230',
+  rough: '#517f3b',
+  deep: '#477232',
   firstCut: '#5e9445',
   fairway: '#72ab4d',
   tee: '#79b153',
@@ -151,15 +151,18 @@ function deepRough(hole) {
     return c;
   };
   const far = layer(0.4);
+  far.getContext('2d').filter = 'none';
   const g = far.getContext('2d');
-  // clear the deep stuff from within 14 yd of the short grass…
+  // clear the deep stuff from within 14 yd of the short grass (with a soft edge, not a cut-out)…
   g.globalCompositeOperation = 'destination-out';
   g.lineJoin = 'round';
-  g.lineWidth = 28;
+  g.lineWidth = 26;
+  g.filter = 'blur(3px)';
   for (const p of [...hole.fairwayPaths, hole.greenPath, hole.teePath]) {
     g.stroke(p);
     g.fill(p);
   }
+  g.filter = 'none';
   // …except the thickest patches
   g.globalCompositeOperation = 'source-over';
   g.drawImage(layer(0.72), 0, 0);
@@ -196,7 +199,7 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
     const r = 8 + rnd() * 24;
     const gr = g.createRadialGradient(x, y, 0, x, y, r);
     const light = rnd() < 0.5;
-    gr.addColorStop(0, light ? 'rgba(170,205,100,0.13)' : 'rgba(15,45,20,0.14)');
+    gr.addColorStop(0, light ? 'rgba(170,205,100,0.1)' : 'rgba(15,45,20,0.08)');
     gr.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = gr;
     g.fillRect(x - r, y - r, r * 2, r * 2);
@@ -207,8 +210,10 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
   if (!hole.range) {
     g.save();
     g.imageSmoothingEnabled = true;
-    g.globalAlpha = 0.85;
+    g.globalAlpha = 0.7;
+    g.filter = 'blur(' + Math.max(0.5, S * 0.8) + 'px)';
     g.drawImage(deepRough(hole), 0, 0, Math.ceil(w), Math.ceil(h));
+    g.filter = 'none';
     g.restore();
   }
 

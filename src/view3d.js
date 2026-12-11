@@ -290,8 +290,8 @@ function groundMaterial(map, opts = {}) {
           float c = texture2D(uDetail, vWPos.xz * 0.021 + 0.71).r;
           float amp = mix(0.28, 1.15, len);
           float grain = mix(1.0, 1.0 + (a - 0.5) * 0.76 * amp, near * 0.85);
-          grain *= 1.0 + (b - 0.5) * 0.36 * mix(0.35, 1.0, len);
-          grain *= 0.88 + 0.24 * c;
+          grain *= 1.0 + (b - 0.5) * 0.26 * mix(0.35, 1.0, len);
+          grain *= 0.93 + 0.14 * c;
           // mowing sheen: grass leaning away looks lighter, towards you darker, so stripes shift as you look round
           vec3 V = cameraPosition - vWPos;
           vec2 vd = normalize(V.xz + vec2(1e-4));
