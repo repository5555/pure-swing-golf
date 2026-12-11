@@ -1,6 +1,7 @@
 // Shots: turn the swing into launch conditions (ball speed, launch angle, spin, spin axis),
 // run the physics simulation once, then play the resulting timeline back frame by frame.
 import { surfaceAt, lieSurface } from './course.js';
+import { buildTerrain } from './terrain.js';
 import { clamp, lerp, rad, dist, gauss } from './util.js';
 import { simulateShot, carryOf, SURF, YD } from './physics.js';
 
@@ -165,6 +166,7 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft
     surface: (x, y) => surfaceAt(hole, x, y),
     pin: hole.pin,
     slope: hole.slope,
+    greenGrad: buildTerrain(hole).greenGrad,
   };
 
   let sim;

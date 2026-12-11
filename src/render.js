@@ -524,28 +524,33 @@ export class Renderer {
     ctx.fill();
   }
 
+  /** Chevrons drifting downhill across the green, following its local slope (steeper = brighter, longer). */
   drawSlope(ctx, now, px) {
     const h = this.hole;
-    const sl = h.slope;
-    const mag = Math.hypot(sl.x, sl.y);
-    if (!mag) return;
-    const a = Math.atan2(sl.y, sl.x);
+    const grad = h.terrain?.greenGrad;
+    if (!grad || !h.green) return;
     const g = h.green;
-    const step = 4.5;
-    const shift = ((now / 1000) * 1.2) % step;
+    const step = 2.6;
+    const phase = ((now / 1000) * 0.9) % 1;
     ctx.save();
     ctx.clip(h.greenPath);
-    ctx.strokeStyle = 'rgba(255,255,255,0.32)';
-    ctx.lineWidth = 1.6 * px;
+    ctx.lineWidth = 1.5 * px;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    const span = Math.max(g.rx, g.ry) + 4;
-    for (let u = -span; u <= span; u += step) {
-      for (let v = -span; v <= span; v += step) {
-        const along = u + shift;
-        const cx = g.cx + Math.cos(a) * along - Math.sin(a) * v;
-        const cy = g.cy + Math.sin(a) * along + Math.cos(a) * v;
-        const l = 0.9;
+    const span = Math.max(g.rx, g.ry) + 3;
+    for (let v = -span; v <= span; v += step) {
+      for (let u = -span; u <= span; u += step) {
+        const x = g.cx + u;
+        const y = g.cy + v;
+        const gr = grad(x, y);
+        const m = Math.hypot(gr.x, gr.y);
+        if (m < 0.004) continue;
+        const a = Math.atan2(-gr.y, -gr.x); // downhill
+        const d = (phase - 0.5) * step * 0.7;
+        const cx = x + Math.cos(a) * d;
+        const cy = y + Math.sin(a) * d;
+        const l = 0.45 + Math.min(0.6, m * 14);
+        ctx.strokeStyle = `rgba(255,255,255,${(0.18 + Math.min(0.4, m * 9)) * Math.sin(Math.PI * phase)})`;
         ctx.beginPath();
         ctx.moveTo(cx - Math.cos(a - 0.6) * l, cy - Math.sin(a - 0.6) * l);
         ctx.lineTo(cx, cy);

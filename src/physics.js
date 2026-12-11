@@ -24,7 +24,7 @@ export const PHYS = {
   clExp: 0.4,
   clMax: 0.32,
   sampleDt: 1 / 60,
-  cupCapture: 0.13, // m — about 2.4× a real cup, for playability on a phone
+  cupR: 0.0777, // m — the cup as drawn (0.085 yd), a little bigger than a real 4¼ in cup
   cupCaptureSpeed: 1.55, // m/s through the middle of the cup
   slopeScale: 0.22, // hole data slope (yd/s²) → real accel scale (keeps the old break-to-pace ratio)
   // A fast ball along the ground skips and hops through the grass and sheds speed far quicker than a
@@ -178,6 +178,17 @@ export function simulateShot(o) {
   // ── Ground: bounces then roll ──
   const pin = [o.pin.x * YD, -o.pin.y * YD];
   const slope = o.slope ? [o.slope.x * YD * PHYS.slopeScale, -o.slope.y * YD * PHYS.slopeScale] : [0, 0];
+  // Downhill pull on the green where the ball is. greenGrad gives height per yard (the drawn
+  // green); its overall tilt of 0.06·slope matches the old flat-tilt pull, so keep that scale.
+  const GK = (YD * PHYS.slopeScale) / 0.06;
+  const pull = (q) => {
+    if (!o.greenGrad) return slope;
+    const gr = o.greenGrad(q[0] / YD, -q[1] / YD);
+    const m = Math.hypot(gr.x, gr.y);
+    const k = m > 0.08 ? 0.08 / m : 1;
+    return [-GK * gr.x * k, GK * gr.y * k];
+  };
+  const EDGE = PHYS.cupR + R * 0.6; // the ball's centre can be this far out and still hang over the hole
   let s = w * (o.launchDeg > 0 ? 1 : 0); // backspin (rad/s) about the horizontal axis
   if (o.rollSpeed != null) {
     // A putt: start rolling directly.
@@ -213,7 +224,7 @@ export function simulateShot(o) {
         if (!landed) {
           landed = true;
           out.events.push({ t, type: 'land', x: p[0] / YD, y: -p[1] / YD, surface: s2, speed: -v[2] });
-          if (Math.hypot(p[0] - pin[0], p[1] - pin[1]) < PHYS.cupCapture * 0.6 && -v[2] < 12) {
+          if (Math.hypot(p[0] - pin[0], p[1] - pin[1]) < PHYS.cupR * 0.85 && -v[2] < 12) {
             out.events.push({ t, type: 'holed' });
             out.end = t;
             push(t, [pin[0], pin[1], 0]);
@@ -250,9 +261,10 @@ export function simulateShot(o) {
       }
     } else if (rolling) {
       const sf = SURF[surf] || SURF.rough;
-      if (surf === 'green') {
-        v[0] += slope[0] * gdt;
-        v[1] += slope[1] * gdt;
+      const acc = surf === 'green' ? pull(p) : null;
+      if (acc) {
+        v[0] += acc[0] * gdt;
+        v[1] += acc[1] * gdt;
       }
       // Leftover backspin keeps grabbing for a moment after landing;
       // otherwise the ball is simply rolling (spin matches speed).
@@ -275,8 +287,8 @@ export function simulateShot(o) {
       const fast = Math.max(0, sp - PHYS.skidSpeed);
       const dec = (sf.roll + PHYS.skidDrag * fast * fast * (surf === 'green' ? 0.5 : 1)) * gdt;
       if (sp <= dec) {
-        const slopeA = surf === 'green' ? Math.hypot(slope[0], slope[1]) : 0;
-        if (Math.hypot(p[0] - pin[0], p[1] - pin[1]) < PHYS.cupCapture * 0.5) {
+        const slopeA = acc ? Math.hypot(acc[0], acc[1]) : 0;
+        if (Math.hypot(p[0] - pin[0], p[1] - pin[1]) < PHYS.cupR) {
           out.events.push({ t, type: 'holed' }); // died right over the hole
           out.end = t + 0.15;
           push(t, p);
@@ -302,13 +314,15 @@ export function simulateShot(o) {
       const toX = pin[0] - p[0];
       const toY = pin[1] - p[1];
       const ahead = sp > 1e-6 ? (v[0] * toX + v[1] * toY) / sp : 0;
-      if (dc >= PHYS.cupCapture) overCup = false;
-      // Judge the putt once per pass (at its closest point), using how far off-centre its line is.
-      else if (!overCup && (ahead <= 0 || dc < PHYS.cupCapture * 0.4)) {
+      if (dc >= EDGE) overCup = false;
+      // Judge each pass over the hole once, at its closest point. The ball drops if its centre
+      // goes over the hole slowly enough; just hanging over the edge, only if it's nearly stopped.
+      // Too quick: it catches the lip, rides round the rim and spins out.
+      else if (!overCup && (ahead <= 0 || dc < PHYS.cupR * 0.35)) {
         overCup = true;
-        const cross = sp > 1e-6 ? (v[0] * toY - v[1] * toX) / sp : 0; // + = cup is to the left
-        const off = Math.min(1, Math.abs(cross) / PHYS.cupCapture);
-        const vmax = PHYS.cupCaptureSpeed * Math.sqrt(Math.max(0, 1 - off * off)) + 0.15;
+        const cross = sp > 1e-6 ? (v[0] * toY - v[1] * toX) / sp : 0;
+        const off = Math.abs(cross) / PHYS.cupR; // 0 = dead centre, 1 = centre over the rim
+        const vmax = off < 1 ? PHYS.cupCaptureSpeed * Math.sqrt(1 - off * off) + 0.12 : 0.35 * (1 - (Math.abs(cross) - PHYS.cupR) / (EDGE - PHYS.cupR));
         if (sp < vmax) {
           out.events.push({ t, type: 'holed' });
           out.end = t + 0.15;
@@ -316,13 +330,36 @@ export function simulateShot(o) {
           push(t + 0.15, [pin[0], pin[1], 0]);
           return out;
         }
-        if (!lipped && off > 0.45 && sp < vmax + 1.2) {
+        if (!lipped && off > 0.3 && sp < vmax + 1.5) {
           lipped = true;
           out.events.push({ t, type: 'lip' });
-          const a = -(Math.sign(cross) || 1) * (0.5 + rand() * 0.5); // spun away from the cup
-          const c = Math.cos(a);
-          const sn = Math.sin(a);
-          v = [(v[0] * c - v[1] * sn) * 0.55, (v[0] * sn + v[1] * c) * 0.55, 0];
+          const rx = p[0] - pin[0];
+          const ry = p[1] - pin[1];
+          const a0 = Math.atan2(ry, rx);
+          const turn = Math.sign(rx * v[1] - ry * v[0]) || 1; // which way round it goes
+          const rr = PHYS.cupR * 0.97;
+          const sweep = (0.6 + rand() * 1.5) * (off < 1 ? 1 : 0.6); // up to a horseshoe
+          const w = (sp * 0.8) / rr;
+          const T = sweep / w;
+          const n = Math.max(3, Math.ceil(T / PHYS.sampleDt));
+          let a = a0;
+          for (let k = 1; k <= n; k++) {
+            a = a0 + (turn * sweep * k) / n;
+            const r = dc + (rr - dc) * Math.min(1, k / (n * 0.3));
+            push(t + (T * k) / n, [pin[0] + r * Math.cos(a), pin[1] + r * Math.sin(a), 0]);
+          }
+          t += T;
+          nextSample = t + PHYS.sampleDt;
+          p[0] = pin[0] + (rr + 0.003) * Math.cos(a);
+          p[1] = pin[1] + (rr + 0.003) * Math.sin(a);
+          // off it goes along the rim's tangent (a little outwards), much slower
+          const out2 = sp * (0.45 + rand() * 0.15);
+          const tx = -Math.sin(a) * turn;
+          const ty = Math.cos(a) * turn;
+          v = [(tx + Math.cos(a) * 0.25) * out2, (ty + Math.sin(a) * 0.25) * out2, 0];
+        } else if (off < 1) {
+          // straight over the top: it hops the hole and loses some pace
+          v = [v[0] * 0.8, v[1] * 0.8, 0];
         }
       }
     }

@@ -186,6 +186,24 @@ export function buildTerrain(hole) {
   };
   const gBase = clear(gn.roll * 0.25 + settle(gn.broad, g.cx, g.cy), g.cx, g.cy, 0);
   const sl = hole.slope || { x: 0, y: 0 };
+  // Contours on the green: gentle crowns and swales on top of its overall tilt, so putts break
+  // more than one way. Round the cup they ease off (cups are cut on flattish ground).
+  const pin = hole.pin;
+  const bumps = (x, y) => (fbm(x / 8, y / 8, s + 77, 2) - 0.5) * 0.2 + (fbm(x / 15, y / 15, s + 91, 2) - 0.5) * 0.36;
+  const e = 0.25;
+  const bp0 = bumps(pin.x, pin.y);
+  const bpx = (bumps(pin.x + e, pin.y) - bumps(pin.x - e, pin.y)) / (2 * e);
+  const bpy = (bumps(pin.x, pin.y + e) - bumps(pin.x, pin.y - e)) / (2 * e);
+  const contour = (x, y) => {
+    const w = 1 - smooth(1.2, 4, Math.hypot(x - pin.x, y - pin.y));
+    return bumps(x, y) - w * (bp0 + bpx * (x - pin.x) + bpy * (y - pin.y));
+  };
+  const greenZ = (x, y) => gBase - (sl.x * (x - g.cx) + sl.y * (y - g.cy)) * 0.06 + contour(x, y);
+  /** Slope of the putting surface (height change per yard, map x and y). */
+  const greenGrad = (x, y) => ({
+    x: -sl.x * 0.06 + (contour(x + e, y) - contour(x - e, y)) / (2 * e),
+    y: -sl.y * 0.06 + (contour(x, y + e) - contour(x, y - e)) / (2 * e),
+  });
   const t = hole.tee;
   const tn = natural(hole, t.x, t.y, s);
   const tBase = clear(tn.roll * 0.25 + settle(tn.broad, t.x, t.y) + 0.4 + lift, t.x, t.y, lift);
@@ -209,7 +227,7 @@ export function buildTerrain(hole) {
       let z = (roll * rollAmt + mounds * (1 - flat)) * near + hills + (pz.pd ? broad + (pz.pd.bank - broad) * pz.w : broad);
       if (lift && hillMax > 0) z += lift * smooth(0, 1, teeHill[k] / hillMax);
       // greens: tilt down the slope (downhill is along the slope vector)
-      const gz = gBase - (sl.x * (x - g.cx) + sl.y * (y - g.cy)) * 0.06;
+      const gz = greenM[k] > 0 ? greenZ(x, y) : 0;
       z += (gz - z) * smooth(0.15, 0.85, greenM[k]);
       z += (tBase - z) * smooth(0.2, 0.9, teeM[k]);
       // round a pond nothing dips below the bank, so the water never spills onto dry ground
@@ -251,6 +269,6 @@ export function buildTerrain(hole) {
     }
     return best && dBest < 0 ? best.bank + WATER_LEVEL : null; // null: no pond here
   };
-  hole.terrain = { heightAt, field, x0, y0, W, H, ponds: ponds.map((pd) => ({ ...pd, level: pd.bank + WATER_LEVEL })), waterLevelAt };
+  hole.terrain = { heightAt, greenGrad, field, x0, y0, W, H, ponds: ponds.map((pd) => ({ ...pd, level: pd.bank + WATER_LEVEL })), waterLevelAt };
   return hole.terrain;
 }

@@ -17,8 +17,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const BALL_R = 0.0234; // a real ball: 1.68 in
-export const CUP_R = 0.075; // a touch bigger than a real 4¼ in cup, to match the forgiving capture on a phone
-export const CUP_DEPTH = 0.11; // 4 in
+export const CUP_R = 0.085; // a little bigger than a real 4¼ in cup (the physics uses the same size)
+export const CUP_DEPTH = 0.15; // a touch deeper than a real 4 in cup, so it reads as a hole
 
 // Lets the cup show through the ground: the opening marks the stencil buffer wherever it can be
 // seen, and the cup's inside (and a ball lying in it) are drawn only there, on top of the grass.
@@ -45,65 +45,34 @@ const inCup = {
   stencilZPass: THREE.KeepStencilOp,
 };
 
-// Chevrons drifting downhill across the green, so you can read the slope in 3D.
-const slopeMat = new THREE.ShaderMaterial({
+// Dots flowing downhill over the green, so you can read its slope in 3D. Each fades in, drifts
+// one grid step down the fall line (faster where it's steeper) and fades out; the colour says how steep.
+const slopeDotMat = new THREE.ShaderMaterial({
   transparent: true,
   depthWrite: false,
-  // The ground patch around the ball is pulled towards the camera with a polygon offset; pull these further.
-  polygonOffset: true,
-  polygonOffsetFactor: -6,
-  polygonOffsetUnits: -6,
-  uniforms: {
-    uMask: { value: null },
-    uBox: { value: new THREE.Vector4() },
-    uDir: { value: new THREE.Vector2(1, 0) },
-    uCup: { value: new THREE.Vector2() },
-    uTime: { value: 0 },
-    uAlpha: { value: 0 },
-  },
+  uniforms: { uAlpha: { value: 0 }, uScale: { value: 400 }, uSize: { value: 0.11 } },
   vertexShader: `
-    varying vec2 vW;
+    attribute vec3 color;
+    attribute float fade;
+    uniform float uScale;
+    uniform float uSize;
+    varying vec3 vC;
+    varying float vF;
     void main() {
-      vec4 w = modelMatrix * vec4(position, 1.0);
-      vW = w.xz;
-      gl_Position = projectionMatrix * viewMatrix * w;
+      vC = color;
+      vF = fade;
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      gl_PointSize = clamp(uSize * uScale / -mv.z, 2.5, 26.0);
+      gl_Position = projectionMatrix * mv;
     }`,
   fragmentShader: `
-    uniform sampler2D uMask;
-    uniform vec4 uBox;
-    uniform vec2 uDir;
-    uniform vec2 uCup;
-    uniform float uTime;
     uniform float uAlpha;
-    varying vec2 vW;
-    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    varying vec3 vC;
+    varying float vF;
     void main() {
-      float m = texture2D(uMask, (vW - uBox.xy) / uBox.zw).r;
-      if (m < 0.01) discard;
-      vec2 perpD = vec2(-uDir.y, uDir.x);
-      float sp = 1.8; // yards between arrows
-      float along = dot(vW, uDir);
-      float across = dot(vW, perpD);
-      vec2 cell = floor(vec2(along, across) / sp);
-      float h = hash(cell);
-      // each arrow glides ~0.8 yd downhill, fading in and out, on its own clock
-      float life = fract(uTime + h);
-      vec2 c = (cell + 0.5) * sp + vec2((life - 0.5) * 0.8, (hash(cell + 7.0) - 0.5) * 0.6);
-      vec2 q = vec2(along, across) - c; // x = downhill
-      // arrowhead: two strokes meeting at the tip
-      float arm = 0.22;
-      vec2 a1 = vec2(-0.7071, 0.7071) * arm;
-      vec2 a2 = vec2(-0.7071, -0.7071) * arm;
-      float d1 = length(q - a1 * clamp(dot(q, a1) / dot(a1, a1), 0.0, 1.0));
-      float d2 = length(q - a2 * clamp(dot(q, a2) / dot(a2, a2), 0.0, 1.0));
-      float d = min(d1, d2);
-      float lw = max(0.022, fwidth(along) * 0.9);
-      float shape = 1.0 - smoothstep(lw, lw * 1.8, d);
-      float fadeLife = sin(3.14159 * life);
-      float camD = distance(vW, cameraPosition.xz);
-      float fadeCam = smoothstep(1.2, 2.6, camD) * (1.0 - smoothstep(16.0, 26.0, camD));
-      float cupFade = smoothstep(0.3, 0.7, distance(vW, uCup));
-      gl_FragColor = vec4(1.0, 1.0, 1.0, shape * fadeLife * fadeCam * cupFade * m * uAlpha * 0.55);
+      float d = length(gl_PointCoord - 0.5);
+      if (d > 0.5) discard;
+      gl_FragColor = vec4(vC, uAlpha * vF * smoothstep(0.5, 0.3, d));
     }`,
 });
 const fwd3 = (h) => new THREE.Vector3(Math.sin(h), 0, -Math.cos(h));
@@ -641,41 +610,65 @@ export class ShotView {
     }
   }
 
-  /** The green's slope as drifting chevrons (only shown when putting). */
+  /** The green's slope as flowing dots (only shown when putting). */
   buildSlope(hole) {
     this.slope = null;
-    const sl = hole.slope;
-    const mag = Math.hypot(sl?.x || 0, sl?.y || 0);
-    if (!mag || !hole.green) return;
+    const grad = this.terrain.greenGrad;
+    if (!hole.green || !hole.greenPath || !grad) return;
     const g = hole.green;
-    const half = Math.max(g.rx, g.ry) + 3;
-    const x0 = g.cx - half;
-    const y0 = g.cy - half;
-    const size = half * 2;
-    const N = 256;
-    const c = document.createElement('canvas');
-    c.width = c.height = N;
-    const ctx = c.getContext('2d');
-    ctx.scale(N / size, N / size);
-    ctx.translate(-x0, -y0);
-    ctx.fillStyle = '#fff';
-    ctx.fill(hole.greenPath);
-    const mask = new THREE.CanvasTexture(c);
-    mask.flipY = false;
-    const mat = slopeMat.clone();
-    mat.uniforms.uMask.value = mask;
-    mat.uniforms.uBox.value.set(x0, y0, size, size);
-    mat.uniforms.uDir.value.set(sl.x / mag, sl.y / mag);
-    mat.uniforms.uCup.value.set(hole.pin.x, hole.pin.y);
-    const sg = new THREE.PlaneGeometry(size, size, 48, 48);
-    sg.rotateX(-Math.PI / 2);
-    sg.translate(g.cx, 0, g.cy);
-    const sp = sg.attributes.position;
-    for (let i = 0; i < sp.count; i++) sp.setY(i, this.hAt(sp.getX(i), sp.getZ(i)) + 0.012);
-    const mesh = new THREE.Mesh(sg, mat);
-    mesh.renderOrder = 1;
-    this.holeGroup.add(mesh);
-    this.slope = { mesh, mat, speed: 0.25 + mag * 1.1, alpha: 0 };
+    const half = Math.max(g.rx, g.ry) + 2;
+    const ctx = document.createElement('canvas').getContext('2d');
+    const STEP = 0.75;
+    const cells = [];
+    for (let y = g.cy - half; y <= g.cy + half; y += STEP) {
+      for (let x = g.cx - half; x <= g.cx + half; x += STEP) {
+        if (!ctx.isPointInPath(hole.greenPath, x, y) || Math.hypot(x - hole.pin.x, y - hole.pin.y) < 0.45) continue;
+        const gr = grad(x, y);
+        const m = Math.hypot(gr.x, gr.y); // rise per yard
+        if (m < 1e-4) continue;
+        // 1% gentle (pale blue) → 2.5% (yellow) → 4%+ (red)
+        const pct = m * 100;
+        const t = Math.min(1, Math.max(0, (pct - 0.8) / 3.2));
+        const col = t < 0.5 ? [0.55 + t * 1.9, 0.85 + t * 0.2, 1 - t * 1.7] : [1, 0.95 - (t - 0.5) * 1.3, 0.15];
+        const jx = (Math.random() - 0.5) * STEP * 0.6;
+        const jy = (Math.random() - 0.5) * STEP * 0.6;
+        cells.push({ x: x + jx, y: y + jy, dx: -gr.x / m, dy: -gr.y / m, rate: Math.min(1.1, 0.12 + m * 22), ph: Math.random(), col });
+      }
+    }
+    const n = cells.length;
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(n * 3);
+    const fade = new Float32Array(n);
+    const col = new Float32Array(n * 3);
+    cells.forEach((c, i) => col.set(c.col, i * 3));
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('fade', new THREE.BufferAttribute(fade, 1));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const mat = slopeDotMat.clone();
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    pts.renderOrder = 5;
+    this.holeGroup.add(pts);
+    this.slope = { mesh: pts, mat, cells, pos, fade, alpha: 0 };
+  }
+
+  /** Move the slope dots along (dt in seconds). */
+  flowSlope(dt, lift) {
+    const sl = this.slope;
+    const { cells, pos, fade } = sl;
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i];
+      c.ph = (c.ph + dt * c.rate) % 1;
+      const d = c.ph * 0.7;
+      const x = c.x + c.dx * d;
+      const y = c.y + c.dy * d;
+      pos[i * 3] = x;
+      pos[i * 3 + 1] = this.hAt(x, y) + lift; // about a dot's radius up, so the turf doesn't cut it in half
+      pos[i * 3 + 2] = y;
+      fade[i] = Math.hypot(x - this.hole.pin.x, y - this.hole.pin.y) < 0.2 ? 0 : Math.sin(Math.PI * c.ph);
+    }
+    sl.mesh.geometry.attributes.position.needsUpdate = true;
+    sl.mesh.geometry.attributes.fade.needsUpdate = true;
   }
 
   buildTrees(hole) {
@@ -887,37 +880,48 @@ export class ShotView {
     punch.rotation.x = -Math.PI / 2;
     punch.position.y = 0.007;
     punch.renderOrder = 2;
-    // Inside of the cup: a white liner ring at the top, then dark soil, then the bottom.
+    // Inside of the cup: a band of soil just under the turf, then the white plastic liner going
+    // down into shadow (shaded darker towards the bottom), then the bottom.
+    const shadeDown = (geo, top, bot) => {
+      const pos = geo.attributes.position;
+      const col = [];
+      const h = geo.parameters.height;
+      for (let i = 0; i < pos.count; i++) {
+        const f = (pos.getY(i) + h / 2) / h; // 1 at the top
+        // brightness on screen falls off steadily with depth (only the top of the cup is ever seen), then deep shadow
+        const c = Math.pow(Math.max(bot, Math.min(top, bot + (top - bot) * (f - 0.3) / 0.7)), 2.2);
+        col.push(c, c, c);
+      }
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      return geo;
+    };
+    const SOIL = 0.022;
+    const soil = new THREE.Mesh(
+      shadeDown(new THREE.CylinderGeometry(CUP_R, CUP_R, SOIL, 40, 2, true), 0.95, 0.8),
+      new THREE.MeshBasicMaterial({ color: 0x4a3a28, vertexColors: true, side: THREE.BackSide, toneMapped: false, ...inCup })
+    );
+    soil.position.y = -SOIL / 2;
+    const linerH = CUP_DEPTH - SOIL;
     const liner = new THREE.Mesh(
-      new THREE.CylinderGeometry(CUP_R, CUP_R, 0.035, 40, 1, true),
-      new THREE.MeshLambertMaterial({ color: 0xf4f2ea, side: THREE.BackSide, ...inCup })
+      shadeDown(new THREE.CylinderGeometry(CUP_R * 0.985, CUP_R * 0.985, linerH, 40, 16, true), 0.9, 0.05),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, side: THREE.BackSide, toneMapped: false, ...inCup })
     );
-    liner.position.y = -0.015;
-    const wall = new THREE.Mesh(
-      new THREE.CylinderGeometry(CUP_R, CUP_R * 0.97, CUP_DEPTH - 0.03, 40, 1, true),
-      new THREE.MeshLambertMaterial({ color: 0x5a4632, side: THREE.BackSide, ...inCup })
-    );
-    wall.position.y = -0.03 - (CUP_DEPTH - 0.03) / 2;
-    const bottom = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 40), new THREE.MeshLambertMaterial({ color: 0x1c1610, ...inCup }));
+    liner.position.y = -SOIL - linerH / 2;
+    const bottom = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 40), new THREE.MeshBasicMaterial({ color: 0x0c0b0a, toneMapped: false, ...inCup }));
     bottom.rotation.x = -Math.PI / 2;
     bottom.position.y = -CUP_DEPTH;
     bottom.renderOrder = 3;
-    wall.renderOrder = 3.1;
-    liner.renderOrder = 3.2;
-    // The top edge of the white liner (what makes a cup pop from a distance) and the darker cut edge of the turf.
-    const flat = (r0, r1, color, opacity, y) => {
-      const m = new THREE.Mesh(
-        new THREE.RingGeometry(r0, r1, 48),
-        new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 })
-      );
-      m.rotation.x = -Math.PI / 2;
-      m.position.y = y;
-      m.renderOrder = 6;
-      return m;
-    };
-    const rim = flat(CUP_R * 0.9, CUP_R, 0xffffff, 0.95, 0.009);
-    const edge = flat(CUP_R, CUP_R + 0.005, 0x4a6a34, 0.3, 0.008); // a faint cut edge to the turf
-    cup.add(punch, liner, wall, bottom, rim, edge);
+    liner.renderOrder = 3.1;
+    soil.renderOrder = 3.2;
+    // the cut edge of the turf, faintly darker
+    const edge = new THREE.Mesh(
+      new THREE.RingGeometry(CUP_R, CUP_R + 0.006, 48),
+      new THREE.MeshBasicMaterial({ color: 0x3e5a2c, transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 })
+    );
+    edge.rotation.x = -Math.PI / 2;
+    edge.position.y = 0.008;
+    edge.renderOrder = 6;
+    cup.add(punch, soil, liner, bottom, edge);
     // A fibreglass flagstick: glossy white, tapering slightly, with a black ferrule down in the cup,
     // a rounded cap and the two clips that hold the flag.
     const stick = new THREE.Group();
@@ -1137,7 +1141,7 @@ export class ShotView {
   startRead() {
     this.mode = 'read';
     this.readYaw = 0;
-    this.readUp = 0.22;
+    this.readUp = 0.5; // crouched behind the ball; drag down to get right onto the turf
   }
   endRead() {
     if (this.mode === 'read') this.mode = 'address';
@@ -1482,8 +1486,8 @@ export class ShotView {
     if (this.mode === 'fixed') targetFov = this.fixed.name === 'cup' ? Math.max(this.baseFov, 74) : this.fixed.name === 'hole' ? this.baseFov * 0.8 : this.baseFov;
     if (this.mode === 'read') targetFov = this.baseFov * 0.85;
     // in the cup the flagstick would be right in your face; reading, the golfer steps away
-    const inCup = this.mode === 'fixed' && this.fixed.name === 'cup';
-    if (this.stick) this.stick.visible = this.flag.visible = !inCup;
+    const cupCam = this.mode === 'fixed' && this.fixed.name === 'cup';
+    if (this.stick) this.stick.visible = this.flag.visible = !cupCam;
     this.golfer.root.visible = this.mode !== 'read';
     // from inside the ball you don't see the ball
     this.ball.visible = !(this.mode === 'pov' && G.state === 'moving');
@@ -1499,14 +1503,17 @@ export class ShotView {
     this.ball.scale.setScalar(Math.max(1, (this.mode === 'land' ? 4 : 3) / (2 * BALL_R * pxPerUnit)));
 
 
-    // Slope arrows: shown while lining up and rolling a putt.
+    // Slope dots: shown while lining up and rolling a putt (brighter and bigger when reading the green).
     if (this.slope) {
-      const want = G.club.putter && (G.state === 'aim' || G.state === 'moving') ? 1 : 0;
+      const want = G.club.putter && (G.state === 'aim' || G.state === 'moving') ? (this.mode === 'read' ? 1 : 0.85) : 0;
       const sl = this.slope;
       sl.alpha += (want - sl.alpha) * Math.min(1, dt * 4);
       sl.mesh.visible = sl.alpha > 0.01;
       sl.mat.uniforms.uAlpha.value = sl.alpha;
-      sl.mat.uniforms.uTime.value = (now / 1000) * sl.speed;
+      const size = this.mode === 'read' ? 0.12 : 0.17;
+      sl.mat.uniforms.uSize.value = size;
+      sl.mat.uniforms.uScale.value = this.renderer.domElement.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
+      if (sl.mesh.visible) this.flowSlope(dt, size * 0.5);
     }
 
     // Flag ripples in the wind.
