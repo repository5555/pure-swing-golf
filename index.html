@@ -20,22 +20,22 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./src/audio.js": "./src/audio.js?v=mxij0yri",
-        "./src/ballart.js": "./src/ballart.js?v=mxij0yri",
-        "./src/clubart.js": "./src/clubart.js?v=mxij0yri",
-        "./src/course.js": "./src/course.js?v=mxij0yri",
-        "./src/effects.js": "./src/effects.js?v=mxij0yri",
-        "./src/golfer.js": "./src/golfer.js?v=mxij0yri",
-        "./src/hud.js": "./src/hud.js?v=mxij0yri",
-        "./src/main.js": "./src/main.js?v=mxij0yri",
-        "./src/physics.js": "./src/physics.js?v=mxij0yri",
-        "./src/render.js": "./src/render.js?v=mxij0yri",
-        "./src/shot.js": "./src/shot.js?v=mxij0yri",
-        "./src/swing.js": "./src/swing.js?v=mxij0yri",
-        "./src/terrain.js": "./src/terrain.js?v=mxij0yri",
-        "./src/tutorial.js": "./src/tutorial.js?v=mxij0yri",
-        "./src/util.js": "./src/util.js?v=mxij0yri",
-        "./src/view3d.js": "./src/view3d.js?v=mxij0yri"
+        "./src/audio.js": "./src/audio.js?v=mxijp8zt",
+        "./src/ballart.js": "./src/ballart.js?v=mxijp8zt",
+        "./src/clubart.js": "./src/clubart.js?v=mxijp8zt",
+        "./src/course.js": "./src/course.js?v=mxijp8zt",
+        "./src/effects.js": "./src/effects.js?v=mxijp8zt",
+        "./src/golfer.js": "./src/golfer.js?v=mxijp8zt",
+        "./src/hud.js": "./src/hud.js?v=mxijp8zt",
+        "./src/main.js": "./src/main.js?v=mxijp8zt",
+        "./src/physics.js": "./src/physics.js?v=mxijp8zt",
+        "./src/render.js": "./src/render.js?v=mxijp8zt",
+        "./src/shot.js": "./src/shot.js?v=mxijp8zt",
+        "./src/swing.js": "./src/swing.js?v=mxijp8zt",
+        "./src/terrain.js": "./src/terrain.js?v=mxijp8zt",
+        "./src/tutorial.js": "./src/tutorial.js?v=mxijp8zt",
+        "./src/util.js": "./src/util.js?v=mxijp8zt",
+        "./src/view3d.js": "./src/view3d.js?v=mxijp8zt"
       }
     }
   </script>
@@ -236,7 +236,7 @@
     #optSound.muted .snd-off { display: inline; }
     #optSound.muted .snd-on { display: none; }
     #topRight { position: fixed; z-index: 10; }
-    #replayTop.hidden { display: none; }
+    #replayTop.hidden, #reaimBtn.hidden { display: none; }
     body.replaying #topRight { visibility: hidden; }
     #readBtn { display: flex; align-items: center; justify-content: center; gap: 7px; align-self: flex-start; padding: 10px 14px; font: 700 15px/1 var(--cond); letter-spacing: 0.03em; }
     #readBtn svg { width: 19px; height: 19px; }
@@ -315,8 +315,23 @@
     .rep-toggle { display: block; margin: 8px 0 0 auto; font-family: var(--cond); font-size: 15px; font-weight: 700; color: var(--muted); padding: 4px 2px; }
     .rep-toggle span { color: var(--brass); }
     .rep-toggle:hover { color: var(--cream); }
-    #repCard.brief #repLaunch, #repCard.brief #repSwing, #repCard.brief #repTip { display: none !important; }
-    .rep-actions { display: flex; gap: 10px; align-items: stretch; margin-top: 14px; }
+    #repCard.brief #repVis, #repCard.brief #repTrajWrap, #repCard.brief #repLaunch, #repCard.brief #repSwing, #repCard.brief #repTip { display: none !important; }
+    .rep-actions { display: flex; gap: 10px; align-items: stretch; margin-top: 12px; }
+    #repCard.brief .rep-toggle { margin-top: 2px; }
+    #doneMenu.hidden { display: none; }
+    /* short screens (a phone on its side): a tighter card so it all fits */
+    @media (max-height: 500px) {
+      #report { padding: 8px; }
+      #repCard { padding: 12px 14px 10px; }
+      #repBanner { font-size: 24px; margin: 0; }
+      #repShape { font-size: 22px; }
+      .rep-actions { margin-top: 8px; }
+      .rep-actions .primary { padding: 10px; font-size: 18px; }
+      #repOutcome { margin: 8px 0 4px; }
+      #repOutcome b { font-size: 22px; }
+      .vis canvas { height: 96px; }
+      .vis.wide canvas { height: 110px; }
+    }
     .rep-actions .primary { margin-top: 0; flex: 1; }
     .pill { font-family: var(--cond); font-size: 14px; font-weight: 700; padding: 2px 8px; border-radius: 4px; }
     .pill.good { background: #7fd88f; color: var(--ink); }
@@ -581,6 +596,9 @@
     <button id="mapBtn" class="card icon-btn" title="Whole hole view">
       <svg viewBox="0 0 24 24" fill="none" stroke="#f3ecdb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>
     </button>
+    <button id="reaimBtn" class="card icon-btn hidden" title="Face the target again" aria-label="Face the target again">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#f3ecdb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.2" fill="#f3ecdb"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/></svg>
+    </button>
     <button id="replayTop" class="card icon-btn hidden" title="Replay the last shot" aria-label="Replay the last shot">
       <svg viewBox="0 0 24 24" fill="none" stroke="#f3ecdb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4 4.5V9h4.5"/><path d="M10.5 9.2v5.6l4.6-2.8z" fill="#f3ecdb"/></svg>
     </button>
@@ -595,6 +613,7 @@
       <div id="repEyebrow" class="eyebrow"></div>
       <div id="repBanner"></div>
       <div class="rep-head"><span id="repShape">Straight</span><span id="repContact" class="pill good">Pure</span><span id="repFlight" class="pill flight"></span></div>
+      <div class="rep-actions"><button id="replayBtn" class="hidden"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>Replay</button><button id="mulligan" class="hidden">↺ Mulligan</button><button id="repNext" class="primary">Next Shot</button></div>
       <div id="repOutcome"></div>
       <div id="repVis">
         <figure class="vis"><canvas id="repFace"></canvas><figcaption><span>Impact</span><b id="repFaceTxt"></b></figcaption></figure>
@@ -605,7 +624,6 @@
       <div id="repLaunch"></div>
       <div id="repSwing"></div>
       <div id="repTip"></div>
-      <div class="rep-actions"><button id="replayBtn" class="hidden"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>Replay</button><button id="mulligan" class="hidden">↺ Mulligan</button><button id="repNext" class="primary">Next Shot</button></div>
     </div>
   </div>
 
@@ -710,9 +728,10 @@
       <p id="doneSub" class="sub"></p>
       <div id="doneCard"></div>
       <button id="doneNext" class="primary">Next Hole</button>
+      <button id="doneMenu" class="secondary hidden">Main Menu</button>
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=mxij0yri"></script>
+  <script type="module" src="src/main.js?v=mxijp8zt"></script>
 </body>
 </html>

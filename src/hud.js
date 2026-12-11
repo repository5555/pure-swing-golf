@@ -275,13 +275,14 @@ export function showReport(r, clubName, launch, shot, club) {
   const pathTxt = Math.abs(r.path) < 0.5 ? 'Square' : `${Math.abs(r.path).toFixed(1)}° ${r.path > 0 ? 'In-Out' : 'Out-In'}`;
   $('repPathTxt').innerHTML = r.putter ? '' : `<span style="color:${C_PATH}">${pathTxt}</span>`;
   // Draw once the card has its size (it's laid out even while hidden).
-  requestAnimationFrame(() => {
+  redrawVis = () => {
     drawImpact($('repFace'), r, club);
     drawPathFace($('repPath'), r, club);
     const flight = launch && launch.ballMph > 0 && shot && !r.putter;
     $('repTrajWrap').style.display = flight ? '' : 'none';
     if (flight) drawTrajectory($('repTraj'), shot, launch);
-  });
+  };
+  requestAnimationFrame(redrawVis);
 
   // Launch monitor numbers.
   const lm = $('repLaunch');
@@ -635,16 +636,19 @@ export function hideReport() {
   $('report').classList.add('hidden');
 }
 
-// Swing stats can be tucked away; the choice is remembered on this device.
-const STATS_KEY = 'pureSwing.hideStats';
+// The details (pictures, launch numbers, swing meters, tip) start tucked away so the card fits one
+// screen; opening them is remembered on this device.
+const STATS_KEY = 'pureSwing.showDetails';
+let redrawVis = null;
 function applyStats(hidden) {
   $('repCard').classList.toggle('brief', hidden);
   $('repToggle').innerHTML = hidden ? 'Show Details <span>▾</span>' : 'Hide Details <span>▴</span>';
   $('repToggle').setAttribute('aria-expanded', String(!hidden));
+  if (!hidden && redrawVis) requestAnimationFrame(redrawVis); // the pictures need their real size
 }
-let statsHidden = false;
+let statsHidden = true;
 try {
-  statsHidden = localStorage.getItem(STATS_KEY) === '1';
+  statsHidden = localStorage.getItem(STATS_KEY) !== '1';
 } catch {
   /* storage blocked */
 }
@@ -653,7 +657,8 @@ $('repToggle').addEventListener('click', () => {
   statsHidden = !statsHidden;
   applyStats(statsHidden);
   try {
-    localStorage.setItem(STATS_KEY, statsHidden ? '1' : '0');
+    if (statsHidden) localStorage.removeItem(STATS_KEY);
+    else localStorage.setItem(STATS_KEY, '1');
   } catch {
     /* storage blocked */
   }
@@ -717,6 +722,7 @@ export function showHoleDone({ hole, strokes, scores, holes, last }) {
   $('doneCard').innerHTML = `<table><thead><tr><th>#</th><th>Hole</th><th>Par</th><th>Score</th></tr></thead><tbody>${rows}</tbody>
     <tfoot><tr><td></td><td>Total</td><td>${parPlayed}</td><td>${total} <small>(${diff === 0 ? 'E' : diff > 0 ? '+' + diff : diff})</small></td></tr></tfoot></table>`;
   $('doneNext').textContent = last ? 'Play Again' : 'Next Hole';
+  $('doneMenu').classList.toggle('hidden', !last);
   $('holeDone').classList.remove('hidden');
 }
 

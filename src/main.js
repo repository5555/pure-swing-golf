@@ -698,7 +698,15 @@ function updateButtons() {
   $('readBtn').classList.toggle('hidden', !putting);
   if (!putting && G.reading) setReading(false);
   $('replayTop').classList.toggle('hidden', !(G.replayData && !G.replay && (G.state === 'aim' || G.state === 'settle')));
+  // face the target again: shown once you've turned away from where the game lined you up
+  const turned = G.autoAimAt != null && Math.abs(Math.atan2(Math.sin(G.aim - G.autoAimAt), Math.cos(G.aim - G.autoAimAt))) > rad(1);
+  $('reaimBtn').classList.toggle('hidden', !(G.state === 'aim' && !G.replay && !G.reading && turned));
 }
+$('reaimBtn').addEventListener('click', () => {
+  if (G.state !== 'aim') return;
+  autoAim();
+  updateAimDist();
+});
 $('optTracer').addEventListener('click', (e) => {
   const v = e.target.closest('button')?.dataset.v;
   if (!v) return;
@@ -860,6 +868,7 @@ function autoAim() {
     }
   }
   G.aim = headingTo(ball.x, ball.y, tx, ty);
+  G.autoAimAt = G.aim;
 }
 
 function densify(hole) {
@@ -1389,6 +1398,12 @@ $('doneNext').addEventListener('click', () => {
     G.scores = [];
     startHole(0);
   } else startHole(G.holeIdx + 1);
+});
+
+$('doneMenu').addEventListener('click', () => {
+  hud.hideHoleDone();
+  $('resumeBtn').classList.add('hidden');
+  $('title').classList.remove('hidden');
 });
 
 /** On narrow (phone) screens, centre the course in the space left of the swing pad. */

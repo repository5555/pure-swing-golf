@@ -593,14 +593,30 @@ export class ShotView {
     this.waterMats = [];
     for (const wd of hole.water || []) {
       const level = (this.terrain.waterLevelAt(wd.cx, wd.cy) ?? WATER_LEVEL) + 0.04;
-      const r = Math.max(wd.rx, wd.ry) + 8;
-      const n = Math.round(r * 2);
-      const geo = new THREE.PlaneGeometry(r * 2, r * 2, n, n);
+      // a rectangle round the pond, turned with it (the same reach the terrain keeps dry ground above)
+      const A = wd.rx * 1.15 + 8;
+      const B = wd.ry * 1.15 + 8;
+      const geo = new THREE.PlaneGeometry(A * 2, B * 2, Math.round(A * 2), Math.round(B * 2));
       geo.rotateX(-Math.PI / 2);
-      geo.translate(wd.cx, level, wd.cy);
       const pos = geo.attributes.position;
+      const c = Math.cos(wd.rot || 0);
+      const sn = Math.sin(wd.rot || 0);
+      for (let i = 0; i < pos.count; i++) {
+        const u = pos.getX(i);
+        const v = pos.getZ(i);
+        pos.setXYZ(i, wd.cx + u * c - v * sn, level, wd.cy + u * sn + v * c);
+      }
       const depth = new Float32Array(pos.count);
-      for (let i = 0; i < pos.count; i++) depth[i] = level - H(pos.getX(i), pos.getZ(i));
+      const T = this.terrain;
+      const me = T.ponds.find((p) => p.cx === wd.cx && p.cy === wd.cy);
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getZ(i);
+        depth[i] = level - H(x, y);
+        // the water stops at the oval of ground the terrain keeps up at this pond's bank, so it can't
+        // spill out over lower ground beyond (such as the hollow of a lower pond next to it)
+        if (me && T.pondOut && T.pondOut(me, x, y) > 0) depth[i] = -0.05;
+      }
       geo.setAttribute('depth', new THREE.BufferAttribute(depth, 1));
       const mat = waterMaterial();
       const m = new THREE.Mesh(geo, mat);
