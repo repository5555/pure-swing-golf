@@ -502,18 +502,32 @@ export class SwingPad {
 
     // The swing arc: back and inside, square at the ball, inside again after it.
     ctx.lineCap = 'round';
-    ctx.shadowColor = 'rgba(0,0,0,0.55)';
-    ctx.shadowBlur = 3;
-    ctx.strokeStyle = 'rgba(243,236,219,0.1)';
-    ctx.lineWidth = 2 * g.br;
-    ctx.beginPath();
-    for (let y = 6; y <= h - 6; y += 4) (y === 6 ? ctx.moveTo : ctx.lineTo).call(ctx, g.arcX(y), y);
+    // (no panel behind it any more, so it's drawn as a clear lane: a soft dark bed, a light fill,
+    // solid edges and a dashed centre line)
+    const arc = (dx) => {
+      ctx.beginPath();
+      for (let y = 6; y <= h - 6; y += 4) (y === 6 ? ctx.moveTo : ctx.lineTo).call(ctx, g.arcX(y) + dx, y);
+    };
+    ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+    ctx.lineWidth = 2 * g.br + 6;
+    arc(0);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(243,236,219,0.45)';
-    ctx.lineWidth = 1.2;
-    ctx.setLineDash([3, 6]);
-    ctx.beginPath();
-    for (let y = 6; y <= h - 6; y += 4) (y === 6 ? ctx.moveTo : ctx.lineTo).call(ctx, g.arcX(y), y);
+    ctx.strokeStyle = 'rgba(243,236,219,0.2)';
+    ctx.lineWidth = 2 * g.br;
+    arc(0);
+    ctx.stroke();
+    ctx.shadowColor = 'rgba(0,0,0,0.6)';
+    ctx.shadowBlur = 3;
+    ctx.strokeStyle = 'rgba(243,236,219,0.7)';
+    ctx.lineWidth = 1.6;
+    arc(-g.br);
+    ctx.stroke();
+    arc(g.br);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(243,236,219,0.8)';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([4, 6]);
+    arc(0);
     ctx.stroke();
     ctx.setLineDash([]);
 
