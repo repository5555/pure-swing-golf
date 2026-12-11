@@ -557,7 +557,9 @@ export function showResult({ banner = '', bad = false, eyebrow, outcome = [], ne
   b.textContent = banner;
   b.classList.toggle('bad', bad);
   if (eyebrow) $('repEyebrow').textContent = eyebrow;
-  $('repOutcome').innerHTML = outcome.map(([k, v, u]) => `<div><span>${k}</span><b>${v}${u ? `<small>${u}</small>` : ''}</b></div>`).join('');
+  $('repOutcome').innerHTML = outcome
+    .map(([k, v, u]) => `<div${/[a-z]/i.test(String(v)) ? ' class="word"' : ''}><span>${k}</span><b>${v}${u ? `<small>${u}</small>` : ''}</b></div>`)
+    .join('');
   $('repNext').textContent = next;
   clearTimeout(resultPending);
   // A short beat so you see the ball settle first.

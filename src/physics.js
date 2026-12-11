@@ -27,6 +27,10 @@ export const PHYS = {
   cupCapture: 0.13, // m — about 2.4× a real cup, for playability on a phone
   cupCaptureSpeed: 1.55, // m/s through the middle of the cup
   slopeScale: 0.22, // hole data slope (yd/s²) → real accel scale (keeps the old break-to-pace ratio)
+  // A fast ball along the ground skips and hops through the grass and sheds speed far quicker than a
+  // gentle roll: above skidSpeed the rolling resistance climbs with the square of the excess speed.
+  skidSpeed: 8, // m/s
+  skidDrag: 0.05,
 };
 
 /** How each surface treats a landing ball and a rolling ball. */
@@ -268,7 +272,8 @@ export function simulateShot(o) {
         v[1] = dy * u1;
       }
       const sp = Math.hypot(v[0], v[1]);
-      const dec = sf.roll * gdt;
+      const fast = Math.max(0, sp - PHYS.skidSpeed);
+      const dec = (sf.roll + PHYS.skidDrag * fast * fast * (surf === 'green' ? 0.5 : 1)) * gdt;
       if (sp <= dec) {
         const slopeA = surf === 'green' ? Math.hypot(slope[0], slope[1]) : 0;
         if (Math.hypot(p[0] - pin[0], p[1] - pin[1]) < PHYS.cupCapture * 0.5) {

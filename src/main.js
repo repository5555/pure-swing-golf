@@ -940,7 +940,7 @@ spinBall.addEventListener('dblclick', () => {
 function updateShotBtn() {
   const m = matchShot();
   if (!m || m.id !== G.shotChoice) G.shotChoice = null; // edited by hand: no longer a one-shot preset
-  $('shotName').textContent = m ? m.name : 'Custom';
+  $('shotName').textContent = G.club.putter ? 'Putt' : m ? m.name : 'Custom';
   $('shotBtn').classList.toggle('disabled', !!G.club.putter);
 }
 function closeShotMenu() {

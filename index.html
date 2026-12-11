@@ -14,21 +14,21 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./src/audio.js": "./src/audio.js?v=mxi7qjfr",
-        "./src/ballart.js": "./src/ballart.js?v=mxi7qjfr",
-        "./src/clubart.js": "./src/clubart.js?v=mxi7qjfr",
-        "./src/course.js": "./src/course.js?v=mxi7qjfr",
-        "./src/golfer.js": "./src/golfer.js?v=mxi7qjfr",
-        "./src/hud.js": "./src/hud.js?v=mxi7qjfr",
-        "./src/main.js": "./src/main.js?v=mxi7qjfr",
-        "./src/physics.js": "./src/physics.js?v=mxi7qjfr",
-        "./src/render.js": "./src/render.js?v=mxi7qjfr",
-        "./src/shot.js": "./src/shot.js?v=mxi7qjfr",
-        "./src/swing.js": "./src/swing.js?v=mxi7qjfr",
-        "./src/terrain.js": "./src/terrain.js?v=mxi7qjfr",
-        "./src/tutorial.js": "./src/tutorial.js?v=mxi7qjfr",
-        "./src/util.js": "./src/util.js?v=mxi7qjfr",
-        "./src/view3d.js": "./src/view3d.js?v=mxi7qjfr"
+        "./src/audio.js": "./src/audio.js?v=mxi8gf8r",
+        "./src/ballart.js": "./src/ballart.js?v=mxi8gf8r",
+        "./src/clubart.js": "./src/clubart.js?v=mxi8gf8r",
+        "./src/course.js": "./src/course.js?v=mxi8gf8r",
+        "./src/golfer.js": "./src/golfer.js?v=mxi8gf8r",
+        "./src/hud.js": "./src/hud.js?v=mxi8gf8r",
+        "./src/main.js": "./src/main.js?v=mxi8gf8r",
+        "./src/physics.js": "./src/physics.js?v=mxi8gf8r",
+        "./src/render.js": "./src/render.js?v=mxi8gf8r",
+        "./src/shot.js": "./src/shot.js?v=mxi8gf8r",
+        "./src/swing.js": "./src/swing.js?v=mxi8gf8r",
+        "./src/terrain.js": "./src/terrain.js?v=mxi8gf8r",
+        "./src/tutorial.js": "./src/tutorial.js?v=mxi8gf8r",
+        "./src/util.js": "./src/util.js?v=mxi8gf8r",
+        "./src/view3d.js": "./src/view3d.js?v=mxi8gf8r"
       }
     }
   </script>
@@ -219,10 +219,11 @@
     #repBanner.bad { color: #ff9b85; }
     .rep-head { display: flex; align-items: center; gap: 8px; margin-top: 2px; padding-right: 40px; flex-wrap: wrap; }
     #repShape { font-family: var(--cond); font-weight: 700; font-size: 28px; line-height: 1.1; margin-right: auto; }
-    #repOutcome { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 1px; margin: 12px 0 10px; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-    #repOutcome div { background: #15221c; padding: 7px 10px 8px; }
+    #repOutcome { display: grid; grid-auto-flow: column; grid-auto-columns: auto; gap: 1px; margin: 12px 0 10px; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+    #repOutcome div { background: #15221c; padding: 7px 10px 8px; min-width: 0; }
+    #repOutcome .word b { font-size: 24px; white-space: normal; text-overflow: clip; }
     #repOutcome span { display: block; font-family: var(--cond); font-size: 13px; color: var(--muted); font-weight: 600; }
-    #repOutcome b { font-family: var(--cond); font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--cream); white-space: nowrap; line-height: 1.05; }
+    #repOutcome b { display: block; font-family: var(--cond); font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--cream); white-space: nowrap; line-height: 1.05; overflow: hidden; text-overflow: ellipsis; }
     #repOutcome small { font-size: 14px; color: var(--muted); font-weight: 600; margin-left: 2px; }
     #repVis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .vis { margin: 0; background: #0a1310; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
@@ -438,6 +439,8 @@
       #repShape { font-size: 24px; }
       #repBanner { font-size: 27px; }
       #repOutcome b { font-size: 24px; }
+      #repOutcome .word b { font-size: 19px; line-height: 1.33; }
+      #repOutcome div { padding: 7px 7px 8px; }
       .vis canvas { height: 112px; }
       #repLaunch b { font-size: 18px; }
       #wind { padding: 7px 10px 7px 8px; }
@@ -605,6 +608,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=mxi7qjfr"></script>
+  <script type="module" src="src/main.js?v=mxi8gf8r"></script>
 </body>
 </html>

@@ -396,3 +396,28 @@ export function renderClub(target, { club, view = 'face', loft = 0, face = 0, ba
 export function faceInfo(club) {
   return headFor(club).userData.face;
 }
+
+/**
+ * A club head for the golfer in the 3D view: the same shapes as the studio renders, as its own copy,
+ * with the club's loft built in and no shaft. Head space as above (metres; x heel → toe, y up with
+ * the sole on y = 0, z towards the target). Returns { group, hosel, sweet }: where the shaft enters
+ * the head and the middle of the face, both in that space.
+ */
+export function clubHead3D(club) {
+  const kind = club?.putter ? 'PT' : club?.id === 'DR' ? 'DR' : club?.id === '3W' ? '3W' : club?.id === 'PW' || club?.id === 'SW' ? 'W' : 'I';
+  const g = kind === 'DR' ? woodHead(true) : kind === '3W' ? woodHead(false) : kind === 'PT' ? putterHead() : ironHead(kind === 'W');
+  const shaft = g.userData.shaft;
+  g.remove(shaft);
+  const L = ((club?.loft ?? 0) * Math.PI) / 180;
+  const S = new THREE.Matrix4().set(1, 0, 0, 0, 0, Math.cos(L), 0, 0, 0, -Math.sin(L), 1, 0, 0, 0, 0, 1);
+  g.matrixAutoUpdate = false;
+  g.matrix.copy(S);
+  const group = new THREE.Group();
+  group.add(g);
+  const fc = g.userData.face;
+  return {
+    group,
+    hosel: shaft.userData.base.clone().applyMatrix4(S),
+    sweet: new THREE.Vector3(fc.x, BALL_R, 0).applyMatrix4(S),
+  };
+}

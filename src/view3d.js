@@ -12,6 +12,7 @@ import { mulberry32, distToPolyline } from './util.js';
 import { dimpleBumpCanvas } from './ballart.js';
 import { buildTerrain, WATER_LEVEL, fbm } from './terrain.js';
 import { shotLanding } from './shot.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const BALL_R = 0.0234; // a real ball: 1.68 in
@@ -215,27 +216,94 @@ function detailTexture() {
 let DETAIL = null;
 
 /** Lambert ground with the grass grain added close to the camera. */
+/**
+ * What grass is where, shared by every ground material: a low-res map of the hole (R = how long the
+ * grass is: 0 green … 1 rough; G = fairway; B = green) plus where the mowing stripes fall, so the
+ * shader can give each surface its own grain and a sheen on the stripes that changes as you look round.
+ */
+const SURF = {
+  uSurf: { value: new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1) },
+  uSurfBox: { value: new THREE.Vector4(0, 0, 1, 1) },
+  uFw: { value: new THREE.Vector2(0, 6) }, // fairway stripes: first band edge (z), band width
+  uGreen: { value: new THREE.Vector3(0, 0, 0) }, // green stripes: centre (x, z), half their extent
+};
+SURF.uSurf.value.needsUpdate = true;
+
+function surfaceTexture(hole, ground) {
+  const S = 2;
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(ground.w * S);
+  c.height = Math.ceil(ground.h * S);
+  const g = c.getContext('2d');
+  g.setTransform(S, 0, 0, S, -ground.x * S, -ground.y * S);
+  g.lineJoin = 'round';
+  g.fillStyle = 'rgb(255,0,0)';
+  g.fillRect(ground.x, ground.y, ground.w, ground.h);
+  for (const fw of hole.fairwayPaths || []) {
+    g.strokeStyle = 'rgb(150,0,0)';
+    g.lineWidth = 5;
+    g.stroke(fw);
+    g.fillStyle = 'rgb(120,255,0)';
+    g.fill(fw);
+  }
+  if (hole.teePath) {
+    g.fillStyle = 'rgb(80,0,0)';
+    g.fill(hole.teePath);
+  }
+  for (const p of [hole.greenPath, ...(hole.targets || []).map((t) => t.path)].filter(Boolean)) {
+    g.strokeStyle = 'rgb(70,0,0)';
+    g.lineWidth = 3.4;
+    g.stroke(p);
+    g.fillStyle = 'rgb(0,0,255)';
+    g.fill(p);
+  }
+  g.fillStyle = 'rgb(30,0,0)';
+  for (const bp of hole.bunkerPaths || []) g.fill(bp);
+  const t = new THREE.CanvasTexture(c);
+  t.minFilter = THREE.LinearFilter;
+  t.generateMipmaps = false;
+  return t;
+}
+
 function groundMaterial(map, opts = {}) {
   DETAIL ??= detailTexture();
   const m = new THREE.MeshLambertMaterial({ map, ...opts });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = { value: DETAIL };
+    Object.assign(sh.uniforms, SURF);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nvarying vec3 vWPos;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nvarying vec3 vWPos;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
         {
+          vec3 surf = texture2D(uSurf, (vWPos.xz - uSurfBox.xy) / uSurfBox.zw).rgb;
+          float len = surf.r; // 0 green … 1 rough
           float camD = distance(vWPos, cameraPosition);
-          float a = texture2D(uDetail, vWPos.xz * 0.55).r;
+          float near = 1.0 - smoothstep(12.0, 70.0, camD);
+          // blades: fine and faint on the green, coarse and strong in the rough
+          float a = texture2D(uDetail, vWPos.xz * mix(1.7, 0.55, len)).r;
           float b = texture2D(uDetail, vWPos.xz * 0.11 + 0.37).r;
           float c = texture2D(uDetail, vWPos.xz * 0.021 + 0.71).r;
-          float near = 1.0 - smoothstep(12.0, 70.0, camD);
-          float grain = mix(1.0, 0.62 + 0.76 * a, near * 0.85) * (0.82 + 0.36 * b) * (0.88 + 0.24 * c);
-          diffuseColor.rgb *= grain;
+          float amp = mix(0.28, 1.15, len);
+          float grain = mix(1.0, 1.0 + (a - 0.5) * 0.76 * amp, near * 0.85);
+          grain *= 1.0 + (b - 0.5) * 0.36 * mix(0.35, 1.0, len);
+          grain *= 0.88 + 0.24 * c;
+          // mowing sheen: grass leaning away looks lighter, towards you darker, so stripes shift as you look round
+          vec3 V = cameraPosition - vWPos;
+          vec2 vd = normalize(V.xz + vec2(1e-4));
+          float fb = mod(floor((vWPos.z - uFw.x) / uFw.y), 2.0) < 0.5 ? 1.0 : -1.0;
+          float sheen = surf.g * fb * vd.x * 0.075;
+          vec2 d = vWPos.xz - uGreen.xy;
+          float y1 = 0.7071 * (d.y - d.x);
+          float y2 = 0.7071 * (d.y + d.x);
+          float g1 = mod(floor((y1 + uGreen.z) / 2.2), 2.0) < 0.5 ? 1.0 : -1.0;
+          float g2 = mod(floor((y2 + uGreen.z) / 2.2), 2.0) < 0.5 ? 1.0 : -1.0;
+          sheen += surf.b * (g1 * dot(vd, vec2(0.7071, 0.7071)) + g2 * dot(vd, vec2(0.7071, -0.7071))) * 0.04;
+          diffuseColor.rgb *= grain * (1.0 + sheen);
         }`
       );
   };
@@ -379,6 +447,12 @@ export class ShotView {
     this.trailPts = [];
 
     this.golfer = new Golfer();
+    {
+      // soft studio reflections for the club's chrome (otherwise metal renders near black)
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.golfer.envMap = pmrem.fromScene(new RoomEnvironment(), 0.02).texture;
+      pmrem.dispose();
+    }
     this.scene.add(this.golfer.root);
 
     this.camPos = new THREE.Vector3();
@@ -452,6 +526,13 @@ export class ShotView {
     const gp = gg.attributes.position;
     for (let i = 0; i < gp.count; i++) gp.setY(i, H(gp.getX(i), gp.getZ(i)));
     gg.computeVertexNormals();
+    SURF.uSurf.value = surfaceTexture(hole, ground);
+    SURF.uSurfBox.value.set(ground.x, ground.y, ground.w, ground.h);
+    SURF.uFw.value.set(hole.bounds.h / 2 - Math.hypot(hole.bounds.w, hole.bounds.h) / 2, 6);
+    if (hole.greenBox) {
+      const gb = hole.greenBox;
+      SURF.uGreen.value.set(gb.x + gb.w / 2, gb.y + gb.h / 2, Math.hypot(gb.w, gb.h) / 2);
+    }
     const gm = new THREE.Mesh(gg, groundMaterial(tex));
     gm.receiveShadow = true;
     this.holeGroup.add(gm);
@@ -708,13 +789,13 @@ export class ShotView {
     punch.renderOrder = 2;
     // Inside of the cup: a white liner ring at the top, then dark soil, then the bottom.
     const liner = new THREE.Mesh(
-      new THREE.CylinderGeometry(CUP_R, CUP_R, 0.03, 40, 1, true),
+      new THREE.CylinderGeometry(CUP_R, CUP_R, 0.035, 40, 1, true),
       new THREE.MeshLambertMaterial({ color: 0xf4f2ea, side: THREE.BackSide, ...inCup })
     );
     liner.position.y = -0.015;
     const wall = new THREE.Mesh(
       new THREE.CylinderGeometry(CUP_R, CUP_R * 0.97, CUP_DEPTH - 0.03, 40, 1, true),
-      new THREE.MeshLambertMaterial({ color: 0x3a2e22, side: THREE.BackSide, ...inCup })
+      new THREE.MeshLambertMaterial({ color: 0x5a4632, side: THREE.BackSide, ...inCup })
     );
     wall.position.y = -0.03 - (CUP_DEPTH - 0.03) / 2;
     const bottom = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 40), new THREE.MeshLambertMaterial({ color: 0x1c1610, ...inCup }));
@@ -735,7 +816,7 @@ export class ShotView {
       return m;
     };
     const rim = flat(CUP_R * 0.9, CUP_R, 0xffffff, 0.95, 0.009);
-    const edge = flat(CUP_R, CUP_R + 0.014, 0x2f4a22, 0.55, 0.008);
+    const edge = flat(CUP_R, CUP_R + 0.005, 0x4a6a34, 0.3, 0.008); // a faint cut edge to the turf
     cup.add(punch, liner, wall, bottom, rim, edge);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 2.6 + CUP_DEPTH, 8), new THREE.MeshStandardMaterial({ color: 0xf5f1e6, roughness: 0.4 }));
     pole.position.set(x, gy + 1.3 - CUP_DEPTH / 2, y);
@@ -1029,15 +1110,6 @@ export class ShotView {
     const pxPerUnit = this.renderer.domElement.clientHeight / (2 * dcam * Math.tan((this.camera.fov * Math.PI) / 360));
     this.ball.scale.setScalar(Math.max(1, (this.mode === 'land' ? 4 : 3) / (2 * BALL_R * pxPerUnit)));
 
-    if (this.cup) {
-      const dc = this.camera.position.distanceTo(this.cup.position);
-      const ppu = this.renderer.domElement.clientHeight / (2 * dc * Math.tan((this.camera.fov * Math.PI) / 360));
-      // From a low camera a far cup is a sliver: size it by how tall it looks, so it's always a clear target
-      // (up to 3×; it shrinks back to its true size as the camera closes in on it).
-      const sinE = Math.max(0.05, (this.camera.position.y - this.cup.position.y) / dc);
-      const sc = Math.min(3, Math.max(1, 2.6 / (CUP_R * ppu * sinE), 5 / (CUP_R * ppu)));
-      this.cup.scale.set(sc, 1, sc);
-    }
 
     // Slope arrows: shown while lining up and rolling a putt.
     if (this.slope) {

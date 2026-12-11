@@ -178,9 +178,10 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft
         spinRpm *= 0.6;
         break;
       case 'Topped':
+        // struck with the bottom edge: it comes off low and slow and skips along the ground
         launch = 1.5;
         spinRpm *= 0.2;
-        f *= 0.8;
+        f *= 0.55;
         break;
       case 'Heavy':
         launch += 1;
