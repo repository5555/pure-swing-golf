@@ -1,6 +1,7 @@
 // The golfer in the 3D shot view.
-// A simple stand-in figure is used until the realistic Mixamo model is added
-// (models/golfer.glb). Either way the pose is driven by the swing state from the pad:
+// A motion-captured Mixamo character (models/golfer.glb, with the putt in golfer_putt.glb) is loaded
+// in the background; a simple stand-in figure shows until it arrives, or if it can't load.
+// Either way the pose is driven by the swing state from the pad:
 //   { stage: 'address' }
 //   { stage: 'back', b }            b = backswing amount (0 address → 1 full → ~1.1 overswing)
 //   { stage: 'down', topB, d }      d = 0 at the top → 1 at impact
@@ -28,12 +29,31 @@ const GRIP = 0.08; // metres of shaft inside the hands
 const HANDS_Z = 0.4; // how far in front of the body the hands hang (m)
 const HANDS_Z_PUTT = 0.32;
 
+// Motion-capture clips: the times (s) of the address, the top of the backswing and the finish.
+// Impact is found per club by sweeping the downswing for the moment the clubhead meets the ball.
+const MODEL_DIR = new URL('../models/', import.meta.url);
+const VER = new URL(import.meta.url).searchParams.get('v');
+const CLIPS = {
+  drive: { file: 'golfer.glb', addr: 0, top: 26 / 30, fin: 54 / 30 },
+  putt: { file: 'golfer_putt.glb', addr: 9 / 30, top: 24 / 30, fin: 51 / 30 },
+};
+const DRACO = 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/';
+/** Time at fraction f (0–1) of the way along a sampled path (by distance the hands travel). */
+const atFrac = (tab, f) => {
+  const { ts, ls } = tab;
+  let i = 1;
+  while (i < ls.length - 1 && ls[i] < f) i++;
+  const k = clamp01((f - ls[i - 1]) / (ls[i] - ls[i - 1] || 1));
+  return ts[i - 1] + (ts[i] - ts[i - 1]) * k;
+};
+
 export class Golfer {
   constructor() {
     this.root = new THREE.Group();
     this.isModel = false;
     this.club = null;
     this.buildStandIn();
+    this.loadModel();
   }
 
   /** Distance (yards) from the golfer's origin to the ball, along the facing direction. */
@@ -62,7 +82,8 @@ export class Golfer {
     this.putter = !!club.putter;
     this.wood = club.id === 'DR' || club.id === '3W';
     this.fit(club);
-    this.buildArms();
+    if (this.m) this.calibrateModel();
+    else this.buildArms();
   }
 
   buildStandIn() {
@@ -194,11 +215,17 @@ export class Golfer {
     this.wrist = new THREE.Group();
     this.wrist.position.copy(hands);
     this.arms.add(this.wrist);
+    this.wrist.add(this.makeClub(ball.clone().sub(hands)));
+  }
+
+  /** The club as a group whose origin is the grip point, in body-space axes. toBall: grip point → ball (m). */
+  makeClub(toBall) {
+    const club = new THREE.Group();
     const art = clubHead3D(this.clubDef);
     // head space (x toe, y up, z to target) → body space (z away from the golfer, y up, x to target)
     const M = new THREE.Matrix4().set(0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1);
-    const contact = ball.clone().add(new THREE.Vector3(-0.023, 0, 0)); // the face just behind the ball
-    const place = new THREE.Matrix4().makeTranslation(contact.x - hands.x, contact.y - hands.y, contact.z - hands.z).multiply(M).multiply(new THREE.Matrix4().makeTranslation(-art.sweet.x, -art.sweet.y, -art.sweet.z));
+    const contact = toBall.clone().add(new THREE.Vector3(-0.023, 0, 0)); // the face just behind the ball
+    const place = new THREE.Matrix4().makeTranslation(contact.x, contact.y, contact.z).multiply(M).multiply(new THREE.Matrix4().makeTranslation(-art.sweet.x, -art.sweet.y, -art.sweet.z));
     art.group.matrixAutoUpdate = false;
     art.group.matrix.copy(place);
     art.group.traverse((o) => {
@@ -212,7 +239,7 @@ export class Golfer {
         m.needsUpdate = true;
       }
     });
-    this.wrist.add(art.group);
+    club.add(art.group);
     const hosel = art.hosel.clone().applyMatrix4(place); // wrist space
     const shaftDir = hosel.clone().normalize();
     const shaftLen = hosel.length();
@@ -224,17 +251,201 @@ export class Golfer {
     shaft.position.copy(gripEnd).add(hosel).multiplyScalar(0.5);
     shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), shaftDir.clone().negate());
     shaft.castShadow = true;
-    this.wrist.add(shaft);
+    club.add(shaft);
     // rubber grip
     const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0115, 0.0095, 0.26, 10), new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.8 }));
     grip.position.copy(shaftDir).multiplyScalar(0.13 - GRIP);
     grip.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), shaftDir.clone().negate());
     grip.castShadow = true;
-    this.wrist.add(grip);
+    club.add(grip);
+    // marks where the clubhead meets the ball, for finding impact in the motion capture
+    const head = new THREE.Object3D();
+    head.position.copy(toBall);
+    club.add(head);
+    club.userData.head = head;
+    return club;
+  }
+
+  // ── Motion-captured model ──
+
+  async loadModel() {
+    try {
+      const [{ GLTFLoader }, { DRACOLoader }] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/DRACOLoader.js')]);
+      const draco = new DRACOLoader().setDecoderPath(DRACO);
+      const loader = new GLTFLoader().setDRACOLoader(draco);
+      const url = (f) => new URL(f + (VER ? `?v=${VER}` : ''), MODEL_DIR).href;
+      const [main, putt] = await Promise.all([loader.loadAsync(url(CLIPS.drive.file)), loader.loadAsync(url(CLIPS.putt.file))]);
+      draco.dispose();
+      this.useModel(main.scene, { drive: main.animations[0], putt: putt.animations[0] });
+    } catch (e) {
+      console.warn('Golfer model not loaded; using the stand-in.', e);
+    }
+  }
+
+  useModel(scene, clips) {
+    const body = new THREE.Group(); // body space in metres, like the stand-in's
+    body.scale.setScalar(YD);
+    const holder = new THREE.Group();
+    holder.rotation.y = Math.PI / 2; // the capture faces -x with the target at +z; turn it to face +z, target +x
+    holder.add(scene);
+    body.add(holder);
+    scene.traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = true;
+      o.frustumCulled = false; // the skinned mesh moves well outside its rest-pose bounds
+      for (const m of [].concat(o.material)) {
+        if (this.envMap) {
+          m.envMap = this.envMap;
+          m.envMapIntensity = 0.6;
+        }
+      }
+    });
+    const bone = (n) => scene.getObjectByName('mixamorig' + n);
+    const mixer = new THREE.AnimationMixer(scene);
+    const acts = {};
+    for (const [k, clip] of Object.entries(clips)) {
+      // two players per clip, so two moments of the same motion can be blended
+      acts[k] = [clip, clip.clone()].map((c) => {
+        const a = mixer.clipAction(c);
+        a.setLoop(THREE.LoopOnce, 1);
+        a.clampWhenFinished = true;
+        a.play();
+        a.setEffectiveTimeScale(0);
+        a.enabled = false;
+        return a;
+      });
+    }
+    this.m = { body, holder, mixer, acts, k: 'drive', keys: {}, lh: bone('LeftHand'), lg: bone('LeftHandMiddle1'), rg: bone('RightHandMiddle1') };
+    this.root.add(body);
+    this.body.visible = false;
+    this.isModel = true;
+    if (this.clubDef) this.calibrateModel();
+    else this.mPose('drive', 0);
+  }
+
+  /** Pose the model at time t of clip k, optionally blended with time t2 of the same clip (weight w2). */
+  mPose(k, t, t2 = 0, w2 = 0) {
+    const m = this.m;
+    for (const [name, pair] of Object.entries(m.acts)) {
+      pair[0].enabled = pair[1].enabled = name === k;
+    }
+    const [a, b] = m.acts[k];
+    a.time = Math.max(0, Math.min(a.getClip().duration, t));
+    a.setEffectiveWeight(1 - w2);
+    b.time = Math.max(0, Math.min(b.getClip().duration, t2));
+    b.setEffectiveWeight(w2);
+    b.enabled = w2 > 0;
+    m.mixer.update(0);
+  }
+
+  /** Fit the club to the model's hands at address, place the ball, and map out the swing. */
+  calibrateModel() {
+    const m = this.m;
+    const k = this.putter ? 'putt' : 'drive';
+    const K = CLIPS[k];
+    m.k = k;
+    if (m.club) m.club.removeFromParent();
+    m.holder.position.set(0, 0, 0);
+    this.mPose(k, K.addr);
+    const local = (o) => {
+      this.root.updateMatrixWorld(true);
+      return m.body.worldToLocal(o.getWorldPosition(new THREE.Vector3()));
+    };
+    const grip = () => local(m.lg).add(local(m.rg)).multiplyScalar(0.5);
+    let g = grip();
+    m.holder.position.x = -g.x; // hands (and so the ball) on the golfer's centre line
+    g = grip();
+    // the shaft runs from the hands down and out to the ball on the ground
+    const spec = CLUB_SPECS[this.clubDef?.id] || CLUB_SPECS['7I'];
+    const shaft = spec.len * 0.0254 - GRIP;
+    const ballY = 0.02;
+    const dy = g.y - ballY;
+    const out = Math.sqrt(Math.max(0.01, shaft * shaft - dy * dy));
+    this.handsPos = g.clone();
+    this.ballPos = new THREE.Vector3(g.x, ballY, g.z + out);
+    this.ballZ = this.ballPos.z;
+    const club = this.makeClub(this.ballPos.clone().sub(g));
+    club.position.copy(g);
+    m.body.add(club);
+    this.root.updateMatrixWorld(true);
+    m.lh.attach(club); // the club now moves with the lead hand
+    m.club = club;
+    // impact: the moment in the downswing the clubhead is nearest the ball
+    let best = Infinity;
+    let imp = K.top;
+    for (let t = K.top; t <= K.fin; t += 1 / 120) {
+      this.mPose(k, t);
+      const d = local(club.userData.head).distanceTo(this.ballPos);
+      if (d < best) {
+        best = d;
+        imp = t;
+      }
+    }
+    // how far the hands have travelled, so the pad's backswing amount maps onto the motion evenly
+    const path = (t0, t1) => {
+      const ts = [];
+      const ls = [];
+      let L = 0;
+      let prev = null;
+      for (let i = 0; i <= 40; i++) {
+        const t = t0 + ((t1 - t0) * i) / 40;
+        this.mPose(k, t);
+        const p = local(m.lh);
+        if (prev) L += p.distanceTo(prev);
+        prev = p;
+        ts.push(t);
+        ls.push(L);
+      }
+      return { ts, ls: ls.map((l) => l / (L || 1)) };
+    };
+    m.keys[k] = { ...K, imp, miss: best, back: path(K.addr, K.top), down: path(K.top, imp) };
+    // The captured hands at impact aren't exactly where they were at address, so the head would pass a
+    // few cm from the ball. Find the small turn of the club in the hands that puts it on the ball, and
+    // blend that in through impact only.
+    this.mPose(k, imp);
+    this.root.updateMatrixWorld(true);
+    const inv = m.lh.matrixWorld.clone().invert();
+    const a = club.userData.head.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv).sub(club.position).normalize();
+    const b = m.body.localToWorld(this.ballPos.clone()).applyMatrix4(inv).sub(club.position).normalize();
+    m.fix = new THREE.Quaternion().setFromUnitVectors(a, b);
+    m.q0 = club.quaternion.clone();
+    m.qTmp = new THREE.Quaternion();
+    this.mPose(k, K.addr);
+  }
+
+  /** Drive the motion capture from the swing state. */
+  poseModel(sw) {
+    const m = this.m;
+    const k = m.k;
+    const K = m.keys[k];
+    if (!K) return;
+    const tBack = (b) => atFrac(K.back, clamp01(b));
+    // how much of the impact correction to apply (see calibrateModel)
+    const fixW = sw.stage === 'down' ? smooth(clamp01((sw.d - 0.4) / 0.6)) : sw.stage === 'through' ? 1 - smooth(clamp01(sw.t / 0.15)) : 0;
+    m.club.quaternion.multiplyQuaternions(m.qTmp.identity().slerp(m.fix, fixW), m.q0);
+    if (sw.stage === 'back') {
+      this.mPose(k, tBack(sw.b));
+    } else if (sw.stage === 'down') {
+      // A shorter backswing joins the real downswing further along it; the first part of the
+      // downswing blends out of the backswing pose so nothing jumps.
+      const top = clamp01(sw.topB ?? 1);
+      const s0 = 1 - top;
+      const tDown = atFrac(K.down, s0 + (1 - s0) * sw.d);
+      const w = smooth(clamp01(sw.d / 0.35));
+      this.mPose(k, tDown, tBack(top), 1 - w);
+    } else if (sw.stage === 'through') {
+      const dur = this.putter ? 0.5 : Math.max(0.45, Math.min(1.0, 0.75 * Math.sqrt((sw.tD || 0.25) / 0.25)));
+      const f = 1 - Math.pow(1 - clamp01(sw.t / dur), 2.2);
+      const reach = Math.min(1, (sw.topB ?? 1) * 1.1);
+      this.mPose(k, K.imp + (K.fin - K.imp) * f * (0.35 + 0.65 * reach));
+    } else {
+      this.mPose(k, K.addr);
+    }
   }
 
   /** Apply a swing state to the stand-in. */
   pose(sw) {
+    if (this.m) return this.poseModel(sw);
     let arm = 0; // radians around the swing plane (+ = away from target)
     let turn = 0; // upper-body rotation (+ = turned away from target)
     let hinge = 0; // wrist cock: the club's extra angle to the arms (+ = set back)
