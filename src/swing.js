@@ -502,13 +502,15 @@ export class SwingPad {
 
     // The swing arc: back and inside, square at the ball, inside again after it.
     ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(243,236,219,0.06)';
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 3;
+    ctx.strokeStyle = 'rgba(243,236,219,0.1)';
     ctx.lineWidth = 2 * g.br;
     ctx.beginPath();
     for (let y = 6; y <= h - 6; y += 4) (y === 6 ? ctx.moveTo : ctx.lineTo).call(ctx, g.arcX(y), y);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(243,236,219,0.2)';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(243,236,219,0.45)';
+    ctx.lineWidth = 1.2;
     ctx.setLineDash([3, 6]);
     ctx.beginPath();
     for (let y = 6; y <= h - 6; y += 4) (y === 6 ? ctx.moveTo : ctx.lineTo).call(ctx, g.arcX(y), y);
@@ -516,8 +518,10 @@ export class SwingPad {
     ctx.setLineDash([]);
 
     // Shape hints in the top corners
-    ctx.font = '600 10.5px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.fillStyle = 'rgba(243,236,219,0.42)';
+    ctx.font = '700 12.5px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillStyle = 'rgba(243,236,219,0.92)';
+    ctx.shadowColor = 'rgba(0,0,0,0.75)';
+    ctx.shadowBlur = 4;
     ctx.textBaseline = 'top';
     if (this.isPutter) {
       ctx.textAlign = 'center';
@@ -531,12 +535,12 @@ export class SwingPad {
 
     // Power ticks with distances for the selected club
     const ticks = this.ticks();
-    ctx.font = '700 13.5px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.font = '800 16px system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.textBaseline = 'middle';
     for (const tk of ticks) {
       const y = g.ballY + g.lmax * tk.p;
       const full = tk.p === 1;
-      ctx.strokeStyle = full ? 'rgba(226,180,86,0.75)' : 'rgba(243,236,219,0.22)';
+      ctx.strokeStyle = full ? 'rgba(226,180,86,0.95)' : 'rgba(243,236,219,0.6)';
       ctx.lineWidth = full ? 1.5 : 1;
       const half = full ? w * 0.27 : w * 0.14;
       const ax = g.arcX(y);
@@ -544,7 +548,7 @@ export class SwingPad {
       ctx.moveTo(ax - half, y);
       ctx.lineTo(ax + half, y);
       ctx.stroke();
-      ctx.fillStyle = full ? 'rgba(226,180,86,0.95)' : 'rgba(243,236,219,0.7)';
+      ctx.fillStyle = full ? '#f2c14e' : '#fbf6ea';
       ctx.textAlign = 'left';
       ctx.fillText(tk.label, Math.min(ax + half + 4, w - ctx.measureText(tk.label).width - 4), y);
     }
@@ -552,10 +556,12 @@ export class SwingPad {
       const y100 = g.ballY + g.lmax;
       const grd = ctx.createLinearGradient(0, y100, 0, h);
       grd.addColorStop(0, 'rgba(255,110,90,0.0)');
-      grd.addColorStop(1, 'rgba(255,110,90,0.22)');
+      grd.addColorStop(1, 'rgba(255,110,90,0.18)');
       ctx.fillStyle = grd;
+      ctx.shadowBlur = 0;
       ctx.fillRect(0, y100, w, h - y100);
     }
+    ctx.shadowBlur = 0;
 
     // Stroke trace (live or last swing)
     const samples = active ? this.samples : this.trace?.samples;

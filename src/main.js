@@ -52,6 +52,7 @@ const G = {
 function setView(v) {
   if (G.view === v) return;
   G.view = v;
+  document.body.classList.toggle('view-map', v === 'map');
   G.viewChangedAt = performance.now();
   document.body.classList.toggle('mode-3d', v === '3d');
   $('mapBtn').classList.toggle('on', v === 'map' && G.state === 'aim');
@@ -1380,9 +1381,19 @@ document.addEventListener('pointerdown', (e) => {
 const goFullscreen = () => {
   const el = document.documentElement;
   if (document.fullscreenElement || !el.requestFullscreen || !matchMedia('(pointer: coarse)').matches) return;
+  if (window.matchMedia('(display-mode: fullscreen)').matches) return; // opened from the home screen
   el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
 };
-for (const id of ['startBtn', 'rangeBtn', 'resumeBtn']) $(id).addEventListener('click', goFullscreen);
+// Full screen goes when the phone's Back is pressed: a button brings it back, and so does the
+// next tap on Next Shot or Next Hole.
+const fsOK = () => !!(document.fullscreenEnabled && document.documentElement.requestFullscreen) && matchMedia('(pointer: coarse)').matches;
+for (const id of ['startBtn', 'rangeBtn', 'resumeBtn', 'repNext', 'doneNext', 'fsBtn']) $(id).addEventListener('click', goFullscreen);
+const syncFs = () => $('fsBtn').classList.toggle('hidden', !fsOK() || !!document.fullscreenElement);
+document.addEventListener('fullscreenchange', () => {
+  syncFs();
+  setTimeout(layoutView, 120); // the screen changed size
+});
+syncFs();
 $('resumeBtn').addEventListener('click', () => $('title').classList.add('hidden'));
 // While the title is up: hide the HUD and let the camera drift around the golfer on the tee.
 const syncTitle = () => {

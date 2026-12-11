@@ -500,7 +500,8 @@ export class ShotView {
       }
       else this.camera.setViewOffset(w, h, -w * 0.2, 0, w, h);
     } else if (w < 700 && pad) {
-      const visibleCentre = pad.getBoundingClientRect().left / 2;
+      // (the pad is see-through, so the picture can run a little behind it: this keeps the whole golfer in view)
+      const visibleCentre = pad.getBoundingClientRect().left * 0.68;
       this.camera.setViewOffset(w, h, w / 2 - visibleCentre, 0, w, h);
     } else {
       this.camera.clearViewOffset();
