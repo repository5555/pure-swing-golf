@@ -20,26 +20,26 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./src/audio.js": "./src/audio.js?v=mxknkzei",
-        "./src/ballart.js": "./src/ballart.js?v=mxknkzei",
-        "./src/clubart.js": "./src/clubart.js?v=mxknkzei",
-        "./src/course.js": "./src/course.js?v=mxknkzei",
-        "./src/effects.js": "./src/effects.js?v=mxknkzei",
-        "./src/eztree.js": "./src/eztree.js?v=mxknkzei",
-        "./src/golfer.js": "./src/golfer.js?v=mxknkzei",
-        "./src/grass.js": "./src/grass.js?v=mxknkzei",
-        "./src/hud.js": "./src/hud.js?v=mxknkzei",
-        "./src/main.js": "./src/main.js?v=mxknkzei",
-        "./src/physics.js": "./src/physics.js?v=mxknkzei",
-        "./src/render.js": "./src/render.js?v=mxknkzei",
-        "./src/shot.js": "./src/shot.js?v=mxknkzei",
-        "./src/skies.js": "./src/skies.js?v=mxknkzei",
-        "./src/swing.js": "./src/swing.js?v=mxknkzei",
-        "./src/terrain.js": "./src/terrain.js?v=mxknkzei",
-        "./src/trees.js": "./src/trees.js?v=mxknkzei",
-        "./src/tutorial.js": "./src/tutorial.js?v=mxknkzei",
-        "./src/util.js": "./src/util.js?v=mxknkzei",
-        "./src/view3d.js": "./src/view3d.js?v=mxknkzei"
+        "./src/audio.js": "./src/audio.js?v=mxksikam",
+        "./src/ballart.js": "./src/ballart.js?v=mxksikam",
+        "./src/clubart.js": "./src/clubart.js?v=mxksikam",
+        "./src/course.js": "./src/course.js?v=mxksikam",
+        "./src/effects.js": "./src/effects.js?v=mxksikam",
+        "./src/eztree.js": "./src/eztree.js?v=mxksikam",
+        "./src/golfer.js": "./src/golfer.js?v=mxksikam",
+        "./src/grass.js": "./src/grass.js?v=mxksikam",
+        "./src/hud.js": "./src/hud.js?v=mxksikam",
+        "./src/main.js": "./src/main.js?v=mxksikam",
+        "./src/physics.js": "./src/physics.js?v=mxksikam",
+        "./src/render.js": "./src/render.js?v=mxksikam",
+        "./src/shot.js": "./src/shot.js?v=mxksikam",
+        "./src/skies.js": "./src/skies.js?v=mxksikam",
+        "./src/swing.js": "./src/swing.js?v=mxksikam",
+        "./src/terrain.js": "./src/terrain.js?v=mxksikam",
+        "./src/trees.js": "./src/trees.js?v=mxksikam",
+        "./src/tutorial.js": "./src/tutorial.js?v=mxksikam",
+        "./src/util.js": "./src/util.js?v=mxksikam",
+        "./src/view3d.js": "./src/view3d.js?v=mxksikam"
       }
     }
   </script>
@@ -254,6 +254,10 @@
     #readBtn svg { width: 19px; height: 19px; }
     #readBtn.on { background: var(--flag); color: var(--ink); border-color: var(--flag); }
     #readBtn.hidden { display: none; }
+    #pinBtn { display: flex; align-items: center; justify-content: center; gap: 7px; align-self: flex-start; padding: 10px 14px; font: 700 15px/1 var(--cond); letter-spacing: 0.03em; }
+    #pinBtn svg { width: 19px; height: 19px; }
+    #pinBtn.on { background: var(--flag); color: var(--ink); border-color: var(--flag); }
+    #pinBtn.hidden { display: none; }
     body.reading #spinCtl, body.reading #club, body.reading #lieToast { visibility: hidden; }
     @media (max-height: 720px) { #topRight { flex-direction: row; align-items: flex-start; } }
     #menuBtn[aria-expanded="true"] { background: var(--flag); border-color: var(--flag); }
@@ -647,6 +651,7 @@
   <div id="bottomLeft" class="hud">
     <div id="lieToast" class="card" aria-live="polite"><label>Lie</label><b id="lieToastName"></b><small id="lieToastCost"></small><small id="lieToastSlope"></small></div>
     <button id="readBtn" class="card hidden" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Read Green</span></button>
+    <button id="pinBtn" class="card hidden" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22V3"/><path d="M6 4h11l-3 3.5 3 3.5H6"/></svg><span>Pull Pin</span></button>
     <div id="spinCtl" class="card">
       <div id="lieWrap">
         <canvas id="lieBack" class="lieArt"></canvas>
@@ -747,6 +752,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=mxknkzei"></script>
+  <script type="module" src="src/main.js?v=mxksikam"></script>
 </body>
 </html>

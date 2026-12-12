@@ -5,7 +5,7 @@ import { CLUBS, flightName, createShot, advance, shotLanding, prepareClubs, expe
 import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { clamp, lerp, dist, fwd, right, headingTo, rad } from './util.js';
-import { ShotView, CUP_DEPTH } from './view3d.js';
+import { ShotView, CUP_DEPTH, CUP_R } from './view3d.js';
 import { buildTerrain } from './terrain.js';
 import { Tutorial } from './tutorial.js';
 import { golfBallURL } from './ballart.js';
@@ -120,6 +120,7 @@ function loadHole(hole, maxWind) {
   G.sink = 1;
   G.cupDrop = 0;
   G.overview = false;
+  setPin(false); // each hole starts with the flagstick in
   const mph = Math.round(Math.random() * maxWind);
   const angle = Math.random() * Math.PI * 2;
   const f = fwd(angle);
@@ -300,31 +301,65 @@ function takeShot(r) {
   G.cam = { ...G.camTarget, x: G.ball.x, y: G.ball.y };
 }
 
-/** Ball drops into the cup: slides to the middle, falls, a little rattle on the bottom. */
-function dropInCup(dt) {
-  const from = G.cupFrom;
-  if (!from) return;
-  G.cupT += dt;
-  // Ends up resting against the far side of the cup, beside the flagstick.
+/**
+ * The ball drops into the cup the way a real one does: it carries on over the lip at the speed it
+ * arrived, falls as soon as its centre is past the edge, and stops against the flagstick (if it's in
+ * and in the way) or the far wall, then drops to the bottom with a little rattle.
+ * c = { from, at, speed (yd/s), pinIn, t }; sets G.ball and G.cupDrop.
+ */
+const PIN_R = 0.0105; // the flagstick's radius in the cup (¾ in across)
+const BALL_RAD = 0.0234;
+function cupPath(at, from, pinIn) {
   const p0 = G.hole.pin;
-  const dd = Math.max(1e-6, dist(from.x, from.y, p0.x, p0.y));
-  const pin = { x: p0.x + ((p0.x - from.x) / dd) * 0.04, y: p0.y + ((p0.y - from.y) / dd) * 0.04 };
-  const k = clamp(G.cupT / 0.12, 0, 1);
-  const e = 1 - (1 - k) * (1 - k);
-  G.ball.x = lerp(from.x, pin.x, e);
-  G.ball.y = lerp(from.y, pin.y, e);
+  let dx = at.x - from.x;
+  let dy = at.y - from.y;
+  let d = Math.hypot(dx, dy);
+  if (d < 1e-5) {
+    dx = p0.x - at.x;
+    dy = p0.y - at.y;
+    d = Math.hypot(dx, dy) || 1;
+  }
+  dx /= d;
+  dy /= d;
+  const ax = p0.x - at.x;
+  const ay = p0.y - at.y;
+  const along = ax * dx + ay * dy; // how far along its line the ball passes closest to the middle
+  const lat = Math.abs(ax * dy - ay * dx); // and how far off the middle it passes
+  const reach = (r) => (lat < r ? along + Math.sqrt(r * r - lat * lat) : along);
+  const meet = (r) => (lat < r ? along - Math.sqrt(r * r - lat * lat) : null);
+  const wall = CUP_R - BALL_RAD - 0.001;
+  const pinHit = pinIn ? meet(PIN_R + BALL_RAD) : null;
+  // (dropped in from the air right on the stick: it ends up beside it)
+  const stop = pinHit ?? Math.max(0, reach(wall));
+  const fall = Math.max(0, Math.min(stop, meet(CUP_R - BALL_RAD * 0.5) ?? along));
+  return { dx, dy, stop, fall };
+}
+function dropInCup(dt, c = G.cup) {
+  if (!c) return;
+  c.path ??= cupPath(c.at, c.from, c.pinIn);
+  const { dx, dy, stop, fall } = c.path;
+  c.t += dt;
+  const v = clamp(c.speed, 0.25, 1.6);
+  // along the line: up to the pin or the wall, then knocked back a few millimetres
+  const tc = stop / v;
+  const sAlong = c.t < tc ? v * c.t : stop - 0.004 * (1 - Math.exp(-(c.t - tc) * 22));
+  G.ball.x = c.at.x + dx * sAlong;
+  G.ball.y = c.at.y + dy * sAlong;
+  // down: free fall from the moment its centre clears the edge, a small bounce off the bottom
   const g = 10.7; // yd/s²
   const D = CUP_DEPTH;
   const tf = Math.sqrt((2 * D) / g);
-  const td = G.cupT - 0.04;
+  const td = c.t - fall / v;
   if (td <= 0) G.cupDrop = 0;
   else if (td < tf) G.cupDrop = -0.5 * g * td * td;
   else {
-    const h = 0.012;
-    const v0 = Math.sqrt(2 * g * h);
+    const v0 = Math.sqrt(2 * g * 0.01);
     const tb = td - tf;
     G.cupDrop = tb < (2 * v0) / g ? -D + v0 * tb - 0.5 * g * tb * tb : -D;
   }
+}
+function startCupDrop() {
+  return { from: G.prevBall || { x: G.ball.x, y: G.ball.y }, at: { x: G.ball.x, y: G.ball.y }, speed: G.ballSpeed ?? 0.6, pinIn: !G.pinOut, t: 0 };
 }
 
 /** The swing missed the ball: it counts (like real golf), but the ball doesn't move. */
@@ -380,8 +415,7 @@ function onShotEvent(ev, now) {
       G.state = 'holed';
       G.followBall = false;
       G.timer = 1.8;
-      G.cupFrom = G.prevBall || { x: G.ball.x, y: G.ball.y };
-      G.cupT = 0;
+      G.cup = startCupDrop();
       const name = hud.scoreName(G.strokes, G.hole.par);
       if (G.strokes <= G.hole.par - 1) setTimeout(sfx.chime, 250);
       hud.toast(name, G.strokes < G.hole.par ? 'good' : '', 2200);
@@ -543,6 +577,7 @@ function beginReplayPass() {
   R.shot = { ...o, t: 0, idx: 0, evIdx: 0, phase: d.phase0, x: o.sim.x[0], y: o.sim.y[0], z: o.sim.z[0], lastEvent: null };
   R.struck = false;
   R.after = 0;
+  R.cup = null;
   if (R.pass === 2) R.t = 0;
   G.state = 'moving';
   G.shot = R.shot;
@@ -573,7 +608,9 @@ function updateReplay(dt) {
   G.ball.x = s.x;
   G.ball.y = s.y;
   G.ball.z = s.z;
+  G.ballSpeed = dt > 0 && G.prevBall ? dist(G.prevBall.x, G.prevBall.y, G.ball.x, G.ball.y) / dt : 0;
   if (ev) replayEvent(ev, s);
+  if (R.cup && ev !== 'holed') dropInCup(dt, R.cup);
   const groundSpeed = G.ball.z < 0.01 && dt > 0 && G.prevBall ? dist(G.prevBall.x, G.prevBall.y, G.ball.x, G.ball.y) / dt : 0;
   G.prevBall = { x: G.ball.x, y: G.ball.y };
   sfx.rolling(s.phase === 'done' ? 0 : groundSpeed * 0.9144, surfaceAt(G.hole, G.ball.x, G.ball.y));
@@ -600,7 +637,10 @@ function replayEvent(ev, s) {
     shotView.waterFx(s.sim);
   } else if (ev === 'tree') sfx.tree();
   else if (ev === 'lip') sfx.lip();
-  else if (ev === 'holed') sfx.cup();
+  else if (ev === 'holed') {
+    sfx.cup();
+    G.replay.cup = startCupDrop();
+  }
 }
 function endReplay() {
   const R = G.replay;
@@ -692,11 +732,22 @@ function setReading(on) {
   $('readBtn').querySelector('span').textContent = on ? 'Done' : 'Read Green';
 }
 $('readBtn').addEventListener('click', () => setReading(!G.reading));
+// Flagstick in or out (for putts and chips from close by). Only the look changes: like the real rules,
+// you can hole out either way.
+function setPin(out) {
+  G.pinOut = out;
+  $('pinBtn').classList.toggle('on', out);
+  $('pinBtn').setAttribute('aria-pressed', String(out));
+  $('pinBtn').querySelector('span').textContent = out ? 'Replace Pin' : 'Pull Pin';
+}
+$('pinBtn').addEventListener('click', () => setPin(!G.pinOut));
 $('pad').addEventListener('pointerdown', () => setReading(false));
 /** Buttons that come and go: read the green (lining up a putt), replay (until the next swing). */
 function updateButtons() {
   const putting = G.state === 'aim' && G.club?.putter && G.mode !== 'range' && !G.replay && G.view === '3d';
   $('readBtn').classList.toggle('hidden', !putting);
+  const nearPin = G.state === 'aim' && G.mode !== 'range' && !G.replay && G.view === '3d' && G.hole && (G.club?.putter || dist(G.ball.x, G.ball.y, G.hole.pin.x, G.hole.pin.y) < 25);
+  $('pinBtn').classList.toggle('hidden', !nearPin);
   if (!putting && G.reading) setReading(false);
   $('replayTop').classList.toggle('hidden', !(G.replayData && !G.replay && (G.state === 'aim' || G.state === 'settle')));
   // face the target again: shown once you've turned away from where the game lined you up
@@ -963,6 +1014,7 @@ function update(dt, now) {
     G.ball.x = G.shot.x;
     G.ball.y = G.shot.y;
     G.ball.z = G.shot.z;
+    G.ballSpeed = dt > 0 ? dist(px, py, G.ball.x, G.ball.y) / (dt * rate) : 0;
     if (G.shot.phase === 'flight') {
       const last = G.trail[G.trail.length - 1];
       if (dist(last.x, last.y, G.ball.x, G.ball.y) > 0.8) G.trail.push({ x: G.ball.x, y: G.ball.y });

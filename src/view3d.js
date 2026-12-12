@@ -20,8 +20,8 @@ import { GrassField } from './grass.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const BALL_R = 0.0234; // a real ball: 1.68 in
-export const CUP_R = 0.085; // a little bigger than a real 4¼ in cup (the physics uses the same size)
-export const CUP_DEPTH = 0.15; // a touch deeper than a real 4 in cup, so it reads as a hole
+export const CUP_R = 0.059; // a regulation cup: 4¼ in across (the physics uses the same size)
+export const CUP_DEPTH = 0.14; // 4 in liner set 1 in below the surface: 5 in down to the bottom
 
 // Lets the cup show through the ground: the opening marks the stencil buffer wherever it can be
 // seen, and the cup's inside (and a ball lying in it) are drawn only there, on top of the grass.
@@ -37,9 +37,25 @@ const holePunchMat = new THREE.MeshBasicMaterial({
   stencilFunc: THREE.AlwaysStencilFunc,
   stencilZPass: THREE.ReplaceStencilOp,
 });
+// Then, only inside that opening, the depth is pushed back to the far distance, so whatever is down in
+// the cup (its walls, the flagstick, a ball dropping in) is drawn with true depth: hidden by the turf
+// everywhere else, and in front of or behind each other as they really are.
+const cupDepthReset = new THREE.ShaderMaterial({
+  vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * 0.999999; }',
+  fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }',
+  colorWrite: false,
+  depthWrite: true,
+  depthFunc: THREE.AlwaysDepth,
+  stencilWrite: true,
+  stencilRef: 1,
+  stencilFunc: THREE.EqualStencilFunc,
+  stencilFail: THREE.KeepStencilOp,
+  stencilZFail: THREE.KeepStencilOp,
+  stencilZPass: THREE.KeepStencilOp,
+});
 const inCup = {
-  depthTest: false,
-  depthWrite: false,
+  depthTest: true,
+  depthWrite: true,
   stencilWrite: true,
   stencilRef: 1,
   stencilFunc: THREE.EqualStencilFunc,
@@ -469,7 +485,34 @@ function surfaceTexture(hole, ground) {
   return t;
 }
 
-function groundMaterial(map, opts = {}) {
+/**
+ * The height of a ground mesh made from a PlaneGeometry (x0, z0 its corner, w × h yards in nx × nz
+ * squares), read off the very triangles it's drawn with, so the ball sits exactly on what you see.
+ */
+function gridSurface(x0, z0, w, h, nx, nz, pos) {
+  const cx = w / nx;
+  const cz = h / nz;
+  return (x, z) => {
+    const fx = (x - x0) / cx;
+    const fz = (z - z0) / cz;
+    if (fx < 0 || fz < 0 || fx >= nx || fz >= nz) return null;
+    const ix = Math.floor(fx);
+    const iz = Math.floor(fz);
+    const u = fx - ix;
+    const v = fz - iz;
+    const at = (i, j) => pos.getY(i + j * (nx + 1));
+    // each square is two triangles split from (ix, iz+1) to (ix+1, iz)
+    if (u + v <= 1) {
+      const a = at(ix, iz);
+      return a + (at(ix + 1, iz) - a) * u + (at(ix, iz + 1) - a) * v;
+    }
+    const c = at(ix + 1, iz + 1);
+    return c + (at(ix, iz + 1) - c) * (1 - u) + (at(ix + 1, iz) - c) * (1 - v);
+  };
+}
+
+const NO_CUT = { value: new THREE.Vector4(1e9, 1e9, -1e9, -1e9) };
+function groundMaterial(map, opts = {}, cut = NO_CUT) {
   DETAIL ??= detailTexture();
   PHOTO.uGrassPh.value ??= DETAIL;
   PHOTO.uSandPh.value ??= DETAIL;
@@ -478,10 +521,14 @@ function groundMaterial(map, opts = {}) {
   const m = new THREE.MeshLambertMaterial({ map, ...opts });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = { value: DETAIL };
+    sh.uniforms.uCut = cut;
     Object.assign(sh.uniforms, SURF, PHOTO);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nuniform vec4 uCut;')
+      // under the middle of the detailed patch round the ball the coarse ground is sunk out of sight, so
+      // it can't poke up through the patch in a hollow and the ball sits on the one surface you see
+      // (moving vertices, not discarding pixels, keeps the GPU's early depth test working)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;\nif (vWPos.x > uCut.x && vWPos.x < uCut.z && vWPos.z > uCut.y && vWPos.z < uCut.w) transformed.y -= 0.6;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform vec2 uSat;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nuniform sampler2D uLawn;\nuniform sampler2D uLawnN;\nuniform sampler2D uRough;\nuniform sampler2D uRoughN;\nuniform vec4 uPh2;\nuniform vec4 uPh3;\nuniform float uPhDark;\nvarying vec3 vWPos;\nvec2 gPl;\nvec2 gPr;\nvec2 gPl1;\nvec2 gPr1;\nfloat gW0;\nfloat gW1;\nfloat gRoughW;\nfloat gBump;')
       .replace(
@@ -735,9 +782,36 @@ export class ShotView {
       new THREE.SphereGeometry(BALL_R, 48, 32),
       new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.32, bumpMap: bump, bumpScale: 3 })
     );
-    this.ball.castShadow = true;
+    this.ball.castShadow = false; // (the sun's shadow map is far too coarse for a ball: it gets its own)
     this.ball.renderOrder = 5;
     this.scene.add(this.ball);
+    // The ball's shadow: soft and dark right under it at rest, sliding off away from the sun and fading
+    // as it climbs.
+    {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, 'rgba(0,0,0,0.85)');
+      gr.addColorStop(0.35, 'rgba(0,0,0,0.6)');
+      gr.addColorStop(0.7, 'rgba(0,0,0,0.18)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 64, 64);
+      const t = new THREE.CanvasTexture(c);
+      this.ballShadow = new THREE.Mesh(
+        new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, toneMapped: false })
+      );
+      this.ballShadow.renderOrder = 4.5;
+      this.ballShadow.rotation.order = 'YXZ';
+      this.ballShadow.rotation.y = Math.atan2(SUN_DIR.x, SUN_DIR.z); // stretched along the sun's line
+      this.scene.add(this.ballShadow);
+      // and right where it touches the turf, a small dark contact shadow (no light gets in under a ball)
+      this.ballContact = new THREE.Mesh(this.ballShadow.geometry, this.ballShadow.material.clone());
+      this.ballContact.renderOrder = 4.6;
+      this.scene.add(this.ballContact);
+    }
     this.tee = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.003, 0.03, 8), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }));
     this.scene.add(this.tee);
 
@@ -758,6 +832,9 @@ export class ShotView {
       pmrem.dispose();
     }
     this.scene.add(this.golfer.root);
+    // the cover's soft sheen: the same studio light the club reflects
+    this.ball.material.envMap = this.golfer.envMap;
+    this.ball.material.envMapIntensity = 0.45;
 
     this.camPos = new THREE.Vector3();
     this.camLook = new THREE.Vector3();
@@ -827,7 +904,9 @@ export class ShotView {
     const tex = new THREE.CanvasTexture(img);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-    const gg = new THREE.PlaneGeometry(ground.w, ground.h, Math.round(ground.w / 2), Math.round(ground.h / 2));
+    const gnx = Math.round(ground.w / 2);
+    const gnz = Math.round(ground.h / 2);
+    const gg = new THREE.PlaneGeometry(ground.w, ground.h, gnx, gnz);
     gg.rotateX(-Math.PI / 2);
     gg.translate(ground.x + ground.w / 2, 0, ground.y + ground.h / 2);
     const gp = gg.attributes.position;
@@ -840,7 +919,10 @@ export class ShotView {
       const gb = hole.greenBox;
       SURF.uGreen.value.set(gb.x + gb.w / 2, gb.y + gb.h / 2, Math.hypot(gb.w, gb.h) / 2);
     }
-    const gm = new THREE.Mesh(gg, groundMaterial(tex));
+    this.groundSurf = gridSurface(ground.x, ground.y, ground.w, ground.h, gnx, gnz, gp);
+    this.patchSurf = null;
+    this.patchCut = { value: NO_CUT.value.clone() };
+    const gm = new THREE.Mesh(gg, groundMaterial(tex, {}, this.patchCut));
     gm.receiveShadow = true;
     this.holeGroup.add(gm);
     this.buildHills(hole, ground);
@@ -866,6 +948,7 @@ export class ShotView {
     this.buildTrees(hole);
     this.buildRidges(hole);
     this.buildFlag(hole);
+    this.seatCup();
     this.buildSlope(hole);
   }
 
@@ -1293,6 +1376,11 @@ export class ShotView {
     punch.rotation.x = -Math.PI / 2;
     punch.position.y = 0.007;
     punch.renderOrder = 2;
+    const reset = new THREE.Mesh(punch.geometry, cupDepthReset);
+    reset.rotation.x = -Math.PI / 2;
+    reset.position.y = 0.007;
+    reset.renderOrder = 2.5;
+    reset.frustumCulled = false;
     // Inside of the cup: a band of soil just under the turf, then the white plastic liner going
     // down into shadow (shaded darker towards the bottom), then the bottom.
     const shadeDown = (geo, top, bot) => {
@@ -1308,7 +1396,7 @@ export class ShotView {
       geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       return geo;
     };
-    const SOIL = 0.022;
+    const SOIL = 0.028; // the liner's top sits an inch down: that inch is cut soil and roots
     const soil = new THREE.Mesh(
       shadeDown(new THREE.CylinderGeometry(CUP_R, CUP_R, SOIL, 40, 2, true), 0.95, 0.8),
       new THREE.MeshBasicMaterial({ color: 0x4a3a28, vertexColors: true, side: THREE.BackSide, toneMapped: false, ...inCup })
@@ -1316,11 +1404,12 @@ export class ShotView {
     soil.position.y = -SOIL / 2;
     const linerH = CUP_DEPTH - SOIL;
     const liner = new THREE.Mesh(
-      shadeDown(new THREE.CylinderGeometry(CUP_R * 0.985, CUP_R * 0.985, linerH, 40, 16, true), 0.9, 0.05),
+      shadeDown(new THREE.CylinderGeometry(CUP_R * 0.985, CUP_R * 0.985, linerH, 40, 16, true), 0.9, 0.16),
       new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, side: THREE.BackSide, toneMapped: false, ...inCup })
     );
     liner.position.y = -SOIL - linerH / 2;
-    const bottom = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 40), new THREE.MeshBasicMaterial({ color: 0x0c0b0a, toneMapped: false, ...inCup }));
+    // the bottom: the liner's base in the cup's own shadow, a dark grey, not a black void
+    const bottom = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 40), new THREE.MeshBasicMaterial({ color: 0x2c2a27, toneMapped: false, ...inCup }));
     bottom.rotation.x = -Math.PI / 2;
     bottom.position.y = -CUP_DEPTH;
     bottom.renderOrder = 3;
@@ -1334,7 +1423,7 @@ export class ShotView {
     edge.rotation.x = -Math.PI / 2;
     edge.position.y = 0.008;
     edge.renderOrder = 6;
-    cup.add(punch, soil, liner, bottom, edge);
+    cup.add(punch, reset, soil, liner, bottom, edge);
     // A fibreglass flagstick: glossy white, tapering slightly, with a black ferrule down in the cup,
     // a rounded cap and the two clips that hold the flag.
     const stick = new THREE.Group();
@@ -1342,10 +1431,20 @@ export class ShotView {
     const H = 2.6;
     const gloss = new THREE.MeshStandardMaterial({ color: 0xf7f5ee, roughness: 0.28, metalness: 0.05 });
     const black = new THREE.MeshStandardMaterial({ color: 0x1b1b1b, roughness: 0.45, metalness: 0.3 });
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0095, 0.0135, H, 12), gloss);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0095, 0.0105, H, 12), gloss);
     shaft.position.y = H / 2;
-    const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.0135, 0.0105, CUP_DEPTH, 12), black);
-    ferrule.position.y = -CUP_DEPTH / 2;
+    // below the turf the stick narrows to its ferrule and goes right down into the socket in the bottom
+    // of the cup; drawn inside the hole's opening, so you see it standing in the cup
+    const ferrule = new THREE.Group();
+    {
+      const lower = shadeDown(new THREE.CylinderGeometry(0.0105, 0.0105, CUP_DEPTH - 0.025, 12, 6, true), 0.85, 0.2);
+      const m = new THREE.Mesh(lower, new THREE.MeshBasicMaterial({ color: 0xf2efe6, vertexColors: true, toneMapped: false, ...inCup }));
+      m.position.y = -(CUP_DEPTH - 0.025) / 2;
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.0105, 0.007, 0.025, 12), new THREE.MeshBasicMaterial({ color: 0x1e1d1b, toneMapped: false, ...inCup }));
+      foot.position.y = -CUP_DEPTH + 0.0125;
+      m.renderOrder = foot.renderOrder = 3.3;
+      ferrule.add(m, foot);
+    }
     const cap = new THREE.Mesh(new THREE.SphereGeometry(0.011, 12, 8), gloss);
     cap.position.y = H;
     const clipGeo = new THREE.TorusGeometry(0.012, 0.003, 6, 14).rotateX(Math.PI / 2);
@@ -1354,8 +1453,9 @@ export class ShotView {
       clip.position.y = cy;
       stick.add(clip);
     }
-    stick.add(shaft, ferrule, cap);
+    stick.add(shaft, cap);
     stick.traverse((o) => { o.renderOrder = 4; o.castShadow = true; });
+    cup.add(ferrule);
     // The flag: cloth with a hemmed edge and the hole number, rippling with the wind.
     const flagGeo = new THREE.PlaneGeometry(0.6, 0.4, 18, 8);
     flagGeo.translate(0.3 + 0.007, -0.2, 0);
@@ -1365,6 +1465,7 @@ export class ShotView {
     this.holeGroup.add(cup, stick, flag);
     if (waving) {
       this.cup = cup;
+      this.ferrule = ferrule;
       this.stick = stick;
       this.flag = flag;
       this.flagBase = flagGeo.attributes.position.array.slice();
@@ -1375,8 +1476,9 @@ export class ShotView {
   paintPatch(bx, by) {
     const size = 34;
     const S = 28;
-    const ox = bx - size / 2;
-    const oy = by - size / 2;
+    // on a half-yard grid, so its corners sit on the terrain's own height samples
+    const ox = Math.round((bx - size / 2) * 2) / 2;
+    const oy = Math.round((by - size / 2) * 2) / 2;
     const img = paintGround(this.hole, S, ox, oy, size, size, this.noise, { bed: true });
     const tex = new THREE.CanvasTexture(img);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -1384,15 +1486,21 @@ export class ShotView {
     this.patch.material.map?.dispose();
     this.patch.material.map = tex;
     this.patch.material.needsUpdate = true;
-    const pg = new THREE.PlaneGeometry(size, size, 40, 40);
+    const N = size * 2;
+    const pg = new THREE.PlaneGeometry(size, size, N, N);
     pg.rotateX(-Math.PI / 2);
-    pg.translate(bx, 0, by);
+    pg.translate(ox + size / 2, 0, oy + size / 2);
     const pp = pg.attributes.position;
     for (let i = 0; i < pp.count; i++) pp.setY(i, this.hAt(pp.getX(i), pp.getZ(i)) + 0.004);
     pg.computeVertexNormals();
     this.patch.geometry.dispose();
     this.patch.geometry = pg;
     this.patch.visible = true;
+    this.patchSurf = gridSurface(ox, oy, size, size, N, N, pp);
+    // the coarse ground is sunk away under it, 3 yd in from its edge: far enough that every coarse
+    // triangle that dips lies wholly under the patch
+    this.patchCut.value.set(ox + 3, oy + 3, ox + size - 3, oy + size - 3);
+    this.seatCup();
     this.grass?.grow(bx, by, { canvas: img, ox, oy, S }, this.surfData, this.hAt, this.hole.seed);
   }
 
@@ -1700,9 +1808,11 @@ export class ShotView {
     const lift = onTee ? 0.03 : G.lie === 'deep' ? -BALL_R * 0.5 : G.lie === 'rough' ? -BALL_R * 0.25 : G.lie === 'bunker' ? -BALL_R * 0.25 : 0;
     const resting = G.state !== 'moving';
     let ballY = resting ? lift + BALL_R : Math.max(BALL_R, b.z + BALL_R);
-    if (G.state === 'holed' || G.state === 'done') ballY = BALL_R + (G.cupDrop || 0);
+    if (G.state === 'holed' || G.state === 'done' || G.replay?.cup) ballY = BALL_R + (G.cupDrop || 0);
     const sunk = ballY < -BALL_R * 0.2;
-    let groundY = this.hAt(b.x, b.y);
+    // the ground as drawn (not the smooth height field the physics reads): the ball always sits right
+    // on the turf you see, never half sunk into it or floating over a hollow
+    let groundY = this.surfaceAt(b.x, b.y);
     // In the air, measure the ball's height from a smooth line between the ground it was struck
     // from and the ground it comes down on, not from every hill and hollow it passes over.
     const sh = G.shot;
@@ -1724,12 +1834,44 @@ export class ShotView {
     } else {
       ballY += groundY;
     }
-    const bm = this.ball.material;
-    if (bm.stencilWrite !== sunk) {
-      Object.assign(bm, sunk ? inCup : { depthTest: true, depthWrite: true, stencilWrite: false });
-      bm.needsUpdate = true;
-    }
     this.ball.position.set(b.x, ballY, b.y);
+    // Rolling on the ground, the ball turns with the distance it covers (so the dimples roll over,
+    // not slide): about the level axis square to the way it's going, by distance ÷ radius.
+    {
+      const lx = this._rollX ?? b.x;
+      const lz = this._rollZ ?? b.y;
+      this._rollX = b.x;
+      this._rollZ = b.y;
+      const dx = b.x - lx;
+      const dz = b.y - lz;
+      const d = Math.hypot(dx, dz);
+      const onGround = ballY - BALL_R - groundY < 0.01;
+      if (d > 1e-5 && d < 1.5 && onGround && !sunk) {
+        this._rollQ ??= new THREE.Quaternion();
+        this._rollAxis ??= new THREE.Vector3();
+        this._rollQ.setFromAxisAngle(this._rollAxis.set(dz / d, 0, -dx / d), d / BALL_R);
+        this.ball.quaternion.premultiply(this._rollQ);
+      }
+    }
+    {
+      const h = Math.max(0, ballY - BALL_R - groundY); // how high the ball is off the ground
+      const show = !sunk && G.state !== 'holed' && G.state !== 'done' && this.ball.visible && h < 8 && this.mode !== 'pov';
+      this.ballShadow.visible = show;
+      this.ballContact.visible = show && h < 0.08;
+      if (show) {
+        const k = this.ball.scale.x;
+        const run = (h + BALL_R * k) / SUN_DIR.y;
+        const sx = b.x - SUN_DIR.x * run;
+        const sz = b.y - SUN_DIR.z * run;
+        this.ballShadow.position.set(sx, this.surfaceAt(sx, sz) + 0.002, sz);
+        const r = BALL_R * 2.3 * (1 + h * 0.5) * k;
+        this.ballShadow.scale.set(r, 1, r / SUN_DIR.y); // the sun's slant draws it out
+        this.ballShadow.material.opacity = 0.7 / (1 + h * 2.5);
+        this.ballContact.position.set(b.x, groundY + 0.0025, b.y);
+        this.ballContact.scale.setScalar(BALL_R * 2.5 * k);
+        this.ballContact.material.opacity = 0.9 * Math.max(0, 1 - h / 0.08);
+      }
+    }
     this.tee.visible = onTee && (this.mode === 'address' || (this.mode !== 'land' && this.flightT < 1.5));
     if (this.mode === 'address') this.tee.position.set(b.x, groundY + 0.015, b.y);
 
@@ -1913,7 +2055,8 @@ export class ShotView {
     if (this.mode === 'read') targetFov = this.baseFov * 0.85;
     // in the cup the flagstick would be right in your face; reading, the golfer steps away
     const cupCam = this.mode === 'fixed' && this.fixed.name === 'cup';
-    if (this.stick) this.stick.visible = this.flag.visible = !cupCam;
+    // pulled (for a putt), or out of the way of the camera down in the cup
+    if (this.stick) this.stick.visible = this.flag.visible = this.ferrule.visible = !cupCam && !G.pinOut;
     this.golfer.root.visible = this.mode !== 'read';
     // from inside the ball you don't see the ball
     this.ball.visible = !(this.mode === 'pov' && G.state === 'moving');
@@ -1926,7 +2069,8 @@ export class ShotView {
     // Keep the ball at least ~3 px on screen so it can be followed.
     const dcam = this.camera.position.distanceTo(this.ball.position);
     const pxPerUnit = this.renderer.domElement.clientHeight / (2 * dcam * Math.tan((this.camera.fov * Math.PI) / 360));
-    this.ball.scale.setScalar(Math.max(1, (this.mode === 'land' ? 4 : 3) / (2 * BALL_R * pxPerUnit)));
+    const minPx = G.club?.putter ? 1.6 : this.mode === 'land' ? 4 : 3;
+    this.ball.scale.setScalar(Math.max(1, minPx / (2 * BALL_R * pxPerUnit)));
 
 
     // Slope dots: shown while lining up and rolling a putt (brighter and bigger when reading the green).
@@ -1969,6 +2113,51 @@ export class ShotView {
 
   render() {
     this.renderer.render(this.scene, this.camera);
+    this.keepFrameRate();
+  }
+
+  /**
+   * Holds the frame rate on slower phones: when frames keep coming slower than ~48 a second, the 3D view
+   * is drawn at a little lower resolution (so fewer pixels to colour); when there's room again, it
+   * steps back up, though not straight back to a level that was just too slow.
+   */
+  keepFrameRate() {
+    const now = performance.now();
+    const gap = now - (this.lastFrameAt ?? now);
+    this.lastFrameAt = now;
+    if (gap <= 0 || gap > 120) return; // the first frame, or a pause (tab hidden, a hole loading)
+    const gaps = (this.frameGaps ??= []);
+    gaps.push(gap);
+    if (gaps.length < 90) return;
+    const med = gaps.sort((a, b) => a - b)[45];
+    gaps.length = 0;
+    const max = Math.min(window.devicePixelRatio || 1, 1.75);
+    const cur = this.renderer.getPixelRatio();
+    let next = cur;
+    // a level that was too slow is off limits for a while (not for good: the slowdown may have passed)
+    if (now - (this.ratioAt ?? 0) > 30000) this.ratioCeiling = Infinity;
+    if (med > 21) next = Math.max(Math.min(1, max), cur - 0.2);
+    else if (med < 17.8 && cur < max && now - (this.ratioAt ?? 0) > 6000 && cur + 0.15 < (this.ratioCeiling ?? Infinity)) next = Math.min(max, cur + 0.15);
+    if (next < cur) this.ratioCeiling = cur;
+    if (Math.abs(next - cur) > 0.01) {
+      this.ratioAt = now;
+      this.renderer.setPixelRatio(next);
+    }
+  }
+
+  /** Sit the cup and flagstick on the ground as drawn right now (the patch, or the coarser ground). */
+  seatCup() {
+    if (!this.cup || !this.hole) return;
+    const { x, y } = this.hole.pin;
+    const inPatch = this.patchSurf?.(x, y);
+    const gy = inPatch != null ? inPatch - 0.004 : this.surfaceAt(x, y);
+    const dy = gy - this.cup.position.y;
+    for (const o of [this.cup, this.stick, this.flag]) o.position.y += dy;
+  }
+
+  /** The height of the ground as drawn (the detailed patch round the ball, else the main ground). */
+  surfaceAt(x, y) {
+    return this.patchSurf?.(x, y) ?? this.groundSurf?.(x, y) ?? this.hAt(x, y);
   }
 
   /** Which way the camera faces, as a map heading (0 = up the map, clockwise). */

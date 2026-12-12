@@ -24,7 +24,7 @@ export const PHYS = {
   clExp: 0.4,
   clMax: 0.32,
   sampleDt: 1 / 60,
-  cupR: 0.0777, // m — the cup as drawn (0.085 yd), a little bigger than a real 4¼ in cup
+  cupR: 0.05398, // m — a regulation 4¼ in cup (as drawn)
   cupCaptureSpeed: 1.55, // m/s through the middle of the cup
   slopeScale: 0.22, // hole data slope (yd/s²) → real accel scale (keeps the old break-to-pace ratio)
   // A fast ball along the ground skips and hops through the grass and sheds speed far quicker than a
@@ -336,21 +336,20 @@ export function simulateShot(o) {
       const dc = Math.hypot(p[0] - pin[0], p[1] - pin[1]);
       const toX = pin[0] - p[0];
       const toY = pin[1] - p[1];
-      const ahead = sp > 1e-6 ? (v[0] * toX + v[1] * toY) / sp : 0;
       if (dc >= EDGE) overCup = false;
-      // Judge each pass over the hole once, at its closest point. The ball drops if its centre
-      // goes over the hole slowly enough; just hanging over the edge, only if it's nearly stopped.
-      // Too quick: it catches the lip, rides round the rim and spins out.
-      else if (!overCup && (ahead <= 0 || dc < PHYS.cupR * 0.35)) {
+      // Judge each pass over the hole once, as the ball reaches the lip, by how far off the middle its
+      // line runs. It drops if its centre goes over the hole slowly enough; just hanging over the
+      // edge, only if it's nearly stopped. Too quick: it catches the lip, rides round the rim and spins out.
+      else if (!overCup) {
         overCup = true;
         const cross = sp > 1e-6 ? (v[0] * toY - v[1] * toX) / sp : 0;
         const off = Math.abs(cross) / PHYS.cupR; // 0 = dead centre, 1 = centre over the rim
         const vmax = off < 1 ? PHYS.cupCaptureSpeed * Math.sqrt(1 - off * off) + 0.12 : 0.35 * (1 - (Math.abs(cross) - PHYS.cupR) / (EDGE - PHYS.cupR));
         if (sp < vmax) {
-          out.events.push({ t, type: 'holed' });
-          out.end = t + 0.15;
+          // (the game drops it in from here: on along its line and down)
+          out.events.push({ t, type: 'holed', vx: v[0], vy: v[1] });
+          out.end = t;
           push(t, p);
-          push(t + 0.15, [pin[0], pin[1], 0]);
           return out;
         }
         if (!lipped && off > 0.3 && sp < vmax + 1.5) {

@@ -75,7 +75,7 @@ export class GrassField {
     g.instanceCount = 0;
     // look: how much blades differ from each other, how dark at the root, blade widths (short, rough),
     // rough height scale
-    this.tune = { vary: 0.3, root: 0.55, wShort: 1, wRough: 1.8, hRough: 1, warm: 0.15, dRough: 1, dShort: 0.5, rLong: R_LONG };
+    this.tune = { vary: 0.3, root: 0.55, wShort: 1, wRough: 1.8, hRough: 1, warm: 0.15, dRough: 1, dShort: 0.3, rLong: R_LONG };
     this.root = { value: this.tune.root };
     this.time = { value: 0 };
     this.wind = { value: new THREE.Vector2(0.3, 0.1) };

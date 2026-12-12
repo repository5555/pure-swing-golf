@@ -81,7 +81,7 @@ let windShown = null;
 function turnWindArrow() {
   let r = windAngle - windView;
   if (windShown !== null) r = windShown + Math.atan2(Math.sin(r - windShown), Math.cos(r - windShown)); // the short way round
-  if (windShown !== null && Math.abs(r - windShown) < 0.02) return;
+  if (windShown !== null && Math.abs(r - windShown) < 0.05) return; // (about 3°: no restyling every frame as the camera drifts)
   windShown = r;
   $('windArrow').style.transform = `rotate(${r}rad)`;
 }
