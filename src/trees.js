@@ -54,10 +54,15 @@ function addSway(mat) {
             ip = instanceMatrix[3].xyz;
           #endif
           float ph = dot(ip, vec3(0.071, 0.0, 0.053)) + dot(position, vec3(3.1, 1.7, 2.3));
-          float gust = 0.6 + 0.4 * sin(uTime * 0.37 + ip.x * 0.02);
-          float lean = position.y * position.y * (0.6 * sin(uTime * 0.9 + ph * 0.15) + 0.4) * gust;
-          float flutter = uv.y * (0.6 * sin(uTime * 3.1 + ph) + 0.4 * sin(uTime * 5.3 + ph * 1.7));
-          transformed.xz += uWind * (lean * 0.012 + flutter * 0.0025);
+          // gusts roll through the trees (a slow swell, reaching each tree at its own moment)
+          float gust = 0.55 + 0.45 * sin(uTime * 0.37 + ip.x * 0.02 + ip.z * 0.013);
+          float tp = dot(ip, vec3(0.071, 0.0, 0.053)); // this tree's own timing
+          // the crown leans with the wind and rocks gently (more the higher up)
+          float lean = position.y * position.y * (0.35 * sin(uTime * 1.1 + tp) + 0.15 * sin(uTime * 1.9 + tp * 1.3) + 0.45) * gust;
+          // each leaf card flickers at its tip
+          float flutter = uv.y * (0.6 * sin(uTime * 4.3 + ph) + 0.4 * sin(uTime * 7.1 + ph * 1.7)) * (0.5 + 0.5 * gust);
+          transformed.xz += uWind * (lean * 0.02 + flutter * 0.006);
+          transformed.y += flutter * length(uWind) * 0.003;
         }`
       );
   };
@@ -181,7 +186,7 @@ function farMaterial(atlas) {
     vertexShader: `
       attribute vec4 aCell; // the type's picture in the atlas: u, v, width, height
       attribute vec3 aTint;
-      uniform vec3 uRef; uniform float uNear; uniform vec3 uSun;
+      uniform vec3 uRef; uniform float uNear; uniform vec3 uSun; uniform float uTime; uniform vec2 uWind;
       varying vec2 vUv; varying vec3 vTint; varying float vLight;
       #include <fog_pars_vertex>
       void main() {
@@ -191,6 +196,11 @@ function farMaterial(atlas) {
         vec2 to = cameraPosition.xz - base.xz;
         vec3 right = normalize(vec3(to.y, 0.0, -to.x));
         vec3 w = base + right * position.x * sx + vec3(0.0, position.y * sy, 0.0);
+        // (as the 3D trees do: leaning and rocking with the wind, more at the top)
+        float top = clamp(position.y + 0.5, 0.0, 1.0);
+        float tp = dot(base, vec3(0.071, 0.0, 0.053));
+        float gust = 0.55 + 0.45 * sin(uTime * 0.37 + base.x * 0.02 + base.z * 0.013);
+        w.xz += uWind * top * top * (0.35 * sin(uTime * 1.1 + tp) + 0.45) * gust * 0.02 * sy;
         vUv = aCell.xy + uv * aCell.zw;
         vTint = aTint;
         // trees between you and the sun are backlit, a little darker; ones with the sun behind you, brighter
@@ -237,6 +247,9 @@ export function loadTreeKit(renderer) {
     const atlas = bakeAtlas(renderer, types);
     const far = farMaterial(atlas);
     far.uniforms.uAtlas.value = atlas.tex;
+    // (the wind and time are shared with the 3D trees, so near and far move as one)
+    far.uniforms.uTime = shared.time;
+    far.uniforms.uWind = shared.wind;
     return { types, atlas, far, near: NEAR };
   })();
   return kitPromise;

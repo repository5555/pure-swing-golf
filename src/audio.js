@@ -55,9 +55,9 @@ export function initAudio() {
 // ---------------------------------------------------------------- recordings
 
 const HITS = {
-  driver: ['driver1', 'driver2'],
-  iron: ['iron1', 'iron2', 'iron3', 'iron4'],
-  fat: ['fat1', 'fat2', 'fat3'],
+  driver: ['driver1', 'driver2', 'driver3', 'driver4', 'driver5'],
+  iron: ['iron1', 'iron3', 'iron4', 'iron5', 'iron6', 'iron7', 'iron8'],
+  fat: ['fat1', 'fat2', 'fat3', 'fat4', 'fat5'],
   thin: ['thin1', 'thin2'],
   putt: ['putt1', 'putt2', 'putt3', 'putt4'],
   cup: ['cup1', 'cup2'],
@@ -119,7 +119,8 @@ function trimHit(b) {
   const w = Math.min(len, Math.round(sr * 0.08));
   for (let i = 0; i < w; i++) e += m[st + i] * m[st + i];
   const rms = Math.sqrt(e / (w || 1));
-  const k = Math.min(0.12 / (rms || 1), 0.98 / (pk || 1));
+  // (peaks may go past 1 inside: very crisp strikes need it to sound as loud; the output compressor tames them)
+  const k = Math.min(0.12 / (rms || 1), 2.5 / (pk || 1));
   const fadeAt = Math.round(len * 0.55);
   for (let i = 0; i < len; i++) {
     const f = i < fadeAt ? 1 : 0.5 + 0.5 * Math.cos((Math.PI * (i - fadeAt)) / (len - fadeAt));
@@ -200,10 +201,13 @@ function playRec(buf, { gain = 1, rate = 1, lp, hp, wet = 0.12, at = ac.currentT
   s.start(at);
 }
 
-/** Birds all round, the leaves stirring and the wind itself rising with its speed. */
+/**
+ * Birds now and then, the leaves stirring and the wind itself rising with its speed.
+ * The birds come and go: a few seconds of song at a random level, then a while of quiet.
+ */
 function startRecordedAmbience() {
   if (!samples?.birds || ambRec) return;
-  const loop = (buf, gain) => {
+  const loop = (buf) => {
     const s = ac.createBufferSource();
     s.buffer = buf;
     s.loop = true;
@@ -211,24 +215,49 @@ function startRecordedAmbience() {
     g.gain.value = 0;
     s.connect(g).connect(master);
     s.start(ac.currentTime, Math.random() * buf.duration);
-    g.gain.setTargetAtTime(gain, ac.currentTime, 1.5);
-    return g;
+    return { s, g };
   };
-  ambRec = { birds: loop(samples.birds, 0.045), leaves: samples.leaves && loop(samples.leaves, 0), wind: samples.wind && loop(samples.wind, 0) };
+  const birds = loop(samples.birds);
+  const leaves = samples.leaves && loop(samples.leaves);
+  const wind = samples.wind && loop(samples.wind);
+  // gusts: a slow swell on the wind and leaves (deeper the windier it is)
+  const lfo = ac.createOscillator();
+  lfo.frequency.value = 0.09;
+  const gust = ac.createGain();
+  gust.gain.value = 0;
+  lfo.connect(gust);
+  if (wind) gust.connect(wind.g.gain);
+  lfo.start();
+  ambRec = { birds: birds.g, leaves: leaves?.g, wind: wind?.g, gust, birdLevel: 0.03 };
   // the synthesized wind and birds give way
   amb.g.gain.setTargetAtTime(0, ac.currentTime, 1);
   amb.depth.gain.setTargetAtTime(0, ac.currentTime, 1);
   setAmbienceWind(amb.mph);
+  const song = () => {
+    if (!ac) return;
+    const t = ac.currentTime;
+    const on = rnd(1.2, 3.8); // seconds of song
+    const level = ambRec.birdLevel * rnd(0.25, 1); // near or far
+    const g = ambRec.birds.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    g.setTargetAtTime(level, t, 0.35);
+    g.setTargetAtTime(0, t + on, 0.6);
+    setTimeout(song, (on + rnd(5, 16)) * 1000); // then quiet for a while
+  };
+  setTimeout(song, rnd(1500, 5000));
 }
 
 function setAmbienceWind(mph) {
   if (!ambRec) return;
   const w = clamp(mph / 22, 0, 1);
   const t = ac.currentTime;
-  // (quiet: it sits under everything else, like the real thing)
-  ambRec.leaves?.gain.setTargetAtTime(0.012 + 0.04 * w, t, 1.2);
-  ambRec.wind?.gain.setTargetAtTime(0.06 * w * w, t, 1.2);
-  ambRec.birds.gain.setTargetAtTime(0.045 - 0.015 * w, t, 1.2);
+  // (quiet, sitting under everything else; near silent on a calm day, building with the wind)
+  const windLevel = 0.045 * w * w;
+  ambRec.leaves?.gain.setTargetAtTime(0.004 + 0.03 * w, t, 1.2);
+  ambRec.wind?.gain.setTargetAtTime(windLevel, t, 1.2);
+  ambRec.gust.gain.setTargetAtTime(windLevel * 0.5, t, 1.2);
+  ambRec.birdLevel = 0.035 - 0.012 * w; // (birds quieten a little in a strong wind)
 }
 
 function makeNoise(seconds, isBrown) {
@@ -410,8 +439,8 @@ function afterStrike(tb, { loud, wood, fat, turf, lie }) {
     noise(tb, { type: 'bandpass', f: 1400, q: 0.5, peak: 0.55, attack: 0.004, decay: 0.25, wet: 0.15 });
     noise(tb + 0.01, { type: 'lowpass', f: 500, q: 0.7, peak: 0.3, decay: 0.12, buf: brown });
   } else if (turf && !wood && !fat) {
-    noise(tb + 0.006, { type: 'bandpass', f: 1100, q: 0.6, peak: 0.22 * loud, attack: 0.004, decay: 0.09, fEnd: 500 });
-    noise(tb + 0.006, { type: 'lowpass', f: 300, q: 0.7, peak: 0.25 * loud, decay: 0.05, buf: brown });
+    noise(tb + 0.006, { type: 'bandpass', f: 1100, q: 0.6, peak: (samples ? 0.14 : 0.22) * loud, attack: 0.004, decay: 0.09, fEnd: 500 });
+    noise(tb + 0.006, { type: 'lowpass', f: 300, q: 0.7, peak: (samples ? 0.15 : 0.25) * loud, decay: 0.05, buf: brown });
   }
 
   // Follow-through swish.
@@ -443,10 +472,12 @@ export function land(surface, speed = 10) {
     noise(t, { type: 'lowpass', f: 250, q: 0.7, peak: 0.28 * a, decay: 0.05, buf: brown });
     noise(t, { type: 'bandpass', f: 2600, q: 0.5, peak: 0.08 * a, attack: 0.005, decay: 0.1 });
   } else {
-    const firm = surface === 'green' ? 1.15 : 1;
-    noise(t, { type: 'lowpass', f: 230 * firm, q: 1, peak: 0.42 * a, decay: 0.045, buf: brown });
-    noise(t, { type: 'bandpass', f: 1200, q: 0.9, peak: 0.1 * a, decay: 0.02 });
-    noise(t, { type: 'highpass', f: 5000, q: 0.7, peak: 0.035 * a, decay: 0.03 });
+    // A ball landing on turf: a short, dull thump (the ball and the ground giving), a soft brush
+    // of the grass, and on a firm green a little more knock to it.
+    const green = surface === 'green';
+    mode(t, (green ? 150 : 125) * rnd(0.95, 1.05), 0.7 * a, 0.028, { fEnd: green ? 95 : 80, wet: 0.06 });
+    noise(t, { type: 'lowpass', f: green ? 1400 : 1000, q: 0.7, peak: (green ? 0.32 : 0.26) * a, decay: 0.02, wet: 0.06 });
+    noise(t + 0.002, { type: 'bandpass', f: 3200, q: 0.6, peak: 0.03 * a, attack: 0.004, decay: 0.05, wet: 0.06 });
   }
 }
 
@@ -458,8 +489,17 @@ export function cup() {
   if (!ac) return;
   const t = ac.currentTime;
   if (samples?.cup1) {
-    // (it rings out as the ball hits the bottom: a moment after it tips over the lip)
-    playRec(pick(HITS.cup), { gain: 0.3, rate: rnd(0.96, 1.04), wet: 0.05, at: t + 0.15 });
+    // As the ball hits the bottom (a moment after it tips over the lip): the hollow plastic "clunk"
+    // of the cup ringing, and the real ball rattling in a cup on top of it.
+    const tb = t + 0.15;
+    const f = rnd(0.96, 1.05);
+    for (const [dt, a] of [[0, 1], [0.085, 0.35]]) {
+      noise(tb + dt, { type: 'bandpass', f: 1150 * f, q: 5, peak: 0.3 * a, decay: 0.05, wet: 0.08 });
+      mode(tb + dt, 620 * f, 0.2 * a, 0.09, { wet: 0.08 });
+      mode(tb + dt, 1530 * f, 0.07 * a, 0.05, { wet: 0.08 });
+      mode(tb + dt, 310 * f, 0.1 * a, 0.07, { wet: 0.08 }); // the cup's hollow body
+    }
+    playRec(pick(HITS.cup), { gain: 0.28, rate: rnd(0.96, 1.04), wet: 0.05, at: tb });
     return;
   }
   const hits = [[0, 1], [0.1, 0.45], [0.165, 0.25], [0.205, 0.12], [0.23, 0.06]];

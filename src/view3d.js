@@ -2136,7 +2136,8 @@ export class ShotView {
     let next = cur;
     // a level that was too slow is off limits for a while (not for good: the slowdown may have passed)
     if (now - (this.ratioAt ?? 0) > 30000) this.ratioCeiling = Infinity;
-    if (med > 21) next = Math.max(Math.min(1, max), cur - 0.2);
+    // only when clearly struggling (under ~43 fps), and never below 1.3: any lower and the grass goes soft
+    if (med > 23) next = Math.max(Math.min(1.3, max), cur - 0.15);
     else if (med < 17.8 && cur < max && now - (this.ratioAt ?? 0) > 6000 && cur + 0.15 < (this.ratioCeiling ?? Infinity)) next = Math.min(max, cur + 0.15);
     if (next < cur) this.ratioCeiling = cur;
     if (Math.abs(next - cur) > 0.01) {

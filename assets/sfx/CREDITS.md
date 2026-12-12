@@ -11,8 +11,9 @@ then shaped live in `src/audio.js` (fat, thin and mishit versions are made from 
 |---|---|---|
 | driver1 | [Driver hitting golf ball.wav](https://freesound.org/s/593483/) | Scottrex05 |
 | driver2 | [Golf ball getting hit OWI.wav](https://freesound.org/s/655867/) | Jarryd28 |
+| driver3 | [Driver 1.wav](https://freesound.org/s/620196/) | cheesechrisp |
+| driver4, driver5, iron5–iron8, fat4, fat5 | [Golf 1–16](https://freesound.org/people/zolopher/sounds/75203/) (Golf 1, 3, 5, 9, 10, 11, 12, 16) | zolopher |
 | iron1 | [golf_hitting_ball.wav](https://freesound.org/s/21877/) | inbeeld |
-| iron2 | [Golf shot.wav](https://freesound.org/s/707022/) | MioMeg |
 | iron3, iron4, thin1, thin2 | [golf ball hits stereo.wav](https://freesound.org/s/622415/) | fluctuating_frequency |
 | fat1, fat2, fat3 | [golf club hit series.wav](https://freesound.org/s/402994/) | Mikes-MultiMedia |
 | putt1, putt2, putt3 | [putt.wav](https://freesound.org/s/408260/) | 170129 |
