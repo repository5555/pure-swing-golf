@@ -1642,6 +1642,8 @@ export class ShotView {
    *  chase      riding behind the ball (+ High, Low)  pov     from inside the ball
    *  side       side-on, wide, panning with the ball  target  out where it lands, sweeping round
    *  hole       just behind the hole, looking back    cup     from down in the cup
+   *  pinBack    low behind the flag, the ball coming at it (a shot about to go in, or close)
+   *  pinSide    low beside the green, the ball coming in across to the flag
    */
   cut(name, G) {
     this.chaseStyle = 'chase';
@@ -1667,11 +1669,45 @@ export class ShotView {
     const sx = s.sim.x[0];
     const sy = s.sim.y[0];
     const end = shotLanding(s);
-    const pin = this.hole.pin;
+    const pin = s.pinFocus || this.hole.pin;
     const H = (x, y) => this.hAt(x, y);
     let pos;
     let pivot;
-    if (name === 'side') {
+    if (name === 'pinBack' || name === 'pinSide') {
+      // The flag the ball is heading for, and the way it comes in to it (from where it lands; from
+      // where it was hit, for one that lands right by the hole).
+      const n = s.sim.x.length - 1;
+      const ex = s.sim.x[n];
+      const ey = s.sim.y[n];
+      let ux = pin.x - end.x;
+      let uy = pin.y - end.y;
+      if (Math.hypot(ux, uy) < 4) {
+        ux = pin.x - sx;
+        uy = pin.y - sy;
+      }
+      const L = Math.hypot(ux, uy) || 1;
+      ux /= L;
+      uy /= L;
+      const pg = H(pin.x, pin.y);
+      pivot = new THREE.Vector3(pin.x, pg + 0.35, pin.y);
+      // pinBack: beyond the hole on the line it comes in on. pinSide: off to the side the ball
+      // finishes on (so it rolls up towards us with the flag behind it), a little short of the hole.
+      const finish = ux * (ey - pin.y) - uy * (ex - pin.x) >= 0 ? 1 : -1;
+      const spots = [];
+      if (name === 'pinBack') {
+        // (a touch off the line, so the flagstick doesn't hide the ball coming in)
+        for (const yaw of [0.22, -0.22, 0.5, -0.5, 0.8, -0.8]) {
+          const c = Math.cos(yaw), sn = Math.sin(yaw);
+          spots.push([pin.x + (ux * c - uy * sn) * 7, pin.y + (ux * sn + uy * c) * 7]);
+        }
+      } else {
+        for (const side of [finish, -finish]) for (const [off, back] of [[9, 2], [7, 0.5], [11, 3]]) spots.push([pin.x - uy * side * off - ux * back, pin.y + ux * side * off - uy * back]);
+      }
+      const ok = spots.find(([cx, cy]) => !this.treeBlocked(cx, cy, cx, cy, 2) && !this.treeBlocked(cx, cy, pin.x, pin.y, 0.3)) || spots[0];
+      pos = new THREE.Vector3(ok[0], Math.max(H(ok[0], ok[1]), pg) + (name === 'pinBack' ? 0.42 : 0.5), ok[1]);
+      // the close-up ground (and grass blades) round the flag and where the ball ends up
+      this.paintPatch((pin.x + ex) / 2, (pin.y + ey) / 2);
+    } else if (name === 'side') {
       const dx = end.x - sx;
       const dy = end.y - sy;
       const L = Math.hypot(dx, dy) || 1;
@@ -1716,7 +1752,7 @@ export class ShotView {
         pos = new THREE.Vector3(pin.x + ux * back, pg + 0.75 + back * 0.08, pin.y + uy * back);
       }
     }
-    this.fixed = { name, pos, pivot };
+    this.fixed = { name, pos, pivot, frame: name === 'pinBack' || name === 'pinSide' };
     this.mode = 'fixed';
     this.chase = null;
     this.userYaw = 0;
@@ -2049,6 +2085,22 @@ export class ShotView {
     } else if (this.mode === 'fixed') {
       pos = this.fixed.pos.clone();
       look = this.ball.position.clone();
+      if (this.fixed.frame) {
+        // The flag stays in the picture and the ball drops into it (as a TV greenside camera does):
+        // turn towards the ball only as far as keeps the flag in frame, and only as far as needed.
+        const dp = this.fixed.pivot.clone().sub(pos).normalize();
+        const db = look.clone().sub(pos).normalize();
+        const ang = dp.angleTo(db);
+        // half the view across its narrower side (the width, on a phone held upright)
+        const narrow = Math.min(1, this.camera.aspect);
+        const half = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * narrow);
+        const inAir = G.shot?.phase === 'flight';
+        // Once it's down, the camera widens as far as it needs to (within reason) to hold the ball and
+        // the flag together, aiming between them; if they're too far apart for that, it follows the ball.
+        this.fixed.fitFov = inAir ? 0 : THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(ang * 0.62) / narrow));
+        const t = ang < 1e-3 ? 0 : inAir ? Math.min(Math.max(0, 1 - (half * 0.7) / ang), (half * 0.6) / ang, 0.5) : ang * 0.62 <= half * 1.02 ? 0.5 : Math.max(0.5, 1 - (half * 0.75) / ang);
+        look = pos.clone().add(dp.lerp(db, t).normalize());
+      }
     } else if (this.mode === 'read') {
       // Low behind the ball looking down the line; drag to walk round the putt.
       const bp = new THREE.Vector3(b.x, groundY, b.y);
@@ -2099,7 +2151,7 @@ export class ShotView {
       look = pivot.clone().add(look.clone().sub(pivot).applyQuaternion(q));
     }
     // never let the camera end up inside a hill
-    const lowCam = this.mode === 'pov' ? 0.12 : this.mode === 'read' ? 0.1 : this.mode === 'fixed' && this.fixed.name === 'cup' ? 0.05 : this.mode === 'fixed' && this.fixed.name === 'hole' ? 0.3 : 0.5;
+    const lowCam = this.mode === 'pov' ? 0.12 : this.mode === 'read' ? 0.1 : this.mode === 'fixed' && this.fixed.name === 'cup' ? 0.05 : this.mode === 'fixed' && (this.fixed.name === 'hole' || this.fixed.frame) ? 0.3 : 0.5;
     pos.y = Math.max(pos.y, this.hAt(pos.x, pos.z) + lowCam);
     const kRate = this.titleCam ? 1.5 : this.mode === 'land' ? 5 : this.mode === 'chase' ? 14 : this.mode === 'pov' ? 40 : this.mode === 'fixed' ? 10 : this.mode === 'read' ? 3 : this.mode === 'flight' ? (putt ? 3.2 : 9) : 6;
     const k = this.snapCamera ? 1 : 1 - Math.exp(-dt * kRate);
@@ -2116,7 +2168,7 @@ export class ShotView {
     // Zoom in a little as the ball flies away.
     let targetFov = this.mode === 'flight' && !putt ? this.baseFov * Math.max(0.55, 1 - this.flightT * 0.25) : this.baseFov;
     if (this.mode === 'pov') targetFov = Math.max(this.baseFov, 72);
-    if (this.mode === 'fixed') targetFov = this.fixed.name === 'cup' ? Math.max(this.baseFov, 74) : this.fixed.name === 'hole' ? this.baseFov * 0.8 : this.baseFov;
+    if (this.mode === 'fixed') targetFov = this.fixed.name === 'cup' ? Math.max(this.baseFov, 74) : this.fixed.name === 'hole' ? this.baseFov * 0.8 : this.fixed.frame ? (G.shot?.phase === 'flight' || !G.shot ? this.baseFov * 0.72 : Math.min(this.baseFov * 1.1, Math.max(this.baseFov * 0.56, this.fixed.fitFov || 0))) : this.baseFov; // (easing in once it's down, as far as keeps ball and flag in)
     if (this.mode === 'read') targetFov = this.baseFov * 0.85;
     // in the cup the flagstick would be right in your face; reading, the golfer steps away
     const cupCam = this.mode === 'fixed' && this.fixed.name === 'cup';

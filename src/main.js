@@ -473,7 +473,7 @@ const CAMS = {
   hole: 'Behind the Hole',
   cup: 'From the Cup',
 };
-const CUT_NAMES = { golfer: 'Down the Line', flight: 'Down the Line', land: 'Landing Cam', chase: 'Chase Cam', chaseHigh: 'High Chase', chaseLow: 'Low Chase', pov: 'Ball View', side: 'Side View', target: 'From the Target', hole: 'Behind the Hole', cup: 'From the Cup' };
+const CUT_NAMES = { pinBack: 'At the Flag', pinSide: 'Greenside', golfer: 'Down the Line', flight: 'Down the Line', land: 'Landing Cam', chase: 'Chase Cam', chaseHigh: 'High Chase', chaseLow: 'Low Chase', pov: 'Ball View', side: 'Side View', target: 'From the Target', hole: 'Behind the Hole', cup: 'From the Cup' };
 
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 function shotInfo(shot) {
@@ -489,10 +489,55 @@ function fitCam(name, info) {
 }
 
 /**
+ * A shot finishing close to a flag gets its moment: the camera cuts down to the green while the
+ * ball is still coming in, and watches it arrive (behind the flag for one that goes in or goes right
+ * over it; from beside the green for one that stops close). Null for any other shot.
+ * (The whole flight and roll are worked out at impact, so this is known before the ball lands.)
+ */
+function pinMoment(shot, replay) {
+  const { t, x, y, z, events, landT } = shot.sim;
+  const n = x.length - 1;
+  // the flag it's heading for (on the range, whichever target it comes closest to)
+  let pin = null;
+  let dmin = Infinity;
+  let tMin = 0;
+  for (const fl of G.hole.flags || [G.hole.pin]) {
+    for (let i = 0; i <= n; i++) {
+      if (z[i] > 0.6) continue; // (flying high over a flag doesn't count: on or near the ground)
+      const d = dist(x[i], y[i], fl.x, fl.y);
+      if (d < dmin) {
+        dmin = d;
+        tMin = t[i];
+        pin = fl;
+      }
+    }
+  }
+  if (!pin || dist(x[0], y[0], pin.x, pin.y) < 10) return null; // a little chip: the usual cameras suit it
+  const holed = events.some((e) => e.type === 'holed');
+  const lip = events.some((e) => e.type === 'lip');
+  const dEnd = dist(x[n], y[n], pin.x, pin.y);
+  if (!(holed || lip || dEnd < 5 || dmin < 2)) return null;
+  shot.pinFocus = pin;
+  // cut as the ball starts coming down, so it drops in towards the flag on screen
+  const at = Math.max(0.35, Math.min(landT ?? tMin, tMin) - 1.2);
+  const mode = holed || dmin < 0.6 ? (replay && Math.random() < 0.4 ? 'cup' : 'pinBack') : 'pinSide';
+  return { mode, at };
+}
+
+/**
  * Which cameras a shot is watched from, as a list of cuts: { at: seconds after impact, mode }.
- * Variety mixes them up; a replay's second look cuts between several.
+ * Variety mixes them up; a replay's second look cuts between several. Any style but Behind the
+ * Golfer hands over to the flag when the shot is finishing close to one.
  */
 function camPlan(shot, style, replay) {
+  const cuts = camPlanBase(shot, style, replay);
+  if (shot.putt || style === 'golfer' || !(shot.T > 0.3)) return cuts;
+  const pm = pinMoment(shot, replay);
+  if (!pm) return cuts;
+  return [...cuts.filter((c) => c.at < pm.at - 0.25 && !['hole', 'cup', 'land', 'target'].includes(c.mode)), pm];
+}
+
+function camPlanBase(shot, style, replay) {
   const info = shotInfo(shot);
   const T = info.T;
   const plan = (cuts) => cuts.map(([mode, at]) => ({ mode: fitCam(mode, info), at }));
