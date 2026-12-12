@@ -4,7 +4,8 @@ import {
   mulberry32,
   smoothClosedPath,
   blobPoints,
-  ribbonPoints,
+  fairwayPoints,
+  bunkerPoints,
   distToPolyline,
   polylineLength,
   dist,
@@ -129,14 +130,45 @@ export const buildRange = () => build(RANGE, 'range');
 function build(def, index) {
   if (cache.has(index)) return cache.get(index);
   const hole = { ...def, index };
-  hole.fairwayPaths = def.fairways.map((f) => smoothClosedPath(ribbonPoints(f.line, f.widths)));
   hole.greenPts = blobPoints({ ...def.green, wobble: 0.08, n: 10 });
   hole.greenPath = smoothClosedPath(hole.greenPts);
+  // Fairways with natural, wandering edges; the main one runs on up into the front of the green as an
+  // approach (the green is drawn over it), the way real holes are mown.
+  hole.fairwayPaths = def.fairways.map((f, i) => {
+    const line = f.line.map((p) => [...p]);
+    const widths = [...f.widths];
+    if (i === 0 && !def.range) {
+      const g = def.green;
+      const [lx, ly] = line[line.length - 1];
+      const d = Math.hypot(g.cx - lx, g.cy - ly) || 1;
+      const R = (g.rx + g.ry) / 2;
+      const ux = (g.cx - lx) / d;
+      const uy = (g.cy - ly) / d;
+      const w0 = widths[widths.length - 1];
+      const wg = Math.min(g.rx, g.ry) * 0.8;
+      if (d > R * 0.6 + 6) {
+        const half = (d - R * 0.6) / 2;
+        line.push([lx + ux * half, ly + uy * half]);
+        widths.push((w0 + wg) / 2);
+      }
+      line.push([g.cx - ux * R * 0.6, g.cy - uy * R * 0.6]);
+      widths.push(wg);
+    }
+    return smoothClosedPath(fairwayPoints(line, widths, def.seed * 13 + i, { wander: def.range ? 0.08 : 0.24 }));
+  });
   // Extra target greens (range): each with its own flag.
   hole.targets = (def.targets || []).map((t) => ({ ...t, pin: { x: t.cx, y: t.cy }, path: smoothClosedPath(blobPoints({ ...t, wobble: 0.08, n: 10 })) }));
   hole.flags = [hole.pin, ...hole.targets.map((t) => t.pin)];
-  hole.bunkerPaths = def.bunkers.map((b) => smoothClosedPath(blobPoints(b)));
   hole.waterPaths = def.water.map((w) => smoothClosedPath(blobPoints(w)));
+  // Bunkers: bigger and lobed, but never cut into a green or a pond (shrunk until they clear them).
+  hitCtx.lineWidth = 6;
+  const clearOf = (pts) =>
+    pts.every(([x, y]) => !hitCtx.isPointInPath(hole.greenPath, x, y) && !hitCtx.isPointInStroke(hole.greenPath, x, y) && !hole.waterPaths.some((w) => hitCtx.isPointInPath(w, x, y) || hitCtx.isPointInStroke(w, x, y)));
+  hole.bunkerPaths = def.bunkers.map((b) => {
+    let k = 1.4;
+    while (k > 0.8 && !clearOf(bunkerPoints(b, k))) k -= 0.05;
+    return smoothClosedPath(bunkerPoints(b, k));
+  });
   const t = def.tee;
   hole.teePath = new Path2D();
   hole.teePath.roundRect(t.x - t.w / 2, t.y - t.h / 2, t.w, t.h, 2.5);

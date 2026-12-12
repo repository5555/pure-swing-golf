@@ -16,6 +16,7 @@ import { shotLanding } from './shot.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SKIES } from './skies.js';
 import { loadTreeKit, plantForest } from './trees.js';
+import { GrassField } from './grass.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const BALL_R = 0.0234; // a real ball: 1.68 in
@@ -293,8 +294,8 @@ const PHOTO = {
   uPhTune: { value: new THREE.Vector4(0.45, 0.28, 1.8, 0.8) },
   // grass colour in 3D (the map keeps its own): tint (r, g, b) and depth (a power: above 1 is richer,
   // deeper green); then how much darker the long rough is than the short grass
-  uGrade: { value: new THREE.Vector4(0.8, 0.92, 0.72, 1.35) },
-  uRoughDk: { value: 0.3 },
+  uGrade: { value: new THREE.Vector4(0.86, 0.95, 0.72, 1.2) },
+  uRoughDk: { value: -0.08 }, // (a touch lighter, in fact: sunlit rough is barely darker than fairway)
 };
 let photoAsked = false;
 function loadPhotoGround() {
@@ -770,6 +771,16 @@ export class ShotView {
     this.patch.receiveShadow = true;
     this.patch.visible = false;
     this.holeGroup.add(this.patch);
+
+    // 3D grass blades round the ball (grown with the patch), from the course map and the painted ground.
+    const sc = SURF.uSurf.value.image;
+    this.surfData = { data: sc.getContext('2d').getImageData(0, 0, sc.width, sc.height).data, w: sc.width, h: sc.height, x: ground.x, y: ground.y, S: 2 };
+    if (this.grass) {
+      this.grass.mesh.geometry.dispose();
+      this.grass.mesh.material.dispose();
+    }
+    this.grass = new GrassField({ uShade: SURF.uShade, uSurfBox: SURF.uSurfBox, uGrade: PHOTO.uGrade, uRoughDk: PHOTO.uRoughDk });
+    this.holeGroup.add(this.grass.mesh);
 
     this.buildTrees(hole);
     this.buildRidges(hole);
@@ -1301,6 +1312,7 @@ export class ShotView {
     this.patch.geometry.dispose();
     this.patch.geometry = pg;
     this.patch.visible = true;
+    this.grass?.grow(bx, by, { canvas: img, ox, oy, S }, this.surfData, this.hAt, this.hole.seed);
   }
 
   setClub(club) {
@@ -1801,6 +1813,7 @@ export class ShotView {
     this.sky.position.copy(this.camPos);
     this.sky.material.uniforms.uTime.value = now / 1000;
     for (const wm of this.waterMats || []) wm.uniforms.uTime.value = now / 1000;
+    this.grass?.update(now / 1000, G.wind?.vx || 0, G.wind?.vy || 0);
     this.forest?.update(this.camPos, this.camera.getWorldDirection(this.lookDir ??= new THREE.Vector3()), now / 1000, G.wind?.vx || 0, G.wind?.vy || 0, SUN_DIR);
     // Zoom in a little as the ball flies away.
     let targetFov = this.mode === 'flight' && !putt ? this.baseFov * Math.max(0.55, 1 - this.flightT * 0.25) : this.baseFov;

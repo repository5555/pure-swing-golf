@@ -217,12 +217,16 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
     g.restore();
   }
 
-  // Fairways: darker first cut, mowing stripes, grain.
+  // Fairways: a narrow first cut that fades into the rough, mowing stripes, grain.
   for (const fw of hole.fairwayPaths) {
     g.save();
     g.lineJoin = 'round';
     g.strokeStyle = C.firstCut;
-    g.lineWidth = 5;
+    g.filter = 'blur(' + Math.max(0.5, S * 0.7) + 'px)';
+    g.lineWidth = 4.5;
+    g.stroke(fw);
+    g.filter = 'none';
+    g.lineWidth = 3;
     g.stroke(fw);
     g.fillStyle = C.fairway;
     g.fill(fw);
