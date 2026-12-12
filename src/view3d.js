@@ -295,7 +295,19 @@ const PHOTO = {
   // grass colour in 3D (the map keeps its own): tint (r, g, b) and depth (a power: above 1 is richer,
   // deeper green); then how much darker the long rough is than the short grass
   uGrade: { value: new THREE.Vector4(0.86, 0.95, 0.72, 1.2) },
-  uRoughDk: { value: -0.08 }, // (a touch lighter, in fact: sunlit rough is barely darker than fairway)
+  uRoughDk: { value: -0.55 }, // (lighter, in fact: sunlit rough is barely darker than fairway, and the photo darkens it)
+  // how colourful the short grass and the rough are (1 = as painted): real turf is more olive than paint
+  uSat: { value: new THREE.Vector2(0.85, 0.75) },
+  // real grass photos (colour as a ratio to the photo's own average, and surface bumps): lawn for the
+  // short grass, rough for the long
+  uLawn: { value: null },
+  uLawnN: { value: null },
+  uRough: { value: null },
+  uRoughN: { value: null },
+  // repeats per yard of the lawn and the rough photos; how strongly the lawn and rough photos show
+  uPh2: { value: new THREE.Vector4(1.1, 0.9, 3.5, 2.6) },
+  // broad patches: lighter and darker (strength), (unused), yellower and bluer (strength); bumps (strength)
+  uPh3: { value: new THREE.Vector4(0.3, 0, 0.12, 2.0) },
 };
 let photoAsked = false;
 function loadPhotoGround() {
@@ -303,14 +315,14 @@ function loadPhotoGround() {
   photoAsked = true;
   const L = new THREE.TextureLoader();
   let n = 0;
+  const files = { uGrassPh: 'grass', uSandPh: 'sand', uLawn: 'lawn_c', uLawnN: 'lawn_n', uRough: 'rough_c', uRoughN: 'rough_n' };
   const done = (key) => (t) => {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = 8;
     PHOTO[key].value = t;
-    if (++n === 2) PHOTO.uPhReady.value = 1;
+    if (++n === Object.keys(files).length) PHOTO.uPhReady.value = 1;
   };
-  L.load('assets/ground/grass.jpg', done('uGrassPh'));
-  L.load('assets/ground/sand.jpg', done('uSandPh'));
+  for (const [key, file] of Object.entries(files)) L.load(`assets/ground/${file}.jpg`, done(key));
 }
 
 /** Lambert ground with the grass grain added close to the camera. */
@@ -446,6 +458,7 @@ function groundMaterial(map, opts = {}) {
   DETAIL ??= detailTexture();
   PHOTO.uGrassPh.value ??= DETAIL;
   PHOTO.uSandPh.value ??= DETAIL;
+  for (const k of ['uLawn', 'uLawnN', 'uRough', 'uRoughN']) PHOTO[k].value ??= DETAIL;
   loadPhotoGround();
   const m = new THREE.MeshLambertMaterial({ map, ...opts });
   m.onBeforeCompile = (sh) => {
@@ -455,7 +468,7 @@ function groundMaterial(map, opts = {}) {
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nvarying vec3 vWPos;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform vec2 uSat;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nuniform sampler2D uLawn;\nuniform sampler2D uLawnN;\nuniform sampler2D uRough;\nuniform sampler2D uRoughN;\nuniform vec4 uPh2;\nuniform vec4 uPh3;\nvarying vec3 vWPos;\nvec2 gPl;\nvec2 gPr;\nvec2 gPl1;\nvec2 gPr1;\nfloat gW0;\nfloat gW1;\nfloat gRoughW;\nfloat gBump;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -469,28 +482,59 @@ function groundMaterial(map, opts = {}) {
           // blades: fine and faint on the green, coarse and strong in the rough
           float a;
           float sandW = 0.0;
+          gBump = 0.0;
           if (uPhReady > 0.5) {
-            // real grass: short grass at two scales blended by broad noise so the tiling can't line up,
-            // the rough in patches of thinner and thicker grass, and sand grain in the bunkers
-            vec4 g1 = texture2D(uGrassPh, vWPos.xz * uPhTune.x);
-            vec4 g2 = texture2D(uGrassPh, vWPos.xz * uPhTune.y + vec2(0.37, 0.11));
-            float shortA = mix(g1.r, g2.r, smoothstep(0.35, 0.65, c));
-            float roughA = mix(g2.g, g2.b, smoothstep(0.42, 0.62, b));
-            a = 0.5 + (mix(shortA, roughA, smoothstep(0.35, 0.85, len)) - 0.5) * uPhTune.z;
             sandW = (1.0 - smoothstep(0.025, 0.06, abs(len - 0.118))) * pow(1.0 - surf.b, 4.0) * (1.0 - surf.g);
+            float greenW = surf.b;
+            gRoughW = smoothstep(0.5, 0.9, len);
+            // real grass colour at three sizes: blade by blade close to you, the same photo four times
+            // bigger a little way off and sixteen times bigger in the distance (each turned and shifted so
+            // the repeats never line up), so there's grass grain at every distance, not flat paint
+            gW0 = 1.0 - smoothstep(5.0, 16.0, camD);
+            float w2 = smoothstep(28.0, 85.0, camD);
+            gW1 = max(1.0 - gW0 - w2, 0.0);
+            mat2 rot1 = mat2(0.8, -0.6, 0.6, 0.8);
+            mat2 rot2 = mat2(-0.28, 0.96, -0.96, -0.28);
+            gPl = vWPos.xz * uPh2.x * (1.0 + greenW * 1.2);
+            gPr = vWPos.xz * uPh2.y;
+            gPl1 = rot1 * gPl * 0.25 + 0.43;
+            gPr1 = rot1 * gPr * 0.25 + 0.61;
+            vec3 lawn = vec3(0.0);
+            vec3 rgh = vec3(0.0);
+            if (gRoughW < 0.999) {
+              if (gW0 > 0.0) lawn += gW0 * texture2D(uLawn, gPl).rgb;
+              if (gW1 > 0.0) lawn += gW1 * texture2D(uLawn, gPl1).rgb;
+              if (w2 > 0.0) lawn += w2 * texture2D(uLawn, rot2 * gPl * 0.0625 + 0.19).rgb;
+            }
+            if (gRoughW > 0.001) {
+              if (gW0 > 0.0) rgh += gW0 * texture2D(uRough, gPr).rgb;
+              if (gW1 > 0.0) rgh += gW1 * texture2D(uRough, gPr1).rgb;
+              if (w2 > 0.0) rgh += w2 * texture2D(uRough, rot2 * gPr * 0.0625 + 0.37).rgb;
+            }
+            vec3 ph = mix(lawn, rgh, gRoughW) * 2.0;
+            float amp = mix(uPh2.z, uPh2.w, gRoughW) * (1.0 - greenW * 0.55) * (gW0 + gW1 * 0.75 + w2 * 0.5);
+            vec3 k = max(1.0 + (ph - 1.0) * amp, 0.05);
+            // broad patches: lighter and darker, yellower and bluer, as real turf is
+            k *= 1.0 + uPh3.x * (b - 0.5) * 2.0;
+            k *= mix(vec3(1.0 - uPh3.z, 1.0 - uPh3.z * 0.6, 1.0 + uPh3.z * 0.2), vec3(1.0 + uPh3.z, 1.0 + uPh3.z * 0.6, 1.0 - uPh3.z), smoothstep(0.3, 0.7, c));
+            diffuseColor.rgb *= mix(k, vec3(1.0), sandW);
+            gBump = uPh3.w * (1.0 - sandW) * (1.0 - greenW * 0.6);
+            a = 0.5;
             if (sandW > 0.01) a = mix(a, 0.5 + (texture2D(uSandPh, vWPos.xz * uPhTune.w).r - 0.5) * 2.2, sandW);
           } else {
             a = texture2D(uDetail, vWPos.xz * mix(1.7, 0.55, len)).r;
           }
           float amp = mix(0.28, 1.15, len);
           float grain = mix(1.0, 1.0 + (a - 0.5) * 0.76 * amp, near * 0.85);
-          grain *= 1.0 + (b - 0.5) * 0.26 * mix(0.35, 1.0, len);
-          grain *= 0.93 + 0.14 * c;
+          if (uPhReady < 0.5) {
+            grain *= 1.0 + (b - 0.5) * 0.26 * mix(0.35, 1.0, len);
+            grain *= 0.93 + 0.14 * c;
+          }
           // mowing sheen: grass leaning away looks lighter, towards you darker, so stripes shift as you look round
           vec3 V = cameraPosition - vWPos;
           vec2 vd = normalize(V.xz + vec2(1e-4));
           float fb = mod(floor((vWPos.z - uFw.x) / uFw.y), 2.0) < 0.5 ? 1.0 : -1.0;
-          float sheen = surf.g * fb * vd.x * 0.075;
+          float sheen = surf.g * fb * vd.x * (uPhReady > 0.5 ? 0.12 : 0.075);
           vec2 d = vWPos.xz - uGreen.xy;
           float y1 = 0.7071 * (d.y - d.x);
           float y2 = 0.7071 * (d.y + d.x);
@@ -499,10 +543,26 @@ function groundMaterial(map, opts = {}) {
           sheen += surf.b * (g1 * dot(vd, vec2(0.7071, 0.7071)) + g2 * dot(vd, vec2(0.7071, -0.7071))) * 0.04;
           diffuseColor.rgb *= grain * (1.0 + sheen);
           vec3 graded = pow(max(diffuseColor.rgb, 0.0), vec3(uGrade.w)) * uGrade.rgb * (1.0 - uRoughDk * smoothstep(0.55, 1.0, len));
+          graded = mix(vec3(dot(graded, vec3(0.2126, 0.7152, 0.0722))), graded, mix(uSat.x, uSat.y, smoothstep(0.55, 1.0, len)));
           diffuseColor.rgb = mix(diffuseColor.rgb, graded, 1.0 - sandW);
           // tree shadows: only the sky lights the grass there, so darker and a little cooler
           float shade = texture2D(uShade, (vWPos.xz - uSurfBox.xy) / uSurfBox.zw).r;
           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.5, 0.55, 0.62), shade);
+        }`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        if (gBump > 0.001 && gW0 > 0.0) {
+          // the photos' bumps, close up (further off they'd average out flat, so they're skipped there)
+          vec3 n = vec3(0.0, 0.0, 1.0);
+          vec2 tilt = vec2(0.0);
+          if (gRoughW < 0.999) tilt += (1.0 - gRoughW) * (texture2D(uLawnN, gPl).xy * 2.0 - 1.0);
+          if (gRoughW > 0.001) tilt += gRoughW * (texture2D(uRoughN, gPr).xy * 2.0 - 1.0);
+          n.xy = gW0 * tilt;
+          vec3 T = (viewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz;
+          vec3 B = (viewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz;
+          normal = normalize(normal * max(n.z, 0.2) + (T * n.x + B * n.y) * gBump);
         }`
       );
   };
@@ -592,6 +652,8 @@ function waterMaterial() {
       }`,
   });
 }
+
+export const GROUND_TUNE = { PHOTO, SURF }; // the ground shader's settings (shared, so they can be tuned live)
 
 export class ShotView {
   constructor(canvas) {
@@ -779,7 +841,7 @@ export class ShotView {
       this.grass.mesh.geometry.dispose();
       this.grass.mesh.material.dispose();
     }
-    this.grass = new GrassField({ uShade: SURF.uShade, uSurfBox: SURF.uSurfBox, uGrade: PHOTO.uGrade, uRoughDk: PHOTO.uRoughDk });
+    this.grass = new GrassField({ uShade: SURF.uShade, uSurfBox: SURF.uSurfBox, uGrade: PHOTO.uGrade, uRoughDk: PHOTO.uRoughDk, uSat: PHOTO.uSat });
     this.holeGroup.add(this.grass.mesh);
 
     this.buildTrees(hole);

@@ -61,7 +61,7 @@ function tuftGeometry() {
 export class GrassField {
   /**
    * shared: uniforms the ground uses that blades share — { uShade, uSurfBox } (tree shadows) and
-   * { uGrade, uRoughDk } (the 3D grass colour).
+   * { uGrade, uRoughDk, uSat } (the 3D grass colour).
    */
   constructor(shared) {
     this.shared = shared;
@@ -142,6 +142,7 @@ export class GrassField {
     this.root.value = T.root;
     const grade = this.shared.uGrade.value;
     const roughDk = this.shared.uRoughDk.value;
+    const sat = this.shared.uSat?.value ?? { x: 1, y: 1 };
     let s = (seed * 2654435761) >>> 0 || 1;
     const rnd = () => ((s = (Math.imul(s ^ (s >>> 15), 2246822519) + 0x6d2b79f5) >>> 0) / 4294967296);
     const col = new THREE.Color();
@@ -193,9 +194,12 @@ export class GrassField {
         // some blades yellower (older, drier), some bluer
         const warm = (rnd() - 0.5) * 2 * T.warm;
         const dk = 1 - roughDk * Math.min(1, Math.max(0, (len - 0.55) / 0.45));
-        C[n * 3] = Math.pow(col.r, grade.w) * grade.x * v * dk * (1 + warm * 1.6);
-        C[n * 3 + 1] = Math.pow(col.g, grade.w) * grade.y * v * dk * (1 + warm * 0.4);
-        C[n * 3 + 2] = Math.pow(col.b, grade.w) * grade.z * v * dk * (1 - warm * 1.2);
+        const gr = [Math.pow(col.r, grade.w) * grade.x, Math.pow(col.g, grade.w) * grade.y, Math.pow(col.b, grade.w) * grade.z];
+        const lum = 0.2126 * gr[0] + 0.7152 * gr[1] + 0.0722 * gr[2];
+        const st = sat.x + (sat.y - sat.x) * Math.min(1, Math.max(0, (len - 0.55) / 0.45));
+        C[n * 3] = (lum + (gr[0] - lum) * st) * v * dk * (1 + warm * 1.6);
+        C[n * 3 + 1] = (lum + (gr[1] - lum) * st) * v * dk * (1 + warm * 0.4);
+        C[n * 3 + 2] = (lum + (gr[2] - lum) * st) * v * dk * (1 - warm * 1.2);
         P[n * 3] = x;
         P[n * 3 + 1] = H(x, y) - 0.003;
         P[n * 3 + 2] = y;

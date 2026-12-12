@@ -206,6 +206,82 @@ function prepDetail(name, channels, size) {
 }
 
 const tex = (id) => path.join(RAW, 'textures', id, `${id}_1K-JPG_Color.jpg`);
+
+/** Wrapping box blur of one float channel (three passes ≈ gaussian). */
+function blurWrap(src, size, r) {
+  let B = src.slice();
+  for (let pass = 0; pass < 3; pass++)
+    for (const horiz of [true, false]) {
+      const nb = new Float32Array(size * size);
+      for (let a = 0; a < size; a++) {
+        let s = 0;
+        for (let i = -r; i <= r; i++) s += horiz ? B[a * size + ((i + size) % size)] : B[((i + size) % size) * size + a];
+        for (let b = 0; b < size; b++) {
+          if (horiz) nb[a * size + b] = s / (2 * r + 1);
+          else nb[b * size + a] = s / (2 * r + 1);
+          const add = (b + r + 1) % size;
+          const sub = (b - r + size) % size;
+          s += horiz ? B[a * size + add] - B[a * size + sub] : B[add * size + a] - B[sub * size + a];
+        }
+      }
+      B = nb;
+    }
+  return B;
+}
+
+/**
+ * Real grass for the 3D ground: the photo's colour as a ratio to its own local average (so the course
+ * map still decides the overall colour of each surface, and the photo's broad blotches, which would show
+ * the tiling, are taken out), stored as half that ratio in plain (linear) values: 128 = the paint as it
+ * is, darker gaps below, bright yellow tips above. And its surface bumps (normal map), for the light.
+ */
+/** Halve an RGBA image (2×2 average): the game camera never sees finer than half the photos' detail. */
+function halve(img) {
+  const W = img.width / 2;
+  const data = Buffer.alloc(W * W * 4);
+  for (let y = 0; y < W; y++)
+    for (let x = 0; x < W; x++)
+      for (let c = 0; c < 4; c++) {
+        const at = (yy, xx) => img.data[((2 * y + yy) * img.width + 2 * x + xx) * 4 + c];
+        data[(y * W + x) * 4 + c] = (at(0, 0) + at(0, 1) + at(1, 0) + at(1, 1) + 2) >> 2;
+      }
+  return { width: W, height: W, data };
+}
+function prepPhoto(id, name) {
+  const img = halve(readJPG(tex(id)));
+  const size = img.width;
+  const lin = (v) => Math.pow((v / 255 + 0.055) / 1.055, 2.4);
+  const out = Buffer.alloc(size * size * 4);
+  const ratio = [];
+  for (let c = 0; c < 4; c++) {
+    // channels R, G, B, then brightness
+    const L = new Float32Array(size * size);
+    for (let i = 0; i < size * size; i++) {
+      const [r, g, b] = [0, 1, 2].map((k) => lin(img.data[i * 4 + k]));
+      L[i] = c < 3 ? [r, g, b][c] : 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+    const B = blurWrap(L, size, Math.round(size / 12));
+    ratio.push(L.map((v, i) => v / Math.max(B[i], 1e-4)));
+  }
+  // each channel's change kept near the brightness change: grass has so little blue that its own ratio
+  // is mostly noise (it came out as purple sparkles)
+  for (let i = 0; i < size * size; i++) {
+    const Lr = ratio[3][i];
+    for (let c = 0; c < 3; c++) {
+      const rc = Math.min(Lr * 1.35, Math.max(Lr * 0.75, ratio[c][i]));
+      const v = Lr + (rc - Lr) * (c === 2 ? 0.3 : 0.8);
+      out[i * 4 + c] = Math.max(0, Math.min(255, Math.round(v * 0.5 * 255)));
+    }
+  }
+  for (let i = 0; i < size * size; i++) out[i * 4 + 3] = 255;
+  fs.mkdirSync(path.join(OUT, 'ground'), { recursive: true });
+  const cj = jpeg.encode({ data: out, width: size, height: size }, 86).data;
+  fs.writeFileSync(path.join(OUT, 'ground', `${name}_c.jpg`), cj);
+  const nrm = halve(readJPG(path.join(RAW, 'textures', id, `${id}_1K-JPG_NormalGL.jpg`)));
+  const nj = jpeg.encode({ data: Buffer.from(nrm.data), width: nrm.width, height: nrm.height }, 84).data;
+  fs.writeFileSync(path.join(OUT, 'ground', `${name}_n.jpg`), nj);
+  console.log(`${name}: ${size}x${size}, colour ${(cj.length / 1024).toFixed(0)} KB, bumps ${(nj.length / 1024).toFixed(0)} KB`);
+}
 const skies = {
   midday: prepSky('kloofendal_48d_partly_cloudy_puresky', 'midday'),
   clear: prepSky('kloofendal_43d_clear_puresky', 'clear'),
@@ -216,6 +292,8 @@ const skies = {
 // R: short grass (fairway, green, tee)  G: rough  B: thick rough
 prepDetail('grass', [detailChannel(tex('Grass005'), 512), detailChannel(tex('Grass006'), 512), detailChannel(tex('Grass004'), 512)], 512);
 prepDetail('sand', [detailChannel(tex('Ground093C'), 256, 1.2)], 256);
+prepPhoto('Grass005', 'lawn'); // fairway, tee, fringe and (finer) green
+prepPhoto('Grass004', 'rough');
 
 // ---------- trees (EZ-Tree's bark and leaf textures) ----------
 // Leaf cards are already compact palette PNGs with transparency, so they're copied as they are; bark
