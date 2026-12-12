@@ -9,6 +9,7 @@ import {
   distToPolyline,
   polylineLength,
   dist,
+  smoothLine,
 } from './util.js';
 
 export const HOLES = [
@@ -86,8 +87,13 @@ export const HOLES = [
       { cx: 92, cy: 28, rx: 6, ry: 3, rot: 0.1, seed: 16 },
     ],
     water: [
-      { cx: 107, cy: 212, rx: 31, ry: 7, rot: -0.39, seed: 31, wobble: 0.1, n: 13 },
-      { cx: 149, cy: 160, rx: 18, ry: 26, rot: 0.2, seed: 32 },
+      // a river crossing the hole, in from the woods on one side and away into them on the other
+      {
+        river: [[-130, 300], [-88, 268], [-50, 262], [-14, 252], [20, 246], [50, 232], [80, 226], [108, 215], [134, 206], [162, 206], [192, 196], [222, 184], [252, 182], [282, 175], [314, 170], [350, 150], [392, 140]],
+        width: [9, 10, 10, 11, 13, 11, 12, 14, 12, 10, 13, 15, 12, 11, 10, 10, 9],
+        seed: 31,
+      },
+      { cx: 152, cy: 138, rx: 17, ry: 22, rot: 0.2, seed: 32 },
     ],
   },
 ];
@@ -166,7 +172,21 @@ function build(def, index) {
   // Extra target greens (range): each with its own flag.
   hole.targets = (def.targets || []).map((t) => ({ ...t, pin: { x: t.cx, y: t.cy }, path: smoothClosedPath(blobPoints({ ...t, wobble: 0.08, n: 10 })) }));
   hole.flags = [hole.pin, ...hole.targets.map((t) => t.pin)];
-  hole.waterPaths = def.water.map((w) => smoothClosedPath(blobPoints(w)));
+  // Ponds are blobs; a river is a winding band along its line (its ends out in the woods). A river
+  // also carries its smooth centre line and half width, and a middle point and reach like a pond's.
+  hole.water = def.water.map((w) => {
+    if (!w.river) return w;
+    const line = smoothLine(w.river, 4);
+    const hw = Math.max(...w.width) / 2;
+    const xs = line.map((p) => p[0]);
+    const ys = line.map((p) => p[1]);
+    // the middle: the point on the line nearest the middle of the hole
+    const mid = line.reduce((b, p) => (dist(p[0], p[1], def.bounds.w / 2, def.bounds.h / 2) < dist(b[0], b[1], def.bounds.w / 2, def.bounds.h / 2) ? p : b));
+    return { ...w, line, hw, cx: mid[0], cy: mid[1], rx: (Math.max(...xs) - Math.min(...xs)) / 2, ry: (Math.max(...ys) - Math.min(...ys)) / 2 + hw, rot: 0 };
+  });
+  hole.waterPaths = hole.water.map((w) => (w.river ? smoothClosedPath(fairwayPoints(w.river, w.width.map((x) => x / 2), w.seed, { wander: 0.18, step: 3 })) : smoothClosedPath(blobPoints(w))));
+  // the strip of rough along a river's banks (the fairway stops short of it)
+  hole.riverBanks = hole.water.filter((w) => w.river).map((w) => smoothClosedPath(fairwayPoints(w.river, w.width.map((x) => x / 2 + 4.5), w.seed, { wander: 0.12, step: 3 })));
   // Bunkers: bigger and lobed, but never cut into a green or a pond (shrunk until they clear them).
   hitCtx.lineWidth = 6;
   const clearOf = (pts) =>
@@ -201,6 +221,7 @@ export function surfaceAt(hole, x, y) {
     if (hitCtx.isPointInStroke(t.path, x, y)) return 'fringe';
   }
   if (hitCtx.isPointInPath(hole.teePath, x, y)) return 'tee';
+  for (const p of hole.riverBanks || []) if (hitCtx.isPointInPath(p, x, y)) return 'rough';
   for (const p of hole.fairwayPaths) if (hitCtx.isPointInPath(p, x, y)) return 'fairway';
   return 'rough';
 }
@@ -292,6 +313,7 @@ function generateTrees(hole) {
     const inside = x > 6 && y > 6 && x < w - 6 && y < h - 6;
     if (inside) continue;
     const r = 4.5 + rnd() * 4.5;
+    if (hole.water.some((wd) => wd.line && distToPolyline(x, y, wd.line) < wd.hw + r * 0.8 + 2)) continue;
     if (fits(x, y, r, false)) add(x, y, r);
   }
   // Scattered stands of trees through the rough: thicker further from the playing line.

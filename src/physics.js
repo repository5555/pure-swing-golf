@@ -57,6 +57,128 @@ function aero(S) {
 const windFactor = (h) => Math.min(1.25, Math.max(0.5, Math.pow((Math.max(h, 0) + 0.5) / 10, 0.22)));
 
 /**
+ * A ball meeting the hole, played out with real contact physics (all in metres, relative to the
+ * green's surface). The ball is a sphere; the hole is a round opening in the green with a sharp rim,
+ * straight walls and a bottom, and the flagstick (when it's in) a thin post in the middle.
+ * Gravity acts on it (as on a rolling ball: 5/7 of its pull along whatever it's resting on), and every
+ * contact pushes back along its normal. Nothing is scripted:
+ *  - a ball whose centre passes over the hole drops onto the rim; slow enough, it falls in;
+ *  - quick and off-centre, the rim's inward push is what curves it round the edge, and it climbs back
+ *    out on a new line: a lip-out (and, very rarely, round and in);
+ *  - quick through the middle, it falls across the hole and catches the far side: under the rim it's
+ *    in, on the rim it pops up and on;
+ *  - with the pin in, it can hit the stick and drop, or bounce off it.
+ * p, v: the ball's centre (green surface at z = 0 here) and velocity; returns where it leaves the hole
+ * (or that it's in). sample(t, p) records its path for playback (z below 0 while it dips).
+ */
+function meetCup(p, v, pin, t0, pinIn, sample) {
+  const Rc = PHYS.cupR;
+  const D = 0.128; // down to the bottom of the cup
+  const PR = 0.0096; // flagstick radius
+  const g = 9.81;
+  const roll = SURF.green.roll;
+  const dt = 1 / 4000;
+  let x = p[0] - pin[0];
+  let y = p[1] - pin[1];
+  let z = R; // height of the ball's centre above the green
+  let vx = v[0];
+  let vy = v[1];
+  let vz = 0;
+  const entry = { t: t0, vx, vy, x, y };
+  const dir0 = Math.atan2(vy, vx);
+  let t = t0;
+  let next = t0 + PHYS.sampleDt;
+  let minZ = R;
+  let pinHit = false;
+  let support = null; // the normal of what it rested on last step
+  const trace = [];
+  for (let i = 0; i < 4000 * 3; i++) {
+    // gravity: a ball resting on something rolls down it (5/7 of the pull along it); in the air, all of it
+    let ax = 0, ay = 0, az = -g;
+    if (support) {
+      const gn = -g * support[2];
+      const tx = -gn * support[0], ty = -gn * support[1], tz = -g - gn * support[2];
+      ax = (5 / 7) * tx;
+      ay = (5 / 7) * ty;
+      az = (5 / 7) * tz + gn * support[2];
+      // rolling resistance along the way it's going
+      const hs = Math.hypot(vx, vy);
+      if (hs > 1e-6) {
+        const k = Math.min(hs, roll * dt) / hs;
+        vx -= vx * k;
+        vy -= vy * k;
+      }
+    }
+    vx += ax * dt;
+    vy += ay * dt;
+    vz += az * dt;
+    x += vx * dt;
+    y += vy * dt;
+    z += vz * dt;
+    // contacts: push the ball out of whatever it's sunk into, and take away the speed it had into it
+    support = null;
+    for (let pass = 0; pass < 2; pass++) {
+      const d = Math.hypot(x, y) || 1e-9;
+      const ux = x / d, uy = y / d;
+      const hits = [];
+      if (d >= Rc) hits.push([z, 0, 0, 1, 0.3]); // the green
+      else if (z >= 0) {
+        const er = d - Rc; // to the rim's edge
+        const dist = Math.hypot(er, z);
+        hits.push([dist, (er / dist) * ux, (er / dist) * uy, z / dist, 0.1]); // (the rim: a soft turf edge)
+      } else hits.push([Rc - d, -ux, -uy, 0, 0.35]); // the wall
+      hits.push([z + D, 0, 0, 1, 0.3]); // the bottom
+      if (pinIn) hits.push([d - PR, ux, uy, 0, 0.15, true]); // the flagstick (a dead knock: it gives)
+      for (const [dist, nx, ny, nz, e, isPin] of hits) {
+        const pen = R - dist;
+        if (pen <= 0) continue;
+        x += nx * pen;
+        y += ny * pen;
+        z += nz * pen;
+        const vn = vx * nx + vy * ny + vz * nz;
+        if (vn < 0) {
+          const k = (1 + (-vn > 0.25 ? e : 0)) * vn;
+          vx -= k * nx;
+          vy -= k * ny;
+          vz -= k * nz;
+          if (isPin) pinHit = true;
+          if (nz === 0) {
+            // a knock against the wall or the stick takes some pace off along it too
+            vx *= isPin ? 0.7 : 0.9;
+            vy *= isPin ? 0.7 : 0.9;
+          }
+        }
+        if (nz > 0.05 && (!support || nz > support[2])) support = [nx, ny, nz];
+      }
+    }
+    t += dt;
+    minZ = Math.min(minZ, z);
+    if (t >= next) {
+      trace.push([t, [pin[0] + x, pin[1] + y, z - R]]);
+      next += PHYS.sampleDt;
+    }
+    const d = Math.hypot(x, y);
+    // in: its centre is down below the rim (only a straight wall around it now, nothing to climb)
+    if (z < -0.15 * R && vz <= 0) {
+      // A plain drop goes to the game's own drop-in from where it reached the hole; one that rode
+      // the rim first plays that out, then drops from where it went over.
+      const turned = Math.abs(Math.atan2(Math.sin(Math.atan2(vy, vx) - dir0), Math.cos(Math.atan2(vy, vx) - dir0)));
+      if (turned < 0.5 && !pinHit) return { holed: true, t: entry.t, p: [pin[0] + entry.x, pin[1] + entry.y, 0], vx: entry.vx, vy: entry.vy };
+      for (const [tt, q] of trace) sample(tt, q);
+      return { holed: true, t, p: [pin[0] + x, pin[1] + y, z - R], vx, vy };
+    }
+    // out: back up on the green, on its way
+    if (d > Rc + 0.001 && z <= R + 1e-4 && Math.abs(vz) < 0.05) {
+      for (const [tt, q] of trace) sample(tt, q);
+      const turned = Math.abs(Math.atan2(Math.sin(Math.atan2(vy, vx) - dir0), Math.cos(Math.atan2(vy, vx) - dir0)));
+      return { holed: false, t, p: [pin[0] + x, pin[1] + y, 0], v: [vx, vy, 0], lip: minZ < R - 0.002 || turned > 0.1 || pinHit, lipT: t0 + 0.05, pin: pinHit };
+    }
+  }
+  // (still rattling about after 3 s: it's in)
+  return { holed: true, t, p: [pin[0] + x, pin[1] + y, Math.min(0, z - R)], vx, vy };
+}
+
+/**
  * Simulate a full shot from launch to rest.
  * opts: {
  *   x, y (yd, map), h0 (yd, tee height), heading (rad, map), speed (m/s), launchDeg,
@@ -70,11 +192,11 @@ const windFactor = (h) => Math.min(1.25, Math.max(0.5, Math.pow((Math.max(h, 0) 
 export function simulateShot(o) {
   const rand = o.rand || Math.random;
   const out = { t: [], x: [], y: [], z: [], events: [] };
-  const push = (t, p) => {
+  const push = (t, p, dip = false) => {
     out.t.push(t);
     out.x.push(p[0] / YD);
     out.y.push(-p[1] / YD);
-    out.z.push(Math.max(0, p[2]) / YD);
+    out.z.push((dip ? p[2] : Math.max(0, p[2])) / YD);
   };
   const dirE = Math.sin(o.heading);
   const dirN = Math.cos(o.heading);
@@ -199,7 +321,6 @@ export function simulateShot(o) {
     const a = (5 / 7) * GRAV * k;
     return [-a * gr.x, a * gr.y];
   };
-  const EDGE = PHYS.cupR + R * 0.6; // the ball's centre can be this far out and still hang over the hole
   let s = w * (o.launchDeg > 0 ? 1 : 0); // backspin (rad/s) about the horizontal axis
   if (o.rollSpeed != null) {
     // A putt: start rolling directly.
@@ -209,8 +330,6 @@ export function simulateShot(o) {
   let airborne = p[2] > 0.001 || v[2] < 0;
   let rolling = !airborne && o.rollSpeed != null;
   let landed = false;
-  let lipped = false;
-  let overCup = false;
   const gdt = 1 / 480;
   for (let guard = 0; guard < 480 * 40; guard++) {
     const surf = o.surface(p[0] / YD, -p[1] / YD);
@@ -333,57 +452,23 @@ export function simulateShot(o) {
       }
       p[0] += v[0] * gdt;
       p[1] += v[1] * gdt;
-      // Cup
-      const dc = Math.hypot(p[0] - pin[0], p[1] - pin[1]);
-      const toX = pin[0] - p[0];
-      const toY = pin[1] - p[1];
-      if (dc >= EDGE) overCup = false;
-      // Judge each pass over the hole once, as the ball reaches the lip, by how far off the middle its
-      // line runs. It drops if its centre goes over the hole slowly enough; just hanging over the
-      // edge, only if it's nearly stopped. Too quick: it catches the lip, rides round the rim and spins out.
-      else if (!overCup) {
-        overCup = true;
-        const cross = sp > 1e-6 ? (v[0] * toY - v[1] * toX) / sp : 0;
-        const off = Math.abs(cross) / PHYS.cupR; // 0 = dead centre, 1 = centre over the rim
-        const vmax = off < 1 ? PHYS.cupCaptureSpeed * Math.sqrt(1 - off * off) + 0.12 : 0.35 * (1 - (Math.abs(cross) - PHYS.cupR) / (EDGE - PHYS.cupR));
-        if (sp < vmax) {
+      // The hole: once the ball's centre is over it, play out what the hole does to it.
+      if (Math.hypot(p[0] - pin[0], p[1] - pin[1]) < PHYS.cupR) {
+        const r = meetCup(p, v, pin, t, o.pinIn !== false, (tt, q) => push(tt, q, true));
+        if (r.holed) {
           // (the game drops it in from here: on along its line and down)
-          out.events.push({ t, type: 'holed', vx: v[0], vy: v[1] });
-          out.end = t;
-          push(t, p);
+          out.events.push({ t: r.t, type: 'holed', vx: r.vx, vy: r.vy });
+          out.end = r.t;
+          push(r.t, r.p, true);
           return out;
         }
-        if (!lipped && off > 0.3 && sp < vmax + 1.5) {
-          lipped = true;
-          out.events.push({ t, type: 'lip' });
-          const rx = p[0] - pin[0];
-          const ry = p[1] - pin[1];
-          const a0 = Math.atan2(ry, rx);
-          const turn = Math.sign(rx * v[1] - ry * v[0]) || 1; // which way round it goes
-          const rr = PHYS.cupR * 0.97;
-          const sweep = (0.6 + rand() * 1.5) * (off < 1 ? 1 : 0.6); // up to a horseshoe
-          const w = (sp * 0.8) / rr;
-          const T = sweep / w;
-          const n = Math.max(3, Math.ceil(T / PHYS.sampleDt));
-          let a = a0;
-          for (let k = 1; k <= n; k++) {
-            a = a0 + (turn * sweep * k) / n;
-            const r = dc + (rr - dc) * Math.min(1, k / (n * 0.3));
-            push(t + (T * k) / n, [pin[0] + r * Math.cos(a), pin[1] + r * Math.sin(a), 0]);
-          }
-          t += T;
-          nextSample = t + PHYS.sampleDt;
-          p[0] = pin[0] + (rr + 0.003) * Math.cos(a);
-          p[1] = pin[1] + (rr + 0.003) * Math.sin(a);
-          // off it goes along the rim's tangent (a little outwards), much slower
-          const out2 = sp * (0.45 + rand() * 0.15);
-          const tx = -Math.sin(a) * turn;
-          const ty = Math.cos(a) * turn;
-          v = [(tx + Math.cos(a) * 0.25) * out2, (ty + Math.sin(a) * 0.25) * out2, 0];
-        } else if (off < 1) {
-          // straight over the top: it hops the hole and loses some pace
-          v = [v[0] * 0.8, v[1] * 0.8, 0];
-        }
+        t = r.t;
+        nextSample = t + PHYS.sampleDt;
+        p = r.p;
+        v = r.v;
+        s = -Math.hypot(v[0], v[1]) / R; // rolling again
+        if (r.lip) out.events.push({ t: r.lipT, type: 'lip', pin: r.pin });
+        continue;
       }
     }
     t += gdt;

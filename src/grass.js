@@ -118,7 +118,7 @@ export class GrassField {
           `#include <color_fragment>
           diffuseColor.rgb *= mix(uRoot, 1.12, sqrt(vH)); // shaded at the root, catching the light at the tip
           float shade = texture2D(uShade, (vMap - uSurfBox.xy) / uSurfBox.zw).r;
-          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.5, 0.55, 0.62), shade);`
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.36, 0.41, 0.5), shade);`
         );
     };
     this.mesh = new THREE.Mesh(g, mat);

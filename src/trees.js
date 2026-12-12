@@ -1,5 +1,5 @@
-// Realistic trees. EZ-Tree (src/eztree.js) grows a handful of tree types once — oaks, ashes and aspens
-// in two sizes and two pines — with real bark and leaf-card textures. Every tree on a hole is one of
+// Realistic trees. EZ-Tree (src/eztree.js) grows a dozen tree types once — oaks (one big and spreading),
+// ashes and aspens, two pines and a spruce, and two bushes — with real bark and leaf-card textures. Every tree on a hole is one of
 // those, turned, sized and tinted. To stay fast on phones:
 //  • only the trees near the camera are drawn in full 3D (all copies of a type in one draw call);
 //  • every tree further off is a flat picture of the same tree type, made once at load, turned to face
@@ -14,7 +14,8 @@ const REBUCKET = 4; // yards the camera moves before near/far is worked out agai
 
 // Tree types: which EZ-Tree preset, its leaf and bark textures, and how much fuller than the preset to
 // grow the crown (more leaf cards, and bigger: [count, size]). Pines, broadleaf trees and bushes are
-// chosen separately (the course data says which each tree is).
+// chosen separately (the course data says which each tree is). `tune` reshapes a preset into a tree of
+// its own (a new seed grows a new tree from the same recipe).
 const TYPES = [
   { preset: 'Oak Medium', leaf: 'oak', bark: 'oak', kind: 'broad', full: [1.6, 1.35] },
   { preset: 'Oak Large', leaf: 'oak', bark: 'oak', kind: 'broad', full: [1.6, 1.3] },
@@ -26,7 +27,32 @@ const TYPES = [
   { preset: 'Aspen Large', leaf: 'aspen', bark: 'birch', kind: 'broad', tint: 0x668f46, full: [1.6, 1.3] },
   { preset: 'Pine Medium', leaf: 'pine', bark: 'pine', kind: 'pine', full: [1.7, 1.3] },
   { preset: 'Pine Large', leaf: 'pine', bark: 'pine', kind: 'pine', full: [1.7, 1.3] },
+  // a big spreading parkland oak: short trunk, wide low limbs, deep green
+  {
+    preset: 'Oak Large', leaf: 'oak', bark: 'oak', kind: 'broad', tint: 0xb4c890, full: [1.45, 1.4],
+    tune: (o) => {
+      o.seed = 9187;
+      o.branch.angle[1] = 62;
+      o.branch.length[0] = 46;
+      o.branch.length[1] = 31;
+      o.branch.start[1] = 0.36;
+      o.branch.children[0] = 10;
+    },
+  },
+  // a spruce: a narrow dark spire, its boughs drooping
+  {
+    preset: 'Pine Large', leaf: 'pine', bark: 'pine', kind: 'pine', tint: 0x9bb8a6, full: [1.9, 1.35],
+    tune: (o) => {
+      o.seed = 7713;
+      o.branch.gnarliness[0] = 0; // dead straight
+      o.branch.angle[1] = 118;
+      o.branch.length[1] = 21;
+      o.branch.children[0] = 104;
+      o.branch.start[1] = 0.14;
+    },
+  },
   { preset: 'Bush 1', leaf: 'ash', bark: 'oak', kind: 'bush', full: [1.3, 1.2] },
+  { preset: 'Bush 2', leaf: 'oak', bark: 'oak', kind: 'bush', tint: 0xc4d6a0, full: [1.6, 1.25] },
 ];
 const pool = (kind) => TYPES.map((t, i) => i).filter((i) => TYPES[i].kind === kind);
 const BROAD = pool('broad');
@@ -73,6 +99,7 @@ function addSway(mat) {
 function growType(type, tex) {
   const t = new Tree();
   t.loadPreset(type.preset);
+  type.tune?.(t.options);
   // Slimmer limbs (leaves hide most of them): fewer sides and sections per branch.
   const o = t.options;
   for (let l = 0; l <= 3; l++) {
@@ -139,8 +166,8 @@ function bakeAtlas(renderer, types) {
   const rows = Math.ceil(types.length / ATLAS_COLS);
   const rt = new THREE.WebGLRenderTarget(ATLAS_COLS * CELL, rows * CELL, { colorSpace: THREE.SRGBColorSpace, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(0xd9e8ff, 0x3a5228, 1.15));
-  const sun = new THREE.DirectionalLight(0xffeccc, 2.8);
+  scene.add(new THREE.HemisphereLight(0xd9e8ff, 0x3a5228, 1.02));
+  const sun = new THREE.DirectionalLight(0xffeccc, 3.0);
   sun.position.set(0.5, 1, 1.2);
   scene.add(sun);
   const cam = new THREE.OrthographicCamera(-0.5, 0.5, 1, 0, -10, 10);
@@ -273,7 +300,8 @@ export function plantForest(kit, trees, H) {
   // Each tree: its type, where it stands and how it's turned, sized and tinted.
   const plants = trees.map((t) => {
     const kinds = t.bush ? BUSHES : t.pine ? PINES : BROAD;
-    const ti = kinds[t.v % kinds.length];
+    // (mixed by how the tree is turned as well, so every type turns up whatever range v covers)
+    const ti = kinds[(t.v + Math.floor(t.rot * 7)) % kinds.length];
     const h = t.pine ? t.h * 1.15 : t.h;
     q.setFromAxisAngle(UPV, t.rot);
     p.set(t.x, H(t.x, t.y) - 0.3, t.y);

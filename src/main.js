@@ -256,7 +256,7 @@ function takeShot(r) {
     r.shape = shapeName(r);
   }
   updateSlope();
-  G.shot = createShot({ ball: G.ball, aim: G.aim, club: G.club, lie: G.lie, spin: G.club.putter ? 0 : G.spin, wind: G.wind, swing: r, hole: G.hole, loft, slope: G.lie === 'tee' ? null : G.slope });
+  G.shot = createShot({ ball: G.ball, aim: G.aim, club: G.club, lie: G.lie, spin: G.club.putter ? 0 : G.spin, wind: G.wind, swing: r, hole: G.hole, loft, slope: G.lie === 'tee' ? null : G.slope, pinIn: !G.pinOut });
   sfx.impact(r.contact, G.club, G.shot.launch.ballMph, { lie: G.lie, label: r.contactLabel, rollMph: G.shot.launch.rollMph });
   shotView.impactFx({ x: G.ball.x, y: G.ball.y, aim: G.aim, lie: G.lie, club: G.club, label: r.contactLabel });
   if (G.shot.phase === 'flight') sfx.flight(G.shot.launch.ballMph, G.shot.T);
@@ -349,7 +349,8 @@ function dropInCup(dt, c = G.cup) {
   const g = 10.7; // yd/s²
   const D = CUP_DEPTH;
   const tf = Math.sqrt((2 * D) / g);
-  const td = c.t - fall / v;
+  // (one that rode the rim first is already part way down when it goes)
+  const td = c.z0 < 0 ? c.t + Math.sqrt((2 * -c.z0) / g) : c.t - fall / v;
   if (td <= 0) G.cupDrop = 0;
   else if (td < tf) G.cupDrop = -0.5 * g * td * td;
   else {
@@ -359,7 +360,8 @@ function dropInCup(dt, c = G.cup) {
   }
 }
 function startCupDrop() {
-  return { from: G.prevBall || { x: G.ball.x, y: G.ball.y }, at: { x: G.ball.x, y: G.ball.y }, speed: G.ballSpeed ?? 0.6, pinIn: !G.pinOut, t: 0 };
+  G.cupDrop = Math.min(0, G.ball.z || 0); // (drawn from where it is, from the very first frame)
+  return { from: G.prevBall || { x: G.ball.x, y: G.ball.y }, at: { x: G.ball.x, y: G.ball.y }, speed: G.ballSpeed ?? 0.6, pinIn: !G.pinOut, t: 0, z0: Math.min(0, G.ball.z || 0) };
 }
 
 /** The swing missed the ball: it counts (like real golf), but the ball doesn't move. */

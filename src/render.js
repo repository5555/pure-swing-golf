@@ -236,6 +236,30 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
     g.restore();
   }
 
+  // Along a river the fairway gives way to a strip of rough on each bank (ending in its first cut,
+  // as it does at its other edges).
+  for (const bp of hole.riverBanks || []) {
+    for (const fw of hole.fairwayPaths) {
+      g.save();
+      g.clip(fw);
+      g.save();
+      g.clip(bp);
+      g.fillStyle = C.rough;
+      g.fill(bp);
+      noiseFill(g, noise, S, bp);
+      g.restore();
+      g.lineJoin = 'round';
+      g.strokeStyle = C.firstCut;
+      g.filter = 'blur(' + Math.max(0.5, S * 0.7) + 'px)';
+      g.lineWidth = 4.5;
+      g.stroke(bp);
+      g.filter = 'none';
+      g.lineWidth = 3;
+      g.stroke(bp);
+      g.restore();
+    }
+  }
+
   // Tee box
   g.save();
   g.fillStyle = C.firstCut;

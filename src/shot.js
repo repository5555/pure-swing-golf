@@ -135,7 +135,7 @@ function treeTest(hole, ball) {
  * Build a shot from the swing analysis: work out launch conditions, simulate, and
  * return a playback object for advance().
  */
-export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft = 0, slope = null }) {
+export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft = 0, slope = null, pinIn = true }) {
   const le = lieEffect(club, lie);
   let startDeg = swing.startDeg;
   let curveDeg = swing.curveDeg;
@@ -165,6 +165,7 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft
     wind: { vx: wind.vx, vy: wind.vy },
     surface: (x, y) => surfaceAt(hole, x, y),
     pin: hole.pin,
+    pinIn,
     slope: hole.slope,
     greenGrad: buildTerrain(hole).greenGrad,
     groundGrad: buildTerrain(hole).groundGrad,
@@ -309,7 +310,8 @@ export function advance(s, dt) {
     s.phase = 'done';
     s.x = x[x.length - 1];
     s.y = y[y.length - 1];
-    s.z = 0;
+    // (a ball that went in after riding the rim is already part way down)
+    s.z = ev.type === 'holed' ? Math.min(0, z[z.length - 1]) : 0;
   }
   return ev.type;
 }

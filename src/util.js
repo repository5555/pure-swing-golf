@@ -62,6 +62,23 @@ export function blobPoints({ cx, cy, rx, ry, rot = 0, seed = 1, wobble = 0.14, n
   return pts;
 }
 
+/** A smooth curve through a line's points (Catmull-Rom), as points about `step` apart. */
+export function smoothLine(line, step = 2) {
+  const n = line.length;
+  const cr = (a, b, c, d, t) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
+  const out = [];
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = line[Math.max(0, i - 1)];
+    const p1 = line[i];
+    const p2 = line[i + 1];
+    const p3 = line[Math.min(n - 1, i + 2)];
+    const k = Math.max(1, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / step));
+    for (let j = 0; j < k; j++) out.push([cr(p0[0], p1[0], p2[0], p3[0], j / k), cr(p0[1], p1[1], p2[1], p3[1], j / k)]);
+  }
+  out.push([...line[n - 1]]);
+  return out;
+}
+
 /** Fairway-style ribbon around a centre line with per-point half widths. */
 export function ribbonPoints(line, widths) {
   const n = line.length;

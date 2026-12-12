@@ -3,7 +3,7 @@
 // The places you play from (tees, fairways, greens) stay close to flat, because the ball's
 // physics treats the ground as flat; the ball, golfer, trees and flag are drawn on this surface.
 // Units are yards; (x, y) are map coordinates, the result is height.
-import { distToPolyline } from './util.js';
+import { distToPolyline, distToSegment } from './util.js';
 
 export const MARGIN = 40; // matches the painted ground's margin round the hole
 export const WATER_LEVEL = -0.75;
@@ -53,7 +53,7 @@ function outside(hole, x, y) {
 }
 
 /** The ground away from any feature: broad rolls, plus hills climbing beyond the boundary. */
-function natural(hole, x, y, s) {
+function natural(hole, x, y, s, riverDist = Infinity) {
   // (a hole can ask for gentler ground: the range is a near-level field with just a little roll)
   const rel = hole.relief || {};
   const roll = ((fbm(x / 55, y / 55, s) - 0.5) * 4.4 + (fbm(x / 16, y / 16, s + 5) - 0.5) * 0.8) * (rel.roll ?? 1);
@@ -67,7 +67,9 @@ function natural(hole, x, y, s) {
     smooth(0, 90, out) * (8 + 34 * fbm(x / 110, y / 110, s + 13)) +
     smooth(60, 260, out) * 18 +
     smooth(240, 650, out) * (30 + 80 * fbm(x / 260, y / 260, s + 29));
-  return { roll, hills, broad };
+  // (a river runs on out through the hills in a valley of its own, so it winds away out of sight)
+  const valley = riverDist < Infinity ? smooth(10, 45, riverDist) : 1;
+  return { roll, hills: hills * valley, broad };
 }
 
 /** Separable box blur, run twice (close to a gaussian). */
@@ -131,10 +133,45 @@ export function buildTerrain(hole) {
   // Each pond sits on its own level: the big rises and dips flatten out round it to the height of
   // the ground at the pond, and nothing near it dips below its bank, so it neither floods the grass
   // nor sits dry above its water. (zone: 1 under the pond's water surface, fading out 35 yd beyond.)
-  const ponds = (hole.water || []).map((wd) => ({ ...wd, r: Math.max(wd.rx, wd.ry) + 10, bank: natural(hole, wd.cx, wd.cy, s).broad }));
+  // (a river sits at the level of the lowest ground it crosses in the hole: the land falls to it)
+  const riverBank = (wd) => {
+    let lo = Infinity;
+    for (const [x, y] of wd.line) if (x >= 0 && y >= 0 && x <= w && y <= h) lo = Math.min(lo, natural(hole, x, y, s).broad);
+    return lo === Infinity ? natural(hole, wd.cx, wd.cy, s).broad : lo;
+  };
+  const ponds = (hole.water || []).map((wd) => ({ ...wd, r: Math.max(wd.rx, wd.ry) + 10, bank: wd.line ? riverBank(wd) : natural(hole, wd.cx, wd.cy, s).broad }));
+  // A river's distance from its centre line, worked out once over the whole ground (it's asked a lot).
+  for (const pd of ponds) {
+    if (!pd.line) continue;
+    // (only near it matters: nothing reaches further than LIM yd, so each stretch of the line fills in
+    // just the ground within LIM of itself)
+    const LIM = 100;
+    const dd = new Float32Array(W * H).fill(LIM);
+    const L = pd.line;
+    for (let q = 0; q < L.length - 1; q++) {
+      const [ax, ay] = L[q];
+      const [bx, by] = L[q + 1];
+      const i0 = Math.max(0, Math.floor(Math.min(ax, bx) - LIM - x0));
+      const i1 = Math.min(W - 1, Math.ceil(Math.max(ax, bx) + LIM - x0));
+      const j0 = Math.max(0, Math.floor(Math.min(ay, by) - LIM - y0));
+      const j1 = Math.min(H - 1, Math.ceil(Math.max(ay, by) + LIM - y0));
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const d = distToSegment(x0 + i, y0 + j, ax, ay, bx, by);
+          if (d < dd[j * W + i]) dd[j * W + i] = d;
+        }
+      }
+    }
+    pd.distAt = (x, y) => {
+      const i = Math.round(x - x0);
+      const j = Math.round(y - y0);
+      return i >= 0 && j >= 0 && i < W && j < H ? dd[j * W + i] : distToPolyline(x, y, pd.line);
+    };
+  }
   // How far (yd) a spot is beyond a pond's water and its drawn surface (0 inside), measured from
   // the pond's own rotated outline, so a long thin pond reaches only as far as it really goes.
   const pondOut = (pd, x, y) => {
+    if (pd.line) return Math.max(0, pd.distAt(x, y) - (pd.hw * 1.15 + 8));
     const c = Math.cos(pd.rot || 0);
     const sn = Math.sin(pd.rot || 0);
     const dx = x - pd.cx;
@@ -207,7 +244,7 @@ export function buildTerrain(hole) {
   // a green or tee with a pond nearby sits well clear of its water
   const clear = (base, x, y, extra) => {
     let v = base;
-    for (const pd of ponds) if (Math.hypot(x - pd.cx, y - pd.cy) - pd.r < 70) v = Math.max(v, pd.bank + 1.2 + extra);
+    for (const pd of ponds) if ((pd.line ? pd.distAt(x, y) - pd.hw - 10 : Math.hypot(x - pd.cx, y - pd.cy) - pd.r) < 70) v = Math.max(v, pd.bank + 1.2 + extra);
     return v;
   };
   const gBase = clear(gn.roll * 0.25 + settle(gn.broad, g.cx, g.cy), g.cx, g.cy, 0);
@@ -253,7 +290,9 @@ export function buildTerrain(hole) {
     for (let i = 0; i < W; i++) {
       const x = x0 + i;
       const k = j * W + i;
-      const { roll, hills, broad } = natural(hole, x, y, s);
+      let rd = Infinity;
+      for (const pd of ponds) if (pd.distAt) rd = Math.min(rd, pd.distAt(x, y));
+      const { roll, hills, broad } = natural(hole, x, y, s, rd);
       const near = 1 - smooth(0, 0.35, waterWide[k]);
       const flat = play[k];
       // mounds rise through the rough as you get further from the line of play
@@ -361,8 +400,19 @@ export function buildTerrain(hole) {
     const fx = x - x0;
     const fy = y - y0;
     if (fx < 0 || fy < 0 || fx > W - 1 || fy > H - 1) {
-      const n = natural(hole, x, y, s);
-      return n.roll + n.hills + n.broad;
+      // beyond the shaped ground: the land as it lies (falling to a river that runs out through it)
+      let rd = Infinity;
+      let broad = null;
+      for (const pd of ponds) {
+        if (!pd.line) continue;
+        const d = distToPolyline(x, y, pd.line);
+        rd = Math.min(rd, d);
+        const wgt = 1 - smooth(0, 35, Math.max(0, d - (pd.hw * 1.15 + 8)));
+        if (wgt > 0) broad = { pd, wgt };
+      }
+      const n = natural(hole, x, y, s, rd);
+      const b = broad ? n.broad + (broad.pd.bank - n.broad) * broad.wgt : n.broad;
+      return n.roll + n.hills + b;
     }
     const i = Math.min(W - 2, Math.floor(fx));
     const j = Math.min(H - 2, Math.floor(fy));

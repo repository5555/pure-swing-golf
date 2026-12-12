@@ -443,7 +443,7 @@ function treeShade(plants, box, sun) {
     g.scale(along, across);
     const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1);
     gr.addColorStop(0, `rgb(${v},${v},${v})`);
-    gr.addColorStop(0.55, `rgb(${v},${v},${v})`);
+    gr.addColorStop(0.62, `rgb(${v},${v},${v})`);
     gr.addColorStop(1, '#000');
     g.fillStyle = gr;
     g.fillRect(-1, -1, 2, 2);
@@ -471,7 +471,7 @@ function treeShade(plants, box, sun) {
     const r = p.width * (pine ? 0.4 : 0.45);
     const mid = ((lo + hi) / 2) * run;
     const along = r + ((hi - lo) / 2) * run * (pine ? 0.8 : 0.9);
-    const v = bush ? 175 : 215;
+    const v = bush ? 185 : 235;
     blob(p.x + dx * mid, p.z + dz * mid, along, r, v);
     // lumps, so it's a crown's shadow, not an oval
     for (let k = 0; k < 3; k++) {
@@ -494,7 +494,7 @@ function treeShade(plants, box, sun) {
   soft.width = c.width;
   soft.height = c.height;
   const sg = soft.getContext('2d');
-  sg.filter = 'blur(1.2px)';
+  sg.filter = 'blur(0.9px)';
   sg.drawImage(c, 0, 0);
   const t = new THREE.CanvasTexture(soft);
   t.flipY = false; // looked up by map position, like the surface map
@@ -668,7 +668,7 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
           diffuseColor.rgb = mix(diffuseColor.rgb, graded, 1.0 - sandW);
           // tree shadows: only the sky lights the grass there, so darker and a little cooler
           float shade = texture2D(uShade, (vWPos.xz - uSurfBox.xy) / uSurfBox.zw).r;
-          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.5, 0.55, 0.62), shade);
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.36, 0.41, 0.5), shade);
         }`
       )
       .replace(
@@ -803,8 +803,8 @@ export class ShotView {
     this.scene.fog = new THREE.Fog(SKY_HORIZON.clone(), 150, 950);
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.05, 2500);
 
-    this.scene.add(new THREE.HemisphereLight(0xd9e8ff, 0x3a5228, 1.15));
-    const sun = new THREE.DirectionalLight(0xffeccc, 2.8);
+    this.scene.add(new THREE.HemisphereLight(0xd9e8ff, 0x3a5228, 1.02));
+    const sun = new THREE.DirectionalLight(0xffeccc, 3.0);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
     const sc = sun.shadow.camera;
@@ -1048,7 +1048,8 @@ export class ShotView {
   buildWater(hole) {
     const H = this.hAt;
     this.waterMats = [];
-    for (const wd of hole.water || []) {
+    (hole.water || []).forEach((wd, wi) => {
+      if (wd.line) return this.buildRiver(wd, this.terrain.ponds[wi]);
       const level = (this.terrain.waterLevelAt(wd.cx, wd.cy) ?? WATER_LEVEL) + 0.04;
       // a rectangle round the pond, turned with it (the same reach the terrain keeps dry ground above)
       const A = wd.rx * 1.15 + 8;
@@ -1080,7 +1081,53 @@ export class ShotView {
       m.renderOrder = 1;
       this.waterMats.push(mat);
       this.holeGroup.add(m);
+    });
+  }
+
+  /** A river: the water surface as a band following its line, across the reach the terrain keeps for it. */
+  buildRiver(wd, me) {
+    const H = this.hAt;
+    const T = this.terrain;
+    const level = (me?.level ?? WATER_LEVEL) + 0.04;
+    const line = wd.line;
+    const W = Math.ceil(wd.hw * 1.15 + 8);
+    const n = line.length;
+    const m = W * 2 + 1;
+    const pos = new Float32Array(n * m * 3);
+    const depth = new Float32Array(n * m);
+    for (let i = 0; i < n; i++) {
+      const a = line[Math.max(0, i - 1)];
+      const b = line[Math.min(n - 1, i + 1)];
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const nx = -(b[1] - a[1]) / l;
+      const ny = (b[0] - a[0]) / l;
+      for (let k = 0; k < m; k++) {
+        const o = k - W;
+        const x = line[i][0] + nx * o;
+        const y = line[i][1] + ny * o;
+        const q = i * m + k;
+        pos.set([x, level, y], q * 3);
+        depth[q] = me && T.pondOut(me, x, y) > 0 ? -0.05 : level - H(x, y);
+      }
     }
+    const idx = [];
+    for (let i = 0; i < n - 1; i++) {
+      for (let k = 0; k < m - 1; k++) {
+        const q = i * m + k;
+        idx.push(q, q + m, q + 1, q + 1, q + m, q + m + 1);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('depth', new THREE.BufferAttribute(depth, 1));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const mat = waterMaterial();
+    mat.side = THREE.DoubleSide; // (the band's triangles face whichever way the line runs)
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = 1;
+    this.waterMats.push(mat);
+    this.holeGroup.add(mesh);
   }
 
   /** The green's slope as flowing dots (only shown when putting). */
@@ -1194,7 +1241,7 @@ export class ShotView {
       const o = out(x, y);
       if (o < 1.5 || o > 60) continue;
       const r = 3 + rnd() * 3.5;
-      if (!free(x, y, r, 0.55)) continue;
+      if (!free(x, y, r, 0.55) || this.inRiver?.(x, y, r)) continue;
       const t = { x, y, r, h: r * 2.2 + 3 + rnd() * 6, v: Math.floor(rnd() * 8), rot: rnd() * Math.PI * 2, pine: rnd() < 0.35 };
       put(t);
       fill.push(t);
@@ -1207,6 +1254,7 @@ export class ShotView {
       const o = out(x, y);
       if (o < 0.5 || o > 9) continue;
       const r = 1.6 + rnd() * 1.6;
+      if (this.inRiver?.(x, y, r)) continue;
       if (bushes.some((b) => Math.hypot(b.x - x, b.y - y) < (r + b.r) * 0.8)) continue;
       bushes.push({ x, y, r, h: r * 1.5 + rnd(), v: Math.floor(rnd() * 4), rot: rnd() * Math.PI * 2, bush: true });
     }
@@ -1293,6 +1341,10 @@ export class ShotView {
     // Trees round the hole, then woods on the hills beyond it.
     const list = hole.trees.map((t) => ({ ...t, pine: t.v >= 6 }));
     const { w, h } = hole.bounds;
+    // (no tree stands in a river as it runs away through the woods)
+    const rivers = (hole.water || []).filter((wd) => wd.line);
+    const wet = (x, y, r) => rivers.some((wd) => distToPolyline(x, y, wd.line) < wd.hw + r * 0.5 + 1.5);
+    this.inRiver = wet;
     const far = [];
     for (let i = 0; i < (this.treeKit ? 6000 : 2000); i++) {
       const x = -300 + rnd() * (w + 600);
@@ -1301,6 +1353,7 @@ export class ShotView {
       if (out < 38 || out > 290) continue;
       if (rnd() > 0.85 - out / 600) continue;
       const r = 4.5 + rnd() * 5;
+      if (wet(x, y, r)) continue;
       far.push({ x, y, r, h: r * 2.3 + 4 + rnd() * 6, v: Math.floor(rnd() * 8), rot: rnd() * Math.PI * 2, pine: rnd() < 0.35 });
     }
 
@@ -1908,7 +1961,8 @@ export class ShotView {
     // Teed up, sitting on the turf, or settled down into the grass.
     const lift = onTee ? 0.03 : G.lie === 'deep' ? -BALL_R * 0.5 : G.lie === 'rough' ? -BALL_R * 0.25 : G.lie === 'bunker' ? -BALL_R * 0.25 : 0;
     const resting = G.state !== 'moving';
-    let ballY = resting ? lift + BALL_R : Math.max(BALL_R, b.z + BALL_R);
+    // (below zero only at the hole: the ball dipping onto the rim as it rides round it)
+    let ballY = resting ? lift + BALL_R : b.z < 0 ? BALL_R + b.z : Math.max(BALL_R, b.z + BALL_R);
     if (G.state === 'holed' || G.state === 'done' || G.replay?.cup) ballY = BALL_R + (G.cupDrop || 0);
     const sunk = ballY < -BALL_R * 0.2;
     // the ground as drawn (not the smooth height field the physics reads): the ball always sits right
