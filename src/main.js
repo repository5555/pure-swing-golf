@@ -1003,6 +1003,7 @@ function loop(now) {
     shotView.update(dt, now, G, swingState(now));
     shotView.render();
   }
+  hud.setWindView(G.view === '3d' && shotView.hole ? shotView.viewHeading() : 0);
   pad.draw(now);
   requestAnimationFrame(loop);
 }

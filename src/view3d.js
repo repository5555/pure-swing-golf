@@ -308,6 +308,7 @@ const PHOTO = {
   uPh2: { value: new THREE.Vector4(1.1, 0.9, 3.5, 2.6) },
   // broad patches: lighter and darker (strength), (unused), yellower and bluer (strength); bumps (strength)
   uPh3: { value: new THREE.Vector4(0.3, 0, 0.12, 2.0) },
+  uPhDark: { value: 0.45 }, // how much the lawn photo's dark gaps show, against its bright tips
 };
 let photoAsked = false;
 function loadPhotoGround() {
@@ -376,6 +377,20 @@ function treeShade(plants, box, sun) {
     g.fillStyle = gr;
     g.fillRect(-1, -1, 2, 2);
   };
+  // under every crown the sky is blocked as well as the sun: a soft shade round each trunk, whatever the
+  // sun's angle, so trees sit in their own shade and a wood's floor is dim
+  for (const p of plants) {
+    if (p.x < box.x - 20 || p.z < box.y - 20 || p.x > box.x + box.z + 20 || p.z > box.y + box.w + 20) continue;
+    const r = p.width * (p.kind === 'pine' ? 0.42 : 0.55);
+    g.setTransform(S, 0, 0, S, -box.x * S, -box.y * S);
+    const gr = g.createRadialGradient(p.x, p.z, 0, p.x, p.z, r);
+    const v = p.kind === 'bush' ? 120 : 150;
+    gr.addColorStop(0, `rgb(${v},${v},${v})`);
+    gr.addColorStop(0.4, `rgb(${v},${v},${v})`);
+    gr.addColorStop(1, '#000');
+    g.fillStyle = gr;
+    g.fillRect(p.x - r, p.z - r, r * 2, r * 2);
+  }
   for (const p of plants) {
     if (p.x < box.x - 40 || p.z < box.y - 40 || p.x > box.x + box.z + 40 || p.z > box.y + box.w + 40) continue;
     const pine = p.kind === 'pine';
@@ -468,7 +483,7 @@ function groundMaterial(map, opts = {}) {
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform vec2 uSat;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nuniform sampler2D uLawn;\nuniform sampler2D uLawnN;\nuniform sampler2D uRough;\nuniform sampler2D uRoughN;\nuniform vec4 uPh2;\nuniform vec4 uPh3;\nvarying vec3 vWPos;\nvec2 gPl;\nvec2 gPr;\nvec2 gPl1;\nvec2 gPr1;\nfloat gW0;\nfloat gW1;\nfloat gRoughW;\nfloat gBump;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform vec2 uSat;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nuniform sampler2D uLawn;\nuniform sampler2D uLawnN;\nuniform sampler2D uRough;\nuniform sampler2D uRoughN;\nuniform vec4 uPh2;\nuniform vec4 uPh3;\nuniform float uPhDark;\nvarying vec3 vWPos;\nvec2 gPl;\nvec2 gPr;\nvec2 gPl1;\nvec2 gPr1;\nfloat gW0;\nfloat gW1;\nfloat gRoughW;\nfloat gBump;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -513,7 +528,11 @@ function groundMaterial(map, opts = {}) {
             }
             vec3 ph = mix(lawn, rgh, gRoughW) * 2.0;
             float amp = mix(uPh2.z, uPh2.w, gRoughW) * (1.0 - greenW * 0.55) * (gW0 + gW1 * 0.75 + w2 * 0.5);
-            vec3 k = max(1.0 + (ph - 1.0) * amp, 0.05);
+            // the photo's dark gaps between blades count for less than its bright tips on the short grass
+            // (so no dark specks), a little less in the rough
+            vec3 dev = ph - 1.0;
+            dev *= mix(vec3(mix(uPhDark, 0.85, gRoughW)), vec3(1.0), step(0.0, dev));
+            vec3 k = max(1.0 + dev * amp, 0.05);
             // broad patches: lighter and darker, yellower and bluer, as real turf is
             k *= 1.0 + uPh3.x * (b - 0.5) * 2.0;
             k *= mix(vec3(1.0 - uPh3.z, 1.0 - uPh3.z * 0.6, 1.0 + uPh3.z * 0.2), vec3(1.0 + uPh3.z, 1.0 + uPh3.z * 0.6, 1.0 - uPh3.z), smoothstep(0.3, 0.7, c));
@@ -1665,6 +1684,7 @@ export class ShotView {
     this.trailPts = [];
     this.trail.visible = true;
     this.trailMat.opacity = 0.95;
+    this.landT = null; // time since the ball first came down (the tracer fades from then)
   }
 
   /** The shot tracer's colour. */
@@ -1734,12 +1754,21 @@ export class ShotView {
     this.sun.target.position.copy(gp);
     this.sun.position.copy(gp).addScaledVector(SUN_DIR, 37);
 
-    // Tracer
+    // Tracer: solid for the whole flight; once the ball comes down it keeps following the bounces and
+    // roll while it fades away.
     if (this.mode !== 'address') {
       this.flightT += dt;
       const last = this.trailPts[this.trailPts.length - 1];
-      const flying = G.state === 'moving' && G.shot?.phase === 'flight' && !G.club.putter;
-      if (flying && (!last || last.distanceTo(this.ball.position) > 0.3)) {
+      // (a tracer starts only in flight: never for a putt or a ball already rolling)
+      const moving = G.state === 'moving' && !G.club.putter && (G.shot?.phase === 'flight' || this.trailPts.length > 0);
+      if (this.landT == null && this.trailPts.length > 1 && G.shot?.phase !== 'flight') this.landT = 0;
+      if (this.landT != null) {
+        this.landT += dt;
+        const f = Math.min(1, Math.max(0, (this.landT - 0.3) / 2.6));
+        this.trailMat.opacity = 0.95 * (1 - f) * (1 - f);
+      }
+      const fading = this.landT != null && this.trailMat.opacity > 0.01;
+      if (moving && (this.landT == null || fading) && (!last || last.distanceTo(this.ball.position) > 0.3)) {
         this.trailPts.push(this.ball.position.clone());
         if (this.trailPts.length > 1) {
           const arr = [];
@@ -1751,7 +1780,7 @@ export class ShotView {
           this.trail.computeLineDistances();
         }
       }
-      this.trail.visible = this.trailPts.length > 1 && this.mode !== 'pov';
+      this.trail.visible = this.trailPts.length > 1 && this.mode !== 'pov' && this.trailMat.opacity > 0.01;
     }
 
     // Camera
@@ -1918,16 +1947,17 @@ export class ShotView {
       // Light wind: the flag hangs and stirs. Strong wind: it flies out straight and snaps.
       const geo = this.flag.geometry;
       const a = geo.attributes.position;
-      const w = Math.min(1, Math.max(0, (G.wind.mph - 1) / 16));
-      const droop = (1 - w) * 1.15;
+      // 0 mph: hangs limp down the stick, barely moving. 20 mph and up: straight out, snapping hard.
+      const w = Math.min(1, Math.max(0, G.wind.mph / 20));
+      const droop = Math.pow(1 - w, 1.4) * 1.45;
       const t = now / 1000;
-      const freq = 3 + 9 * w;
-      const amp = 0.035 + 0.035 * w;
+      const freq = 2 + 11 * w;
+      const amp = 0.004 + 0.075 * Math.sqrt(w);
       for (let i = 0; i < a.count; i++) {
         const x0 = Math.max(0, this.flagBase[i * 3] - 0.007);
         const y0 = this.flagBase[i * 3 + 1];
         const u = x0 / 0.6;
-        const d = droop * Math.pow(u, 0.8) + Math.sin(t * 0.7 + u * 2) * 0.08 * (1 - w);
+        const d = droop * Math.pow(u, 0.8) + Math.sin(t * 0.7 + u * 2) * 0.12 * w * (1 - w);
         const wave = Math.sin(t * freq - u * 7.5) * amp * Math.pow(u, 1.2) + Math.sin(t * freq * 1.7 - u * 13 + y0 * 9) * amp * 0.3 * u;
         a.setXYZ(i, 0.007 + x0 * Math.cos(d), y0 - x0 * Math.sin(d) * 0.9, wave);
       }
@@ -1939,5 +1969,11 @@ export class ShotView {
 
   render() {
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Which way the camera faces, as a map heading (0 = up the map, clockwise). */
+  viewHeading() {
+    const d = this.camera.getWorldDirection(this.headDir ??= new THREE.Vector3());
+    return Math.atan2(d.x, -d.z);
   }
 }

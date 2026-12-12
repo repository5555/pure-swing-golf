@@ -150,11 +150,23 @@ export class GrassField {
     const SH = this.aShape.array;
     const C = this.aCol.array;
     let n = 0;
+    // the surface map, read smoothly (as the ground shader reads it), so the long grass ends along the
+    // same soft outline as the ground under it, not in half-yard steps
     const surfAt = (x, y) => {
-      const px = Math.min(surf.w - 1, Math.max(0, Math.floor((x - surf.x) * surf.S)));
-      const py = Math.min(surf.h - 1, Math.max(0, Math.floor((y - surf.y) * surf.S)));
-      const i = (py * surf.w + px) * 4;
-      return [surf.data[i] / 255, surf.data[i + 1] / 255, surf.data[i + 2] / 255];
+      const fx = Math.min(surf.w - 1.001, Math.max(0, (x - surf.x) * surf.S - 0.5));
+      const fy = Math.min(surf.h - 1.001, Math.max(0, (y - surf.y) * surf.S - 0.5));
+      const px = Math.floor(fx);
+      const py = Math.floor(fy);
+      const u = fx - px;
+      const v = fy - py;
+      const at = (ix, iy, c) => surf.data[(iy * surf.w + ix) * 4 + c] / 255;
+      const out = [0, 0, 0];
+      for (let c = 0; c < 3; c++) {
+        const a = at(px, py, c) + (at(px + 1, py, c) - at(px, py, c)) * u;
+        const b = at(px, py + 1, c) + (at(px + 1, py + 1, c) - at(px, py + 1, c)) * u;
+        out[c] = a + (b - a) * v;
+      }
+      return out;
     };
     // Scatter on a jittered grid finer than the shortest grass needs; most spots are then skipped
     // according to how dense the grass there is.
@@ -168,18 +180,22 @@ export class GrassField {
         if (d > T.rLong && d > R_SHORT) continue;
         const [len, fw, green] = surfAt(x, y);
         if (green > 0.5 || (len > 0.09 && len < 0.15 && fw < 0.5)) continue; // green, sand
-        const rough = len > 0.75;
-        const R = rough ? T.rLong : R_SHORT;
+        // how far into the long grass (0 first cut … 1 rough), with a little scatter so the edge is ragged
+        // like real grass, not a line
+        const rw = Math.min(1, Math.max(0, (len + (rnd() - 0.5) * 0.1 - 0.62) / 0.26));
+        const R = R_SHORT + (T.rLong - R_SHORT) * rw;
         if (d > R) continue;
         // density: thick fine turf on short grass, longer tufts in the rough; thinning out with distance
-        const keep = (rough ? T.dRough : len > 0.5 ? T.dShort * 0.7 : T.dShort) * (1 - 0.5 * (d / R));
+        const short = len > 0.5 ? T.dShort * 0.7 : T.dShort;
+        const keep = (short + (T.dRough - short) * rw) * (1 - 0.5 * (d / R));
         if (rnd() > keep) continue;
-        let h;
-        if (rough) {
+        let h = len > 0.5 ? 0.025 + rnd() * 0.012 : 0.012 + rnd() * 0.007; // first cut; fairway, tee, fringe (half an inch)
+        if (rw > 0) {
           const deep = valueNoise(x / 10, y / 10, seed);
-          h = (0.055 + 0.05 * Math.min(1, Math.max(0, (deep - 0.4) / 0.35)) + rnd() * 0.035) * T.hRough;
-        } else if (len > 0.5) h = 0.025 + rnd() * 0.012; // first cut
-        else h = 0.012 + rnd() * 0.007; // fairway, tee, fringe: about half an inch
+          const hr = (0.055 + 0.05 * Math.min(1, Math.max(0, (deep - 0.4) / 0.35)) + rnd() * 0.035) * T.hRough;
+          h += (hr - h) * rw * rw * (3 - 2 * rw);
+        }
+        const rough = rw > 0.5;
         // shorter towards the edge (no visible border) and round the ball (so it stays in sight)
         const edge = 1 - Math.min(1, Math.max(0, (d - R * 0.55) / (R * 0.45)));
         const nearBall = 0.35 + 0.65 * Math.min(1, Math.max(0, (d - 0.025) / 0.09));

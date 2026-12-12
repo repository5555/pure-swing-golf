@@ -20,9 +20,10 @@ const TYPES = [
   { preset: 'Oak Large', leaf: 'oak', bark: 'oak', kind: 'broad', full: [1.6, 1.3] },
   { preset: 'Ash Medium', leaf: 'ash', bark: 'oak', kind: 'broad', full: [1.6, 1.35] },
   { preset: 'Ash Large', leaf: 'ash', bark: 'oak', kind: 'broad', full: [1.6, 1.35] },
-  // the aspen leaf photo is autumn gold; tinted, it reads as a summer yellow-green
-  { preset: 'Aspen Medium', leaf: 'aspen', bark: 'birch', kind: 'broad', tint: 0x86c85c, full: [1.6, 1.3] },
-  { preset: 'Aspen Large', leaf: 'aspen', bark: 'birch', kind: 'broad', tint: 0x80c858, full: [1.6, 1.3] },
+  // the aspen leaf photo is autumn gold; tinted, it reads as a summer green (kept deep, so it doesn't
+  // stand out lime against the darker trees)
+  { preset: 'Aspen Medium', leaf: 'aspen', bark: 'birch', kind: 'broad', tint: 0x6a9448, full: [1.6, 1.3] },
+  { preset: 'Aspen Large', leaf: 'aspen', bark: 'birch', kind: 'broad', tint: 0x668f46, full: [1.6, 1.3] },
   { preset: 'Pine Medium', leaf: 'pine', bark: 'pine', kind: 'pine', full: [1.7, 1.3] },
   { preset: 'Pine Large', leaf: 'pine', bark: 'pine', kind: 'pine', full: [1.7, 1.3] },
   { preset: 'Bush 1', leaf: 'ash', bark: 'oak', kind: 'bush', full: [1.3, 1.2] },
@@ -98,7 +99,7 @@ function growType(type, tex) {
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i).sub(c);
     const out = Math.min(1, Math.hypot(v.x / half.x, v.y / half.y, v.z / half.z));
-    const k = Math.min(1.08, (0.5 + 0.5 * THREE.MathUtils.smoothstep(out, 0.15, 0.9)) * (0.9 + 0.18 * (v.y / half.y)));
+    const k = Math.min(1.05, (0.34 + 0.66 * THREE.MathUtils.smoothstep(out, 0.2, 0.95)) * (0.86 + 0.2 * (v.y / half.y)));
     shade[i * 3] = shade[i * 3 + 1] = shade[i * 3 + 2] = k;
     v.normalize();
     n.fromBufferAttribute(nor, i);
@@ -112,8 +113,13 @@ function growType(type, tex) {
   barkMap.repeat.set(o.bark.textureScale.x, 1 / o.bark.textureScale.y);
   barkMap.needsUpdate = true;
   const bark = new THREE.MeshLambertMaterial({ map: barkMap, color: new THREE.Color(o.bark.tint) });
+  // leaf colour: the preset's tint, toned a little deeper and less bright-green (as real foliage reads
+  // beside real grass)
+  const leafCol = new THREE.Color(type.tint ?? o.leaves.tint);
+  const hsl = leafCol.getHSL({});
+  leafCol.setHSL(hsl.h, hsl.s * 0.85, hsl.l * 0.86);
   const leaves = addSway(
-    new THREE.MeshLambertMaterial({ map: tex.leaf[type.leaf], color: new THREE.Color(type.tint ?? o.leaves.tint), side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: true, vertexColors: true })
+    new THREE.MeshLambertMaterial({ map: tex.leaf[type.leaf], color: leafCol, side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: true, vertexColors: true })
   );
   t.branchesMesh.material.dispose();
   t.leavesMesh.material.dispose();

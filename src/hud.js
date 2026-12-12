@@ -73,9 +73,27 @@ export function setStatus({ strokes, toPin, onGreen, lie }) {
   $('padPinVal').textContent = $('toPin').textContent;
 }
 
+// The wind arrow points where the wind blows as you see it: straight down is into your face. On the
+// map (north up) it's the compass direction; in 3D it turns with the camera.
+let windAngle = 0;
+let windView = 0;
+let windShown = null;
+function turnWindArrow() {
+  let r = windAngle - windView;
+  if (windShown !== null) r = windShown + Math.atan2(Math.sin(r - windShown), Math.cos(r - windShown)); // the short way round
+  if (windShown !== null && Math.abs(r - windShown) < 0.02) return;
+  windShown = r;
+  $('windArrow').style.transform = `rotate(${r}rad)`;
+}
 export function setWind(w) {
   $('windMph').textContent = Math.round(w.mph);
-  $('windArrow').style.transform = `rotate(${w.angle}rad)`;
+  windAngle = w.angle;
+  turnWindArrow();
+}
+/** Which way the view faces (a map heading: 0 = up the map). */
+export function setWindView(heading) {
+  windView = heading;
+  turnWindArrow();
 }
 
 export function setClub(club, carry) {
