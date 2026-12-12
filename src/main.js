@@ -1459,3 +1459,28 @@ window.__golf = { G, pad, startHole, shotView, prepareShot, takeShot, startRepla
 
 // The title framing depends on the menu height, which settles once the fonts arrive.
 document.fonts?.ready.then(() => shotView.applyOffset());
+
+// Always run the newest published version. Phones keep the page cached for a while and keep open tabs
+// alive in the background, so they can show an old game. tools/stamp.mjs writes version.json on every
+// publish; if it names a newer version than this one, reload onto it — but only when no round is under
+// way (at start-up, or back on the title or final screens), so nobody loses a round in progress.
+const RUNNING = new URL(import.meta.url).searchParams.get('v');
+async function useNewest() {
+  if (!RUNNING || location.protocol === 'file:') return;
+  if (G.state !== 'title' && G.state !== 'done') return;
+  try {
+    const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) return;
+    const { v } = await r.json();
+    if (!v || v === RUNNING || sessionStorage.getItem('pureSwing.reloadedFor') === v) return;
+    sessionStorage.setItem('pureSwing.reloadedFor', v); // only ever try once per version
+    if (G.state !== 'title' && G.state !== 'done') return;
+    // a new address, so the phone can't hand back its cached copy of the old page
+    location.replace(`${location.pathname}?v=${v}${location.hash}`);
+  } catch {
+    // offline or blocked: keep playing what's loaded
+  }
+}
+useNewest();
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && useNewest());
+window.addEventListener('pageshow', (e) => e.persisted && useNewest());

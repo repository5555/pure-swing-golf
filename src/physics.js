@@ -188,6 +188,16 @@ export function simulateShot(o) {
     const k = m > 0.08 ? 0.08 / m : 1;
     return [-GK * gr.x * k, GK * gr.y * k];
   };
+  // Off the green: the real slope of the ground. A rolling ball feels 5/7 of gravity along it.
+  const fall = (q) => {
+    if (!o.groundGrad) return null;
+    const gr = o.groundGrad(q[0] / YD, -q[1] / YD);
+    const m = Math.hypot(gr.x, gr.y);
+    if (m < 0.004) return null;
+    const k = m > 0.5 ? 0.5 / m : 1;
+    const a = (5 / 7) * GRAV * k;
+    return [-a * gr.x, a * gr.y];
+  };
   const EDGE = PHYS.cupR + R * 0.6; // the ball's centre can be this far out and still hang over the hole
   let s = w * (o.launchDeg > 0 ? 1 : 0); // backspin (rad/s) about the horizontal axis
   if (o.rollSpeed != null) {
@@ -250,6 +260,16 @@ export function simulateShot(o) {
         u *= sf.damp * k;
         if (k < 0) out.spunBack = true;
         v = [dx * u, dy * u, vy * e];
+        // A slope under the bounce throws the ball off downhill (part of the rebound acts along it).
+        if (o.groundGrad && s2 !== 'green') {
+          const gr = o.groundGrad(p[0] / YD, -p[1] / YD);
+          const m = Math.hypot(gr.x, gr.y);
+          const kick = (1 + e) * vy * Math.min(m, 0.5) * 0.45 * sf.damp;
+          if (m > 0.01) {
+            v[0] += (-gr.x / m) * kick;
+            v[1] += (gr.y / m) * kick;
+          }
+        }
         // Now travelling backwards: the leftover backspin is "forward roll" for the new direction
         // and keeps pulling the ball back until friction matches it up.
         if (u < 0) s = -s;
@@ -261,7 +281,7 @@ export function simulateShot(o) {
       }
     } else if (rolling) {
       const sf = SURF[surf] || SURF.rough;
-      const acc = surf === 'green' ? pull(p) : null;
+      const acc = surf === 'green' ? pull(p) : fall(p);
       if (acc) {
         v[0] += acc[0] * gdt;
         v[1] += acc[1] * gdt;
@@ -285,7 +305,10 @@ export function simulateShot(o) {
       }
       const sp = Math.hypot(v[0], v[1]);
       const fast = Math.max(0, sp - PHYS.skidSpeed);
-      const dec = (sf.roll + PHYS.skidDrag * fast * fast * (surf === 'green' ? 0.5 : 1)) * gdt;
+      // off the green, grass holds a slow ball harder than a moving one, so a ball creeping down a
+      // slope settles instead of trickling on for ages
+      const hold = surf === 'green' ? 1 : 1 + 0.8 * Math.max(0, 1 - sp / 0.6);
+      const dec = (sf.roll * hold + PHYS.skidDrag * fast * fast * (surf === 'green' ? 0.5 : 1)) * gdt;
       if (sp <= dec) {
         const slopeA = acc ? Math.hypot(acc[0], acc[1]) : 0;
         if (Math.hypot(p[0] - pin[0], p[1] - pin[1]) < PHYS.cupR) {
@@ -295,7 +318,7 @@ export function simulateShot(o) {
           push(t + 0.15, [pin[0], pin[1], 0]);
           return out;
         }
-        if (slopeA < sf.roll * 0.9) {
+        if (slopeA < sf.roll * (surf === 'green' ? 0.9 : 1.6)) {
           out.events.push({ t, type: 'rest' });
           out.end = t;
           push(t, p);

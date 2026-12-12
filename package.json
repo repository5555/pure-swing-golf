@@ -5,5 +5,8 @@
   "description": "Pure Swing Golf: a golf game where your finger is the club",
   "scripts": {
     "start": "node server.js"
+  },
+  "devDependencies": {
+    "jpeg-js": "^0.4.4"
   }
 }

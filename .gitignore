@@ -11,3 +11,7 @@ models/mixamo/*.blend
 
 # Local test helpers (never published)
 devtest/
+
+# Full-size downloaded originals (skies, textures, libraries); only the small
+# game-ready copies made from them get published.
+assets/raw/

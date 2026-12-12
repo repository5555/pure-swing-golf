@@ -1,6 +1,8 @@
 // The golfer in the 3D shot view.
 // A motion-captured Mixamo character (models/golfer.glb, with the putt in golfer_putt.glb) is loaded
-// in the background; a simple stand-in figure shows until it arrives, or if it can't load.
+// in the background. A simple stand-in figure exists only as a fallback: it stays hidden while the model
+// downloads (so phones don't flash an old-looking golfer first) and shows only if the model fails to
+// load, or is still missing after a long wait on a very slow connection.
 // Either way the pose is driven by the swing state from the pad:
 //   { stage: 'address' }
 //   { stage: 'back', b }            b = backswing amount (0 address → 1 full → ~1.1 overswing)
@@ -58,7 +60,13 @@ export class Golfer {
     this.isModel = false;
     this.club = null;
     this.buildStandIn();
+    this.body.visible = false;
+    this.fallback = setTimeout(() => this.showStandIn(), 15000);
     this.loadModel();
+  }
+
+  showStandIn() {
+    if (!this.isModel && this.body) this.body.visible = true;
   }
 
   /** Distance (yards) from the golfer's origin to the ball, along the facing direction. */
@@ -284,6 +292,7 @@ export class Golfer {
       this.useModel(main.scene, { drive: main.animations[0], putt: putt.animations[0] });
     } catch (e) {
       console.warn('Golfer model not loaded; using the stand-in.', e);
+      this.showStandIn();
     }
   }
 
@@ -329,6 +338,7 @@ export class Golfer {
     };
     this.root.add(body);
     this.body.visible = false;
+    clearTimeout(this.fallback);
     this.isModel = true;
     if (this.clubDef) this.calibrateModel();
     else this.mPose('drive', 0);

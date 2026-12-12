@@ -167,6 +167,7 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft
     pin: hole.pin,
     slope: hole.slope,
     greenGrad: buildTerrain(hole).greenGrad,
+    groundGrad: buildTerrain(hole).groundGrad,
   };
 
   let sim;

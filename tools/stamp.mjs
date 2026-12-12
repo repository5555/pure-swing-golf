@@ -21,4 +21,7 @@ const map = JSON.stringify({ imports }, null, 2).replace(/\n/g, '\n    ');
 html = html.replace(/<script type="importmap">[\s\S]*?<\/script>/, `<script type="importmap">\n    ${map}\n  </script>`);
 html = html.replace(/<script type="module" src="src\/main\.js[^"]*"><\/script>/, `<script type="module" src="src/main.js?v=${v}"></script>`);
 fs.writeFileSync(htmlPath, html);
+// The game checks this on start-up and when a phone brings it back from the background, and reloads
+// onto a newer version (src/main.js, useNewest).
+fs.writeFileSync(path.join(root, 'version.json'), JSON.stringify({ v }) + '\n');
 console.log(`stamped ${files.length} scripts with v=${v}`);

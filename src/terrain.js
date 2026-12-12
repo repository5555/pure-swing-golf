@@ -287,6 +287,7 @@ export function buildTerrain(hole) {
   // No cliffs: wherever ground drops away steeper than it should (about 17° on fairways, 27° in the
   // rough), build the low side up into a bank. Greens, tees and pond beds stay as they are.
   {
+    const pre = field.slice();
     const maxS = new Float32Array(W * H);
     for (let k = 0; k < maxS.length; k++) {
       const fixed = greenM[k] > 0.9 || teeM[k] > 0.92 || water[k] > 0.05;
@@ -319,6 +320,19 @@ export function buildTerrain(hole) {
     for (let it = 0; it < 2; it++) {
       sweep(fwd, 0, H, 1, 0, W, 1);
       sweep(bwd, H - 1, -1, -1, W - 1, -1, -1);
+    }
+    // The banks it builds are straight ramps with sharp creases, which the sun picks out as hard-edged
+    // dark patches: round them off (only where it built something, and never on a green or tee).
+    const built = new Float32Array(W * H);
+    for (let k = 0; k < built.length; k++) built[k] = maxS[k] < 0 ? 0 : smooth(0.01, 0.4, field[k] - pre[k]);
+    const near = blur(built, W, H, 4);
+    for (let pass = 0; pass < 2; pass++) {
+      const sm = blur(field.slice(), W, H, 3);
+      for (let k = 0; k < field.length; k++) {
+        if (maxS[k] < 0) continue;
+        const w = Math.min(1, near[k] * 3) * (1 - smooth(0.3, 0.9, Math.max(greenM[k], teeM[k])));
+        field[k] += (sm[k] - field[k]) * w;
+      }
     }
   }
   for (let k = 0; k < field.length; k++) {
@@ -357,6 +371,11 @@ export function buildTerrain(hole) {
     }
     return best && dBest < 1 ? best.level : null; // null: no pond here
   };
-  hole.terrain = { heightAt, greenGrad, pondOut, field, x0, y0, W, H, ponds: ponds.map((pd) => ({ ...pd })), waterLevelAt };
+  // the ground's rise per yard (map x, y) anywhere: what the ball feels rolling off the green
+  const groundGrad = (x, y) => {
+    const e = 0.6;
+    return { x: (heightAt(x + e, y) - heightAt(x - e, y)) / (2 * e), y: (heightAt(x, y + e) - heightAt(x, y - e)) / (2 * e) };
+  };
+  hole.terrain = { heightAt, greenGrad, groundGrad, pondOut, field, x0, y0, W, H, ponds: ponds.map((pd) => ({ ...pd })), waterLevelAt };
   return hole.terrain;
 }

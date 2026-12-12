@@ -14,6 +14,7 @@ import { dimpleBumpCanvas } from './ballart.js';
 import { buildTerrain, WATER_LEVEL, fbm } from './terrain.js';
 import { shotLanding } from './shot.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { SKIES } from './skies.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const BALL_R = 0.0234; // a real ball: 1.68 in
@@ -113,6 +114,61 @@ function flagTexture(num) {
 const SKY_TOP = new THREE.Color('#3d74bd');
 const SKY_HORIZON = new THREE.Color('#d3e2ea');
 const SUN_DIR = new THREE.Vector3(-18, 30, -12).normalize();
+const SUN_AZ = Math.atan2(SUN_DIR.z, SUN_DIR.x); // the sun keeps this bearing; each photo sky is turned to match
+
+/**
+ * The photo sky (Poly Haven, CC0), shared by the sky dome and the ponds' reflections: the sky half of a
+ * 360° photo, turned so its sun sits where the game's sun light comes from. Until the photo has loaded
+ * (or if it can't), the drawn sky below stands in.
+ */
+const SKY = {
+  uSky: { value: new THREE.DataTexture(new Uint8Array([200, 210, 225, 255]), 1, 1) },
+  uSkyReady: { value: 0 },
+  uSkyRot: { value: 0 }, // how far round to turn the photo (0–1)
+  uSkyLow: { value: 6 }, // degrees below the horizon the photo runs
+};
+SKY.uSky.value.needsUpdate = true;
+const SKY_TEX = {};
+const SKY_LOOKUP = `
+  uniform sampler2D uSky; uniform float uSkyRot; uniform float uSkyLow;
+  vec3 skyPhoto(vec3 d) {
+    d = normalize(d);
+    float u = atan(d.z, d.x) * 0.15915494 + 0.5 + uSkyRot;
+    float v = asin(clamp(d.y, -1.0, 1.0)) * 0.31830989 + 0.5;
+    float lo = 0.5 - uSkyLow / 180.0;
+    return texture2D(uSky, vec2(fract(u), clamp((v - lo) / (1.0 - lo), 0.002, 0.998))).rgb;
+  }`;
+let skyKey = null;
+/** Make a photo sky the scene's: its colours for the haze and far hills, its sun height for the light. */
+function useSky(key, fog) {
+  if (!SKIES[key]) key = 'midday';
+  const info = SKIES[key];
+  if (!info || skyKey === key) return;
+  skyKey = key;
+  SKY_HORIZON.set(info.horizon);
+  SKY_TOP.set(info.top);
+  if (fog) fog.color.copy(SKY_HORIZON);
+  const el = THREE.MathUtils.degToRad(info.sunEl);
+  SUN_DIR.set(Math.cos(SUN_AZ) * Math.cos(el), Math.sin(el), Math.sin(SUN_AZ) * Math.cos(el));
+  SKY.uSkyRot.value = info.sunU - (SUN_AZ / (2 * Math.PI) + 0.5);
+  SKY.uSkyLow.value = info.low;
+  const show = (t) => {
+    if (skyKey !== key) return;
+    SKY.uSky.value = t;
+    SKY.uSkyReady.value = 1;
+  };
+  if (SKY_TEX[key]) return show(SKY_TEX[key]);
+  SKY.uSkyReady.value = 0;
+  new THREE.TextureLoader().load(info.file, (t) => {
+    t.colorSpace = THREE.SRGBColorSpace;
+    // no mipmaps: the photo is drawn about pixel for pixel, and it avoids a seam where it wraps round
+    t.generateMipmaps = false;
+    t.minFilter = THREE.LinearFilter;
+    t.wrapS = THREE.RepeatWrapping;
+    SKY_TEX[key] = t;
+    show(t);
+  });
+}
 const GLSL_NOISE = `
   float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float vnoise(vec2 p) {
@@ -131,7 +187,7 @@ function skyDome() {
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
-    uniforms: { uTop: { value: SKY_TOP }, uHorizon: { value: SKY_HORIZON }, uSun: { value: SUN_DIR }, uTime: { value: 0 } },
+    uniforms: { uTop: { value: SKY_TOP }, uHorizon: { value: SKY_HORIZON }, uSun: { value: SUN_DIR }, uTime: { value: 0 }, ...SKY },
     vertexShader: `
       varying vec3 vDir;
       void main() {
@@ -140,11 +196,18 @@ function skyDome() {
         gl_Position = p.xyww;
       }`,
     fragmentShader: `
-      uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSun; uniform float uTime;
+      uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSun; uniform float uTime; uniform float uSkyReady;
       varying vec3 vDir;
       ${GLSL_NOISE}
+      ${SKY_LOOKUP}
       void main() {
         vec3 d = normalize(vDir);
+        if (uSkyReady > 0.5) {
+          // the photo is already toned for the screen, so it skips the scene's tone mapping
+          gl_FragColor = vec4(skyPhoto(d), 1.0);
+          #include <colorspace_fragment>
+          return;
+        }
         float y = d.y;
         vec3 col = mix(uHorizon, uTop, pow(smoothstep(-0.02, 0.55, y), 0.65));
         float sd = max(dot(d, uSun), 0.0);
@@ -215,6 +278,35 @@ function detailTexture() {
 }
 let DETAIL = null;
 
+/**
+ * Photo grass and sand (ambientCG, CC0), made into tiling detail by tools/prep-assets.mjs: only the light
+ * and dark of real blades and grains, centred on mid-grey, so the painted course keeps its colours,
+ * fairway shapes and mowing stripes. grass.jpg holds three grasses — R short (fairway, green, tee),
+ * G rough, B thick rough. Until they load, the drawn grain stands in.
+ */
+const PHOTO = {
+  uGrassPh: { value: null },
+  uSandPh: { value: null },
+  uPhReady: { value: 0 },
+  // repeats per yard of the short grass and the rough, how strongly the photo shows, sand repeats per yard
+  uPhTune: { value: new THREE.Vector4(0.45, 0.28, 1.8, 0.8) },
+};
+let photoAsked = false;
+function loadPhotoGround() {
+  if (photoAsked) return;
+  photoAsked = true;
+  const L = new THREE.TextureLoader();
+  let n = 0;
+  const done = (key) => (t) => {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    PHOTO[key].value = t;
+    if (++n === 2) PHOTO.uPhReady.value = 1;
+  };
+  L.load('assets/ground/grass.jpg', done('uGrassPh'));
+  L.load('assets/ground/sand.jpg', done('uSandPh'));
+}
+
 /** Lambert ground with the grass grain added close to the camera. */
 /**
  * What grass is where, shared by every ground material: a low-res map of the hole (R = how long the
@@ -267,15 +359,18 @@ function surfaceTexture(hole, ground) {
 
 function groundMaterial(map, opts = {}) {
   DETAIL ??= detailTexture();
+  PHOTO.uGrassPh.value ??= DETAIL;
+  PHOTO.uSandPh.value ??= DETAIL;
+  loadPhotoGround();
   const m = new THREE.MeshLambertMaterial({ map, ...opts });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = { value: DETAIL };
-    Object.assign(sh.uniforms, SURF);
+    Object.assign(sh.uniforms, SURF, PHOTO);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nvarying vec3 vWPos;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nvarying vec3 vWPos;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -284,10 +379,23 @@ function groundMaterial(map, opts = {}) {
           float len = surf.r; // 0 green … 1 rough
           float camD = distance(vWPos, cameraPosition);
           float near = 1.0 - smoothstep(12.0, 70.0, camD);
-          // blades: fine and faint on the green, coarse and strong in the rough
-          float a = texture2D(uDetail, vWPos.xz * mix(1.7, 0.55, len)).r;
           float b = texture2D(uDetail, vWPos.xz * 0.11 + 0.37).r;
           float c = texture2D(uDetail, vWPos.xz * 0.021 + 0.71).r;
+          // blades: fine and faint on the green, coarse and strong in the rough
+          float a;
+          if (uPhReady > 0.5) {
+            // real grass: short grass at two scales blended by broad noise so the tiling can't line up,
+            // the rough in patches of thinner and thicker grass, and sand grain in the bunkers
+            vec4 g1 = texture2D(uGrassPh, vWPos.xz * uPhTune.x);
+            vec4 g2 = texture2D(uGrassPh, vWPos.xz * uPhTune.y + vec2(0.37, 0.11));
+            float shortA = mix(g1.r, g2.r, smoothstep(0.35, 0.65, c));
+            float roughA = mix(g2.g, g2.b, smoothstep(0.42, 0.62, b));
+            a = 0.5 + (mix(shortA, roughA, smoothstep(0.35, 0.85, len)) - 0.5) * uPhTune.z;
+            float sandW = (1.0 - smoothstep(0.025, 0.06, abs(len - 0.118))) * pow(1.0 - surf.b, 4.0) * (1.0 - surf.g);
+            if (sandW > 0.01) a = mix(a, 0.5 + (texture2D(uSandPh, vWPos.xz * uPhTune.w).r - 0.5) * 2.2, sandW);
+          } else {
+            a = texture2D(uDetail, vWPos.xz * mix(1.7, 0.55, len)).r;
+          }
           float amp = mix(0.28, 1.15, len);
           float grain = mix(1.0, 1.0 + (a - 0.5) * 0.76 * amp, near * 0.85);
           grain *= 1.0 + (b - 0.5) * 0.26 * mix(0.35, 1.0, len);
@@ -316,17 +424,22 @@ function waterMaterial() {
     transparent: true,
     depthWrite: false,
     fog: true,
-    uniforms: THREE.UniformsUtils.merge([
-      THREE.UniformsLib.fog,
-      {
-        uTime: { value: 0 },
-        uTop: { value: SKY_TOP },
-        uHorizon: { value: SKY_HORIZON },
-        uSun: { value: SUN_DIR },
-        uDeep: { value: new THREE.Color('#0b2a33') },
-        uShallow: { value: new THREE.Color('#2a5a4c') },
-      },
-    ]),
+    // merge() copies what it's given, so the photo sky's settings are added after: shared, not copied,
+    // so the ponds see the photo once it loads (and the sun and sky colours if the sky changes)
+    uniforms: {
+      ...THREE.UniformsUtils.merge([
+        THREE.UniformsLib.fog,
+        {
+          uTime: { value: 0 },
+          uDeep: { value: new THREE.Color('#0b2a33') },
+          uShallow: { value: new THREE.Color('#2a5a4c') },
+        },
+      ]),
+      uTop: { value: SKY_TOP },
+      uHorizon: { value: SKY_HORIZON },
+      uSun: { value: SUN_DIR },
+      ...SKY,
+    },
     vertexShader: `
       attribute float depth;
       varying vec3 vW;
@@ -341,8 +454,9 @@ function waterMaterial() {
         #include <fog_vertex>
       }`,
     fragmentShader: `
-      uniform float uTime; uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uShallow;
+      uniform float uTime; uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uShallow; uniform float uSkyReady;
       varying vec3 vW;
+      ${SKY_LOOKUP}
       varying float vDepth;
       #include <fog_pars_fragment>
       ${GLSL_NOISE}
@@ -365,8 +479,16 @@ function waterMaterial() {
         // low reflections pick up the dark tree line round the pond, higher ones the sky
         // (kept bluer than a true mirror so water always reads as water from the tee)
         vec3 sky = mix(mix(uHorizon, uTop, 0.45), uTop, pow(smoothstep(0.0, 0.6, r.y), 0.65));
+        // the real sky in the water (the photo is screen-toned, so take it back toward scene light first)
+        if (uSkyReady > 0.5) sky = pow(skyPhoto(vec3(r.x, max(r.y, 0.02), r.z)), vec3(1.15)) * 0.92;
         vec3 trees = vec3(0.05, 0.1, 0.08) * (0.8 + 0.4 * vnoise(p * 0.15));
-        sky = mix(trees, sky, 0.55 + 0.45 * smoothstep(0.0, 0.12, r.y));
+        // with the photo, low reflections are mostly the tree line across the pond (the photo's own
+        // horizon is pale haze, which made a flat pond look like a grey slab from the tee)
+        // (trees across a pond stand ~0.1–0.15 high as seen from its surface, so below that it's all trees;
+        // ripples tip some reflections up into the sky, which gives the broken glints of real water)
+        float skyShare = uSkyReady > 0.5 ? smoothstep(0.07, 0.3, r.y) : 0.55 + 0.45 * smoothstep(0.0, 0.12, r.y);
+        if (uSkyReady > 0.5) trees = vec3(0.045, 0.085, 0.06) * (0.75 + 0.5 * vnoise(p * 0.15 + 3.0));
+        sky = mix(trees, sky, skyShare);
         vec3 body = mix(uShallow, uDeep, smoothstep(0.0, 0.7, vDepth));
         vec3 col = mix(body, sky, clamp(fres, 0.0, 0.85));
         col += vec3(1.0, 0.95, 0.85) * pow(max(dot(r, uSun), 0.0), 180.0) * 2.2;
@@ -510,6 +632,7 @@ export class ShotView {
   }
 
   setHole(hole, ground, noise) {
+    useSky(hole.sky || 'midday', this.scene.fog);
     this.hole = hole;
     this.noise = noise;
     this.holeGroup.clear();
@@ -575,7 +698,11 @@ export class ShotView {
       const x = pos.getX(i);
       const z = pos.getZ(i);
       const inside = x > ground.x && x < ground.x + ground.w && z > ground.y && z < ground.y + ground.h;
-      pos.setY(i, H(x, z) - (inside ? 0.6 : 0));
+      const m = 17; // a full span in from the edge, so no sunk span shows past the course ground
+      const deepIn = x > ground.x + m && x < ground.x + ground.w - m && z > ground.y + m && z < ground.y + ground.h - m;
+      // under the course it is never seen: keep it well down, since its 16 yd spans would otherwise
+      // cut through the hollows of the course ground as dark patches
+      pos.setY(i, H(x, z) - (deepIn ? 12 : inside ? 0.6 : 0));
       c.copy(a).lerp(b, fbm(x / 70, z / 70, s, 3) * 0.9);
       col[i * 3] = c.r;
       col[i * 3 + 1] = c.g;
@@ -1354,7 +1481,7 @@ export class ShotView {
 
     // Sun + shadow follow the golfer.
     this.sun.target.position.copy(gp);
-    this.sun.position.copy(gp).add(new THREE.Vector3(-18, 30, -12));
+    this.sun.position.copy(gp).addScaledVector(SUN_DIR, 37);
 
     // Tracer
     if (this.mode !== 'address') {
