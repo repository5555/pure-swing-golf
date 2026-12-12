@@ -257,7 +257,7 @@ function takeShot(r) {
   }
   updateSlope();
   G.shot = createShot({ ball: G.ball, aim: G.aim, club: G.club, lie: G.lie, spin: G.club.putter ? 0 : G.spin, wind: G.wind, swing: r, hole: G.hole, loft, slope: G.lie === 'tee' ? null : G.slope });
-  sfx.impact(r.contact, G.club, G.shot.launch.ballMph, { lie: G.lie, label: r.contactLabel });
+  sfx.impact(r.contact, G.club, G.shot.launch.ballMph, { lie: G.lie, label: r.contactLabel, rollMph: G.shot.launch.rollMph });
   shotView.impactFx({ x: G.ball.x, y: G.ball.y, aim: G.aim, lie: G.lie, club: G.club, label: r.contactLabel });
   if (G.shot.phase === 'flight') sfx.flight(G.shot.launch.ballMph, G.shot.T);
   G.shotStart = { x: G.ball.x, y: G.ball.y, aim: G.aim };
@@ -598,7 +598,7 @@ function updateReplay(dt) {
   if (R.t < 0) return; // the swing before impact
   if (!R.struck) {
     R.struck = true;
-    sfx.impact(d.contact, d.club, d.shot.launch.ballMph, { lie: d.lie, label: d.label });
+    sfx.impact(d.contact, d.club, d.shot.launch.ballMph, { lie: d.lie, label: d.label, rollMph: d.shot.launch.rollMph });
     shotView.impactFx({ x: d.ball.x, y: d.ball.y, aim: d.aim, lie: d.lie, club: d.club, label: d.label, replay: true });
     if (R.shot.phase === 'flight') sfx.flight(d.shot.launch.ballMph, d.shot.T);
   }

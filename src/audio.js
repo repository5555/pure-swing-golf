@@ -1,13 +1,16 @@
-// Synthesized sound (no audio files). Each sound is layered from short noise bursts
-// through filters plus a few decaying resonances, the way the real thing is made up:
-// e.g. a driver = broadband crack + titanium head ringing + low body + follow-through swish.
+// Sound. The strikes, putts, the ball in the cup, applause, birds and wind are real recordings
+// (CC0, from Freesound: see assets/sfx/CREDITS.md), shaped live for the club and the contact:
+// a fat strike gets the ground's thump in front of a dull, heavy hit; a thin one stings; a mishit
+// wood loses its ring. Until they've loaded (or if they can't be), and for everything else, the
+// sound is synthesized: short noise bursts through filters plus a few decaying resonances.
 let ac = null;
 let master = null;
 let wetBus = null;
 let white = null;
 let brown = null;
-let roll = null;
 let amb = null;
+let samples = null; // name → AudioBuffer, once loaded
+let ambRec = null; // the recorded birds and wind, playing
 let muted = false;
 const VOLUME = 0.9;
 
@@ -46,6 +49,186 @@ export function initAudio() {
     }
   }
   if (ac && ac.state === 'suspended') ac.resume();
+  if (ac && !samples) loadSamples();
+}
+
+// ---------------------------------------------------------------- recordings
+
+const HITS = {
+  driver: ['driver1', 'driver2'],
+  iron: ['iron1', 'iron2', 'iron3', 'iron4'],
+  fat: ['fat1', 'fat2', 'fat3'],
+  thin: ['thin1', 'thin2'],
+  putt: ['putt1', 'putt2', 'putt3', 'putt4'],
+  cup: ['cup1', 'cup2'],
+  applause: ['applause1', 'applause2'],
+};
+const LOOPS = ['birds', 'leaves', 'wind'];
+let loading = false;
+
+async function loadSamples() {
+  if (loading) return;
+  loading = true;
+  const got = {};
+  const fetchAll = (names, loop) =>
+    Promise.all(
+      names.map(async (n) => {
+        try {
+          const r = await fetch(`assets/sfx/${n}.mp3`);
+          if (!r.ok) return;
+          const ab = await r.arrayBuffer();
+          // (the callback form: older Safari has no promise version)
+          const b = await new Promise((ok) => ac.decodeAudioData(ab, ok, () => ok(null)));
+          if (b) got[n] = loop ? seamless(b) : HITS.applause.includes(n) ? level(b, 0.5) : trimHit(b);
+        } catch {
+          /* that one stays synthesized */
+        }
+      })
+    );
+  // the strikes first (small), then the longer background loops
+  await fetchAll(Object.values(HITS).flat(), false);
+  samples = { ...got };
+  await fetchAll(LOOPS, true);
+  samples = { ...got };
+  if (amb) startRecordedAmbience();
+}
+
+/**
+ * A strike: mono, starting right at the hit, the tail faded out (no hiss after it), and set to the
+ * same loudness over its first 80 ms (so recordings of the same kind of hit play equally loud).
+ */
+function trimHit(b) {
+  const n = b.length;
+  const m = new Float32Array(n);
+  for (let c = 0; c < b.numberOfChannels; c++) {
+    const d = b.getChannelData(c);
+    for (let i = 0; i < n; i++) m[i] += d[i] / b.numberOfChannels;
+  }
+  let pk = 0, pi = 0;
+  for (let i = 0; i < n; i++) if (Math.abs(m[i]) > pk) { pk = Math.abs(m[i]); pi = i; }
+  const sr = b.sampleRate;
+  // back from the loudest point to where the hit starts
+  let st = pi;
+  const lim = Math.max(0, pi - Math.round(sr * 0.02));
+  for (let i = pi; i > lim; i--) if (Math.abs(m[i]) > pk * 0.06) st = i;
+  st = Math.max(0, st - Math.round(sr * 0.0015));
+  const len = n - st;
+  const out = ac.createBuffer(1, len, sr);
+  const o = out.getChannelData(0);
+  let e = 0;
+  const w = Math.min(len, Math.round(sr * 0.08));
+  for (let i = 0; i < w; i++) e += m[st + i] * m[st + i];
+  const rms = Math.sqrt(e / (w || 1));
+  const k = Math.min(0.12 / (rms || 1), 0.98 / (pk || 1));
+  const fadeAt = Math.round(len * 0.55);
+  for (let i = 0; i < len; i++) {
+    const f = i < fadeAt ? 1 : 0.5 + 0.5 * Math.cos((Math.PI * (i - fadeAt)) / (len - fadeAt));
+    const fin = Math.min(1, i / (sr * 0.0005)); // no click at the very start
+    o[i] = m[st + i] * k * f * fin;
+  }
+  return out;
+}
+
+/** Scale a recording to a given loudness (RMS). */
+function level(b, peakTo) {
+  let pk = 0;
+  for (let c = 0; c < b.numberOfChannels; c++) for (const v of b.getChannelData(c)) pk = Math.max(pk, Math.abs(v));
+  const k = peakTo / (pk || 1);
+  for (let c = 0; c < b.numberOfChannels; c++) {
+    const d = b.getChannelData(c);
+    for (let i = 0; i < d.length; i++) d[i] *= k;
+  }
+  return b;
+}
+
+/** A background recording made into a seamless loop (its end crossfaded into its start), level matched. */
+function seamless(b) {
+  const sr = b.sampleRate;
+  const xf = Math.min(Math.round(sr * 2.5), Math.floor(b.length / 3));
+  const skip = Math.round(sr * 0.06); // the cut's first frames
+  const len = b.length - skip - xf;
+  const out = ac.createBuffer(b.numberOfChannels, len, sr);
+  let rms = 0;
+  for (let c = 0; c < b.numberOfChannels; c++) {
+    const d = b.getChannelData(c);
+    const o = out.getChannelData(c);
+    for (let i = 0; i < len; i++) o[i] = d[skip + i];
+    // the last xf samples fade out over the first xf, which fade in (equal power)
+    for (let i = 0; i < xf; i++) {
+      const a = Math.sin((0.5 * Math.PI * i) / xf);
+      const z = Math.cos((0.5 * Math.PI * i) / xf);
+      o[i] = d[skip + i] * a + d[skip + len + i] * z;
+    }
+    for (let i = 0; i < len; i++) rms += o[i] * o[i];
+  }
+  rms = Math.sqrt(rms / (len * b.numberOfChannels));
+  const k = 0.1 / (rms || 1);
+  for (let c = 0; c < out.numberOfChannels; c++) {
+    const o = out.getChannelData(c);
+    for (let i = 0; i < len; i++) o[i] *= k;
+  }
+  return out;
+}
+
+const pick = (list) => samples?.[list[Math.floor(Math.random() * list.length)]];
+
+/** Play a recording: { gain, rate, lp (low-pass Hz), hp (high-pass Hz), wet, at }. */
+function playRec(buf, { gain = 1, rate = 1, lp, hp, wet = 0.12, at = ac.currentTime } = {}) {
+  if (!buf) return;
+  const s = ac.createBufferSource();
+  s.buffer = buf;
+  s.playbackRate.value = rate;
+  let node = s;
+  if (lp) {
+    const f = ac.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = lp;
+    f.Q.value = 0.6;
+    node = node.connect(f);
+  }
+  if (hp) {
+    const f = ac.createBiquadFilter();
+    f.type = 'highpass';
+    f.frequency.value = hp;
+    f.Q.value = 0.6;
+    node = node.connect(f);
+  }
+  const g = ac.createGain();
+  g.gain.value = gain;
+  node.connect(g);
+  out(g, wet);
+  s.start(at);
+}
+
+/** Birds all round, the leaves stirring and the wind itself rising with its speed. */
+function startRecordedAmbience() {
+  if (!samples?.birds || ambRec) return;
+  const loop = (buf, gain) => {
+    const s = ac.createBufferSource();
+    s.buffer = buf;
+    s.loop = true;
+    const g = ac.createGain();
+    g.gain.value = 0;
+    s.connect(g).connect(master);
+    s.start(ac.currentTime, Math.random() * buf.duration);
+    g.gain.setTargetAtTime(gain, ac.currentTime, 1.5);
+    return g;
+  };
+  ambRec = { birds: loop(samples.birds, 0.045), leaves: samples.leaves && loop(samples.leaves, 0), wind: samples.wind && loop(samples.wind, 0) };
+  // the synthesized wind and birds give way
+  amb.g.gain.setTargetAtTime(0, ac.currentTime, 1);
+  amb.depth.gain.setTargetAtTime(0, ac.currentTime, 1);
+  setAmbienceWind(amb.mph);
+}
+
+function setAmbienceWind(mph) {
+  if (!ambRec) return;
+  const w = clamp(mph / 22, 0, 1);
+  const t = ac.currentTime;
+  // (quiet: it sits under everything else, like the real thing)
+  ambRec.leaves?.gain.setTargetAtTime(0.012 + 0.04 * w, t, 1.2);
+  ambRec.wind?.gain.setTargetAtTime(0.06 * w * w, t, 1.2);
+  ambRec.birds.gain.setTargetAtTime(0.045 - 0.015 * w, t, 1.2);
 }
 
 function makeNoise(seconds, isBrown) {
@@ -132,6 +315,13 @@ export function impact(quality, club, ballMph = 0, opts = {}) {
   const t = ac.currentTime + 0.004;
   const q = clamp(quality, 0, 1);
   const label = opts.label || '';
+  if (club?.putter && samples?.putt1) {
+    // A real putter "tock": louder for a firmer stroke; off the toe, duller and lower.
+    const g = clamp(0.16 + (opts.rollMph || 0) / 20, 0.16, 0.5);
+    const off = q < 0.7;
+    playRec(pick(HITS.putt), { gain: g, rate: (off ? 0.93 : 1) * rnd(0.98, 1.03), lp: off ? 1700 : null, wet: 0.05, at: t });
+    return;
+  }
   if (club?.putter) {
     // Insert putter: a soft, short "tock".
     const a = 0.6 + 0.4 * q;
@@ -152,6 +342,11 @@ export function impact(quality, club, ballMph = 0, opts = {}) {
   if (fat) {
     noise(t, { type: 'lowpass', f: 380, q: 0.7, peak: 0.7, decay: 0.09, buf: brown, wet: 0.1 });
     noise(t, { type: 'bandpass', f: 900, q: 0.6, peak: 0.35, decay: 0.12, wet: 0.1 });
+  }
+  if (samples?.driver1 && samples?.iron1) {
+    recordedStrike({ tb, q, loud, wood, fat, thin, label });
+    afterStrike(tb, { loud, wood, fat, turf, lie: opts.lie });
+    return;
   }
   const crisp = fat ? 0.45 : 1;
   const flush = wood && label === 'Pure';
@@ -177,8 +372,41 @@ export function impact(quality, club, ballMph = 0, opts = {}) {
   for (const [f, a, d] of modes) mode(tb, f * rnd(0.985, 1.015), a * loud * (thin ? 1.7 : 1) * crisp, d * sting);
   if (thin) mode(tb, 1650, 0.1 * loud, 0.09);
 
+  afterStrike(tb, { loud, wood, fat, turf, lie: opts.lie });
+}
+
+/**
+ * The strike itself, from the recordings. Woods: the titanium crack and ring; a mishit wood
+ * (off the toe or heel, or a shank) loses the ring and goes dead and lower. Irons: the short,
+ * compressed click; fat = a heavy, dull hit after the ground's thump; thin = a light click
+ * that stings (the club rings in your hands).
+ */
+function recordedStrike({ tb, q, loud, wood, fat, thin, label }) {
+  const off = !fat && !thin && (q < 0.7 || label === 'Toe' || label === 'Heel' || label === 'Shank');
+  const r = () => rnd(0.97, 1.03);
+  if (fat) {
+    playRec(pick(HITS.fat), { gain: 0.32 * loud, rate: (wood ? 0.88 : 0.95) * r(), lp: wood ? 2200 : 3200, at: tb });
+  } else if (thin) {
+    playRec(pick(HITS.thin), { gain: 1.15 * loud, rate: (wood ? 0.9 : 1) * r(), at: tb });
+    // the sting
+    for (const [f, a, d] of [[1650, 0.08, 0.12], [2550, 0.05, 0.08]]) mode(tb, f * r(), a * loud, d);
+  } else if (off) {
+    // (a wood: the fuller of the two driver recordings; the other is nearly all ring, which is what goes)
+    if (wood) playRec(samples.driver2 || pick(HITS.driver), { gain: 0.5 * loud, rate: 0.82 * r(), lp: 2000, at: tb });
+    else playRec(pick(HITS.iron), { gain: 1.25 * loud, rate: 0.9 * r(), lp: 3000, at: tb });
+    playRec(pick(HITS.fat), { gain: 0.3 * loud, rate: 1.1, hp: 250, at: tb });
+  } else {
+    const flush = label === 'Pure';
+    playRec(pick(wood ? HITS.driver : HITS.iron), { gain: loud, rate: r(), wet: wood ? 0.2 : 0.12, at: tb });
+    // a flush driver cracks off the trees
+    if (wood && flush) noise(tb + 0.03, { type: 'highpass', f: 2200, q: 0.5, peak: 0.05, attack: 0.02, decay: 0.7, wet: 0.9 });
+  }
+}
+
+/** What follows any strike: the divot or the sand, and the follow-through. */
+function afterStrike(tb, { loud, wood, fat, turf, lie }) {
   // Divot: grass and soil torn after the ball (irons off the turf), sand blast from a bunker.
-  if (opts.lie === 'bunker') {
+  if (lie === 'bunker') {
     noise(tb, { type: 'bandpass', f: 1400, q: 0.5, peak: 0.55, attack: 0.004, decay: 0.25, wet: 0.15 });
     noise(tb + 0.01, { type: 'lowpass', f: 500, q: 0.7, peak: 0.3, decay: 0.12, buf: brown });
   } else if (turf && !wood && !fat) {
@@ -222,34 +450,18 @@ export function land(surface, speed = 10) {
   }
 }
 
-/** Continuous rolling sound; call every frame with ground speed (m/s). */
-export function rolling(v, surface) {
-  if (!ac) return;
-  if (!roll) {
-    if (!v) return;
-    const s = ac.createBufferSource();
-    s.buffer = brown;
-    s.loop = true;
-    const f = ac.createBiquadFilter();
-    f.type = 'bandpass';
-    f.Q.value = 0.8;
-    const g = ac.createGain();
-    g.gain.value = 0;
-    s.connect(f).connect(g).connect(master);
-    s.start();
-    roll = { f, g };
-  }
-  const k = surface === 'green' || surface === 'fringe' ? 1 : surface === 'fairway' || surface === 'tee' ? 0.6 : 0.25;
-  const level = v > 0.05 ? Math.min(0.1, v * 0.035) * k : 0;
-  roll.g.gain.setTargetAtTime(level, ac.currentTime, 0.05);
-  roll.f.frequency.setTargetAtTime(300 + Math.min(v, 6) * 180, ac.currentTime, 0.05);
-}
+/** A rolling ball makes next to no sound on grass: kept (and silent) for its callers. */
+export function rolling() {}
 
 /** Into the cup: a hollow plastic knock, then a few rattles. */
 export function cup() {
   if (!ac) return;
   const t = ac.currentTime;
-  rolling(0);
+  if (samples?.cup1) {
+    // (it rings out as the ball hits the bottom: a moment after it tips over the lip)
+    playRec(pick(HITS.cup), { gain: 0.3, rate: rnd(0.96, 1.04), wet: 0.05, at: t + 0.15 });
+    return;
+  }
   const hits = [[0, 1], [0.1, 0.45], [0.165, 0.25], [0.205, 0.12], [0.23, 0.06]];
   for (const [dt, a] of hits) {
     const f = rnd(0.95, 1.08);
@@ -295,6 +507,10 @@ export function splash() {
 /** Gallery applause for a birdie or better. */
 export function chime() {
   if (!ac) return;
+  if (samples?.applause1) {
+    playRec(pick(HITS.applause), { gain: 0.5, wet: 0.2 });
+    return;
+  }
   const t0 = ac.currentTime;
   const dur = 2.6;
   for (let i = 0; i < 230; i++) {
@@ -326,12 +542,21 @@ export function ambience(windMph = 5) {
     lfo.start();
     s.connect(f).connect(g).connect(master);
     s.start();
-    amb = { g, depth, f };
+    amb = { g, depth, f, mph: windMph };
     const bird = () => {
-      if (ac && ac.state === 'running' && !document.hidden) birdCall();
+      if (ac && ac.state === 'running' && !document.hidden && !ambRec) birdCall();
       setTimeout(bird, rnd(3500, 11000));
     };
     setTimeout(bird, 2500);
+  }
+  amb.mph = windMph;
+  if (ambRec) {
+    setAmbienceWind(windMph);
+    return;
+  }
+  if (samples?.birds) {
+    startRecordedAmbience();
+    return;
   }
   const level = 0.012 + clamp(windMph, 0, 25) * 0.0022;
   amb.g.gain.setTargetAtTime(level, ac.currentTime, 0.8);

@@ -163,6 +163,7 @@ export function simulateShot(o) {
   const vh = Math.hypot(v[0], v[1]);
   out.launch = {
     ballMph: o.speed / 0.44704,
+    rollMph: (o.rollSpeed || 0) / 0.44704, // a putt's starting speed
     launchDeg: o.launchDeg,
     spinRpm: o.spinRpm || 0,
     axisDeg: o.axisDeg || 0,
