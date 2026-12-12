@@ -54,10 +54,13 @@ function outside(hole, x, y) {
 
 /** The ground away from any feature: broad rolls, plus hills climbing beyond the boundary. */
 function natural(hole, x, y, s) {
-  const roll = (fbm(x / 55, y / 55, s) - 0.5) * 4.4 + (fbm(x / 16, y / 16, s + 5) - 0.5) * 0.8;
+  // (a hole can ask for gentler ground: the range is a near-level field with just a little roll)
+  const rel = hole.relief || {};
+  const roll = ((fbm(x / 55, y / 55, s) - 0.5) * 4.4 + (fbm(x / 16, y / 16, s + 5) - 0.5) * 0.8) * (rel.roll ?? 1);
   // broad rises and dips that the whole hole sits on (fairways and greens included): tees up on
   // a rise, fairways dropping into a valley and climbing to the green
-  const broad = (fbm(x / 140, y / 140, s + 41, 2) - 0.5) * 28 + (fbm(x / 70, y / 70, s + 57, 2) - 0.5) * 7;
+  // (and can rise gently away from the tee, as a range does, so the landing areas face you)
+  const broad = ((fbm(x / 140, y / 140, s + 41, 2) - 0.5) * 28 + (fbm(x / 70, y / 70, s + 57, 2) - 0.5) * 7) * (rel.broad ?? 1) + (rel.rise || 0) * (hole.tee.y - y);
   const out = outside(hole, x, y);
   // nearby wooded hills, then higher ridges far off in the haze
   const hills =
@@ -221,7 +224,19 @@ export function buildTerrain(hole) {
     const w = 1 - smooth(1.2, 4, Math.hypot(x - pin.x, y - pin.y));
     return bumps(x, y) - w * (bp0 + bpx * (x - pin.x) + bpy * (y - pin.y));
   };
-  const greenZ = (x, y) => gBase - (sl.x * (x - g.cx) + sl.y * (y - g.cy)) * 0.06 + contour(x, y);
+  // each green (a range's target greens too) sits at the level of its own ground
+  const gLift = hole.greenLift || 0;
+  const greenBases = [{ cx: g.cx, cy: g.cy, base: gBase + gLift }];
+  for (const tg of hole.targets || []) {
+    const n = natural(hole, tg.cx, tg.cy, s);
+    greenBases.push({ cx: tg.cx, cy: tg.cy, base: clear(n.roll * 0.25 + settle(n.broad, tg.cx, tg.cy), tg.cx, tg.cy, 0) + gLift });
+  }
+  const baseAt = (x, y) => {
+    let best = greenBases[0];
+    for (const b of greenBases) if (Math.hypot(x - b.cx, y - b.cy) < Math.hypot(x - best.cx, y - best.cy)) best = b;
+    return best.base;
+  };
+  const greenZ = (x, y) => baseAt(x, y) - (sl.x * (x - g.cx) + sl.y * (y - g.cy)) * 0.06 + contour(x, y);
   /** Slope of the putting surface (height change per yard, map x and y). */
   const greenGrad = (x, y) => ({
     x: -sl.x * 0.06 + (contour(x + e, y) - contour(x - e, y)) / (2 * e),

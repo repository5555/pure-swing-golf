@@ -113,10 +113,17 @@ export const RANGE = {
   ],
   yardLines: [50, 100, 150, 200, 250, 300],
   slope: { x: 0, y: 0 },
+  relief: { broad: 0.2, roll: 0.9, rise: 0.018 }, // an open field rising gently away from the tee, with soft rolls
+  greenLift: 0.55, // target greens built up a little, so they stand out from the field
   bunkers: [
     { cx: 106, cy: 236, rx: 6, ry: 3.6, rot: 0.4, seed: 45 },
     { cx: 144, cy: 186, rx: 6.5, ry: 3.8, rot: -0.3, seed: 46 },
     { cx: 133, cy: 136, rx: 7, ry: 4, rot: 0.6, seed: 47 },
+    { cx: 131, cy: 286, rx: 3.8, ry: 2.4, rot: -0.5, seed: 48 },
+    { cx: 152, cy: 236, rx: 4.5, ry: 2.8, rot: 0.5, seed: 49 },
+    { cx: 100, cy: 124, rx: 5, ry: 3, rot: -0.4, seed: 50 },
+    { cx: 125, cy: 88, rx: 6, ry: 3.4, rot: 0.3, seed: 52 },
+    { cx: 159, cy: 72, rx: 5, ry: 3, rot: -0.6, seed: 53 },
   ],
   water: [],
 };

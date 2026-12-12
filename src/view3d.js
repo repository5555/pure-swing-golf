@@ -64,6 +64,61 @@ const inCup = {
   stencilZPass: THREE.KeepStencilOp,
 };
 
+// The cut wall of the hole: crumbly brown soil with pale roots, and the turf's grass tips hanging
+// over the top of it (as a freshly cut cup looks). Wraps once round the wall; v = 1 at the turf.
+let soilTex = null;
+function cupSoilTexture() {
+  if (soilTex) return soilTex;
+  const W = 512, H = 96;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d');
+  let seed = 7;
+  const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  g.fillStyle = '#6b4f36';
+  g.fillRect(0, 0, W, H);
+  // clumps and crumbs, lighter and darker
+  for (let i = 0; i < 2600; i++) {
+    const s = 1 + r() * 3;
+    const l = r();
+    g.fillStyle = l < 0.45 ? `rgba(48,33,20,${0.35 + r() * 0.4})` : l < 0.85 ? `rgba(138,106,72,${0.3 + r() * 0.4})` : `rgba(170,140,100,${0.3 + r() * 0.3})`;
+    g.fillRect(r() * W, H * 0.12 + r() * H * 0.88, s, s * (0.6 + r()));
+  }
+  // fine pale roots, mostly in the top half (the turf's root zone)
+  g.lineWidth = 0.8;
+  for (let i = 0; i < 70; i++) {
+    let x = r() * W, y = H * (0.15 + r() * 0.55);
+    g.strokeStyle = `rgba(196,176,140,${0.35 + r() * 0.35})`;
+    g.beginPath();
+    g.moveTo(x, y);
+    for (let k = 0; k < 4; k++) g.lineTo((x += (r() - 0.5) * 14), (y += 2 + r() * 7));
+    g.stroke();
+  }
+  // the turf's thatch line, then grass tips hanging over the cut edge
+  const thatch = g.createLinearGradient(0, 0, 0, H * 0.22);
+  thatch.addColorStop(0, 'rgba(58,62,30,0.9)');
+  thatch.addColorStop(1, 'rgba(58,62,30,0)');
+  g.fillStyle = thatch;
+  g.fillRect(0, 0, W, H * 0.22);
+  for (let i = 0; i < 900; i++) {
+    const x = r() * W;
+    const len = H * (0.05 + r() * r() * 0.2);
+    const sh = r();
+    g.strokeStyle = sh < 0.5 ? '#5d8a32' : sh < 0.85 ? '#6f9c3c' : '#8cb552';
+    g.lineWidth = 1 + r() * 1.2;
+    g.beginPath();
+    g.moveTo(x, -1);
+    g.lineTo(x + (r() - 0.5) * 4, len);
+    g.stroke();
+  }
+  soilTex = new THREE.CanvasTexture(c);
+  soilTex.colorSpace = THREE.SRGBColorSpace;
+  soilTex.wrapS = THREE.RepeatWrapping;
+  soilTex.anisotropy = 4;
+  return soilTex;
+}
+
 // Dots flowing downhill over the green, so you can read its slope in 3D. Each fades in, drifts
 // one grid step down the fall line (faster where it's steeper) and fades out; the colour says how steep.
 const slopeDotMat = new THREE.ShaderMaterial({
@@ -100,12 +155,12 @@ const right3 = (h) => new THREE.Vector3(Math.cos(h), 0, Math.sin(h));
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 /** The flag's cloth: yellow with a faint weave, a stitched hem and the hole number. */
-function flagTexture(num) {
+function flagTexture(num, cloth = '#f3c531', ink = '#1d2a4a') {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 170;
   const g = c.getContext('2d');
-  g.fillStyle = '#f3c531';
+  g.fillStyle = cloth;
   g.fillRect(0, 0, 256, 170);
   for (let y = 0; y < 170; y += 2) {
     g.fillStyle = y % 4 ? 'rgba(255,255,255,0.05)' : 'rgba(120,80,0,0.05)';
@@ -118,8 +173,8 @@ function flagTexture(num) {
   g.lineWidth = 1.5;
   g.strokeRect(19, 6, 230, 158);
   g.setLineDash([]);
-  g.fillStyle = '#1d2a4a';
-  g.font = 'bold 104px Arial, sans-serif';
+  g.fillStyle = ink;
+  g.font = `bold ${String(num).length > 2 ? 84 : 104}px Arial, sans-serif`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText(String(num), 136, 92);
@@ -1364,11 +1419,14 @@ export class ShotView {
 
   buildFlag(hole) {
     // Extra flags (range targets) are static; the main one waves.
-    for (const t of hole.targets || []) this.buildFlagAt(t.pin, false);
-    this.buildFlagAt(hole.pin, true);
+    // (on the range each distance has its own colour, with the yardage on it, as at a real range)
+    const RANGE_FLAG = { 50: ['#d8342c', '#fff'], 100: ['#f2f1ec', '#1d2a4a'], 150: ['#f3c531', '#1d2a4a'], 200: ['#2f6fd0', '#fff'], 250: ['#1c1c1c', '#fff'] };
+    const look = (yds) => (hole.range ? { label: yds, colors: RANGE_FLAG[yds] } : {});
+    for (const t of hole.targets || []) this.buildFlagAt(t.pin, false, look(t.yds));
+    this.buildFlagAt(hole.pin, true, look(150));
   }
 
-  buildFlagAt({ x, y }, waving) {
+  buildFlagAt({ x, y }, waving, { label, colors } = {}) {
     const cup = new THREE.Group();
     const gy = this.hAt(x, y);
     cup.position.set(x, gy, y);
@@ -1383,28 +1441,43 @@ export class ShotView {
     reset.frustumCulled = false;
     // Inside of the cup: a band of soil just under the turf, then the white plastic liner going
     // down into shadow (shaded darker towards the bottom), then the bottom.
-    const shadeDown = (geo, top, bot) => {
+    const shadeDown = (geo, top, bot, sunSide = 0) => {
       const pos = geo.attributes.position;
       const col = [];
       const h = geo.parameters.height;
+      const sl = Math.hypot(SUN_DIR.x, SUN_DIR.z);
       for (let i = 0; i < pos.count; i++) {
         const f = (pos.getY(i) + h / 2) / h; // 1 at the top
         // brightness on screen falls off steadily with depth (only the top of the cup is ever seen), then deep shadow
-        const c = Math.pow(Math.max(bot, Math.min(top, bot + (top - bot) * (f - 0.3) / 0.7)), 2.2);
+        let c = Math.pow(Math.max(bot, Math.min(top, bot + (top - bot) * (f - 0.3) / 0.7)), 2.2);
+        if (sunSide) {
+          // the wall facing the sun (the far side, as the sun sees it) is lit; the wall nearest the sun is in shade
+          const rl = Math.hypot(pos.getX(i), pos.getZ(i)) || 1;
+          const face = -(pos.getX(i) * SUN_DIR.x + pos.getZ(i) * SUN_DIR.z) / rl / sl;
+          c *= 1 - sunSide + sunSide * (0.5 + 0.5 * face);
+        }
         col.push(c, c, c);
       }
       geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       return geo;
     };
-    const SOIL = 0.028; // the liner's top sits an inch down: that inch is cut soil and roots
+    const SOIL = 0.025; // the liner's top sits an inch or so down: that much is cut soil and roots
     const soil = new THREE.Mesh(
-      shadeDown(new THREE.CylinderGeometry(CUP_R, CUP_R, SOIL, 40, 2, true), 0.95, 0.8),
-      new THREE.MeshBasicMaterial({ color: 0x4a3a28, vertexColors: true, side: THREE.BackSide, toneMapped: false, ...inCup })
+      shadeDown(new THREE.CylinderGeometry(CUP_R, CUP_R, SOIL, 48, 3, true), 1, 0.78, 0.45),
+      new THREE.MeshBasicMaterial({ map: cupSoilTexture(), vertexColors: true, side: THREE.BackSide, toneMapped: false, ...inCup })
     );
     soil.position.y = -SOIL / 2;
+    // the liner's top edge: a thin bright rim of white plastic where the soil stops
+    const rim = new THREE.Mesh(
+      new THREE.RingGeometry(CUP_R * 0.955, CUP_R * 0.995, 48),
+      new THREE.MeshBasicMaterial({ color: 0xf4f2ec, toneMapped: false, ...inCup })
+    );
+    rim.rotation.x = -Math.PI / 2;
+    rim.position.y = -SOIL;
+    rim.renderOrder = 3.15;
     const linerH = CUP_DEPTH - SOIL;
     const liner = new THREE.Mesh(
-      shadeDown(new THREE.CylinderGeometry(CUP_R * 0.985, CUP_R * 0.985, linerH, 40, 16, true), 0.9, 0.16),
+      shadeDown(new THREE.CylinderGeometry(CUP_R * 0.96, CUP_R * 0.96, linerH, 48, 16, true), 0.95, 0.16, 0.3),
       new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, side: THREE.BackSide, toneMapped: false, ...inCup })
     );
     liner.position.y = -SOIL - linerH / 2;
@@ -1415,15 +1488,7 @@ export class ShotView {
     bottom.renderOrder = 3;
     liner.renderOrder = 3.1;
     soil.renderOrder = 3.2;
-    // the cut edge of the turf, faintly darker
-    const edge = new THREE.Mesh(
-      new THREE.RingGeometry(CUP_R, CUP_R + 0.006, 48),
-      new THREE.MeshBasicMaterial({ color: 0x3e5a2c, transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 })
-    );
-    edge.rotation.x = -Math.PI / 2;
-    edge.position.y = 0.008;
-    edge.renderOrder = 6;
-    cup.add(punch, reset, soil, liner, bottom, edge);
+    cup.add(punch, reset, soil, rim, liner, bottom);
     // A fibreglass flagstick: glossy white, tapering slightly, with a black ferrule down in the cup,
     // a rounded cap and the two clips that hold the flag.
     const stick = new THREE.Group();
@@ -1459,7 +1524,7 @@ export class ShotView {
     // The flag: cloth with a hemmed edge and the hole number, rippling with the wind.
     const flagGeo = new THREE.PlaneGeometry(0.6, 0.4, 18, 8);
     flagGeo.translate(0.3 + 0.007, -0.2, 0);
-    const flag = new THREE.Mesh(flagGeo, new THREE.MeshStandardMaterial({ map: flagTexture((this.hole.index ?? 0) + 1), roughness: 0.92, side: THREE.DoubleSide }));
+    const flag = new THREE.Mesh(flagGeo, new THREE.MeshStandardMaterial({ map: flagTexture(label ?? (this.hole.index ?? 0) + 1, ...(colors || [])), roughness: 0.92, side: THREE.DoubleSide }));
     flag.position.set(x, gy + H - 0.025, y);
     flag.castShadow = true;
     this.holeGroup.add(cup, stick, flag);

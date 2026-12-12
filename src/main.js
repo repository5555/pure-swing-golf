@@ -1508,7 +1508,7 @@ shotView.placeBall(G);
 setView('3d');
 
 // Handy for tuning from the browser console.
-window.__golf = { G, pad, startHole, shotView, prepareShot, takeShot, startReplay, endReplay, step: (dt, now) => { update(dt, now); shotView.update(dt, now, G, swingState(now)); } };
+window.__golf = { G, pad, startHole, startRange, shotView, prepareShot, takeShot, startReplay, endReplay, step: (dt, now) => { update(dt, now); shotView.update(dt, now, G, swingState(now)); } };
 
 // The title framing depends on the menu height, which settles once the fonts arrive.
 document.fonts?.ready.then(() => shotView.applyOffset());
