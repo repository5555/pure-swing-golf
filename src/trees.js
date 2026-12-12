@@ -1,0 +1,330 @@
+// Realistic trees. EZ-Tree (src/eztree.js) grows a handful of tree types once — oaks, ashes and aspens
+// in two sizes and two pines — with real bark and leaf-card textures. Every tree on a hole is one of
+// those, turned, sized and tinted. To stay fast on phones:
+//  • only the trees near the camera are drawn in full 3D (all copies of a type in one draw call);
+//  • every tree further off is a flat picture of the same tree type, made once at load, turned to face
+//    the camera (two triangles each, one draw call for the whole forest);
+//  • which trees count as near is only re-worked out when the camera has moved a few yards.
+// Leaves sway with the wind. Trees cast no real-time shadows (the shadow map only covers the golfer).
+import * as THREE from 'three';
+import { Tree } from './eztree.js';
+
+const NEAR = 45; // yards: closer than this a tree is drawn in 3D (further, the picture looks the same)
+const REBUCKET = 4; // yards the camera moves before near/far is worked out again
+
+// Tree types: which EZ-Tree preset, its leaf and bark textures. Pines and broadleaf trees are chosen
+// separately (the course data says which each tree is).
+const TYPES = [
+  { preset: 'Oak Medium', leaf: 'oak', bark: 'oak', pine: false },
+  { preset: 'Oak Large', leaf: 'oak', bark: 'oak', pine: false },
+  { preset: 'Ash Medium', leaf: 'ash', bark: 'oak', pine: false },
+  { preset: 'Ash Large', leaf: 'ash', bark: 'oak', pine: false },
+  // the aspen leaf photo is autumn gold; tinted, it reads as a summer yellow-green
+  { preset: 'Aspen Medium', leaf: 'aspen', bark: 'birch', pine: false, tint: 0x86c85c },
+  { preset: 'Aspen Large', leaf: 'aspen', bark: 'birch', pine: false, tint: 0x80c858 },
+  { preset: 'Pine Medium', leaf: 'pine', bark: 'pine', pine: true },
+  { preset: 'Pine Large', leaf: 'pine', bark: 'pine', pine: true },
+];
+const BROAD = TYPES.map((t, i) => i).filter((i) => !TYPES[i].pine);
+const PINES = TYPES.map((t, i) => i).filter((i) => TYPES[i].pine);
+
+const ATLAS_COLS = 4;
+const CELL = 512;
+
+const shared = { time: { value: 0 }, wind: { value: new THREE.Vector2(0.2, 0.1) } };
+
+/** Leaves sway: the whole crown leans gently with the wind, and each leaf card flutters at its tip. */
+function addSway(mat) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = shared.time;
+    sh.uniforms.uWind = shared.wind;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform vec2 uWind;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        {
+          vec3 ip = vec3(0.0);
+          #ifdef USE_INSTANCING
+            ip = instanceMatrix[3].xyz;
+          #endif
+          float ph = dot(ip, vec3(0.071, 0.0, 0.053)) + dot(position, vec3(3.1, 1.7, 2.3));
+          float gust = 0.6 + 0.4 * sin(uTime * 0.37 + ip.x * 0.02);
+          float lean = position.y * position.y * (0.6 * sin(uTime * 0.9 + ph * 0.15) + 0.4) * gust;
+          float flutter = uv.y * (0.6 * sin(uTime * 3.1 + ph) + 0.4 * sin(uTime * 5.3 + ph * 1.7));
+          transformed.xz += uWind * (lean * 0.012 + flutter * 0.0025);
+        }`
+      );
+  };
+  return mat;
+}
+
+/** Grow one tree type: its geometry scaled to stand 1 unit tall on the origin. */
+function growType(type, tex) {
+  const t = new Tree();
+  t.loadPreset(type.preset);
+  // Slimmer limbs (leaves hide most of them): fewer sides and sections per branch.
+  const o = t.options;
+  for (let l = 0; l <= 3; l++) {
+    o.branch.segments[l] = Math.min(o.branch.segments[l], l === 0 ? 7 : l === 1 ? 5 : 3);
+    o.branch.sections[l] = Math.max(2, Math.round(o.branch.sections[l] * (l === 0 ? 0.8 : 0.55)));
+  }
+  t.generate();
+  const bg = t.branchesMesh.geometry;
+  const lg = t.leavesMesh.geometry;
+  const box = new THREE.Box3().setFromBufferAttribute(bg.attributes.position).union(new THREE.Box3().setFromBufferAttribute(lg.attributes.position));
+  const s = 1 / (box.max.y - box.min.y);
+  for (const g of [bg, lg]) {
+    g.translate(0, -box.min.y, 0);
+    g.scale(s, s, s);
+  }
+  // Leaf lighting: bend each card's normal out from the middle of the crown, so the crown shades as one
+  // soft rounded mass (lit side, shaded side) instead of as hundreds of flat cards.
+  lg.computeBoundingBox();
+  const c = lg.boundingBox.getCenter(new THREE.Vector3());
+  const pos = lg.attributes.position;
+  const nor = lg.attributes.normal;
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).sub(c).normalize();
+    n.fromBufferAttribute(nor, i);
+    if (n.dot(v) < 0) n.negate();
+    n.lerp(v, 0.75).normalize();
+    nor.setXYZ(i, n.x, n.y, n.z);
+  }
+  const width = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * s;
+  const barkMap = tex.bark[type.bark].clone();
+  barkMap.repeat.set(o.bark.textureScale.x, 1 / o.bark.textureScale.y);
+  barkMap.needsUpdate = true;
+  const bark = new THREE.MeshLambertMaterial({ map: barkMap, color: new THREE.Color(o.bark.tint) });
+  const leaves = addSway(
+    new THREE.MeshLambertMaterial({ map: tex.leaf[type.leaf], color: new THREE.Color(type.tint ?? o.leaves.tint), side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: true })
+  );
+  t.branchesMesh.material.dispose();
+  t.leavesMesh.material.dispose();
+  return { ...type, bg, lg, bark, leaves, width };
+}
+
+/**
+ * Pictures of each tree type for the far trees: each type drawn once, from the side, into a cell of one
+ * texture. Lit like the course (sky light from above, sun from the front), so near and far trees match.
+ */
+function bakeAtlas(renderer, types) {
+  const rows = Math.ceil(types.length / ATLAS_COLS);
+  const rt = new THREE.WebGLRenderTarget(ATLAS_COLS * CELL, rows * CELL, { colorSpace: THREE.SRGBColorSpace, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xd9e8ff, 0x3a5228, 1.15));
+  const sun = new THREE.DirectionalLight(0xffeccc, 2.8);
+  sun.position.set(0.5, 1, 1.2);
+  scene.add(sun);
+  const cam = new THREE.OrthographicCamera(-0.5, 0.5, 1, 0, -10, 10);
+  const prev = { rt: renderer.getRenderTarget(), color: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha(), auto: renderer.autoClear, tone: renderer.toneMapping };
+  renderer.setRenderTarget(rt);
+  renderer.toneMapping = THREE.NoToneMapping; // the far-tree shader tone-maps the picture like the rest of the scene
+  renderer.setClearColor(0x2c4626, 0); // see-through, with a leafy colour so the edges don't go dark when blurred
+  renderer.clear();
+  renderer.autoClear = false;
+  types.forEach((ty, i) => {
+    const half = Math.max(ty.width, 1) / 2 + 0.02;
+    const size = Math.max(half * 2, 1.04);
+    cam.left = -size / 2;
+    cam.right = size / 2;
+    cam.top = 1.02;
+    cam.bottom = 1.02 - size;
+    cam.updateProjectionMatrix();
+    ty.cell = { col: i % ATLAS_COLS, row: Math.floor(i / ATLAS_COLS), w: size, h: size, top: 1.02 };
+    const bm = new THREE.Mesh(ty.bg, ty.bark);
+    const lm = new THREE.Mesh(ty.lg, ty.leaves);
+    scene.add(bm, lm);
+    // a render target keeps its own viewport, read when it's bound
+    rt.viewport.set(ty.cell.col * CELL, ty.cell.row * CELL, CELL, CELL);
+    rt.scissor.copy(rt.viewport);
+    rt.scissorTest = true;
+    renderer.setRenderTarget(rt);
+    renderer.render(scene, cam);
+    scene.remove(bm, lm);
+  });
+  renderer.setRenderTarget(prev.rt);
+  renderer.setClearColor(prev.color, prev.alpha);
+  renderer.autoClear = prev.auto;
+  renderer.toneMapping = prev.tone;
+  return { tex: rt.texture, cols: ATLAS_COLS, rows };
+}
+
+/** The far trees: camera-facing pictures, all in one draw call; hidden where the 3D trees take over. */
+function farMaterial(atlas) {
+  return new THREE.ShaderMaterial({
+    fog: true,
+    alphaToCoverage: true,
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uAtlas: { value: null }, uRef: { value: new THREE.Vector3() }, uNear: { value: NEAR }, uSun: { value: new THREE.Vector3() } }]),
+    vertexShader: `
+      attribute vec4 aCell; // the type's picture in the atlas: u, v, width, height
+      attribute vec3 aTint;
+      uniform vec3 uRef; uniform float uNear; uniform vec3 uSun;
+      varying vec2 vUv; varying vec3 vTint; varying float vLight;
+      #include <fog_pars_vertex>
+      void main() {
+        vec3 base = instanceMatrix[3].xyz;
+        float sx = length(instanceMatrix[0].xyz);
+        float sy = length(instanceMatrix[1].xyz);
+        vec2 to = cameraPosition.xz - base.xz;
+        vec3 right = normalize(vec3(to.y, 0.0, -to.x));
+        vec3 w = base + right * position.x * sx + vec3(0.0, position.y * sy, 0.0);
+        vUv = aCell.xy + uv * aCell.zw;
+        vTint = aTint;
+        // trees between you and the sun are backlit, a little darker; ones with the sun behind you, brighter
+        vec2 vd = normalize(-to);
+        vLight = 1.0 - 0.18 * dot(vd, normalize(uSun.xz));
+        vec4 mvPosition = viewMatrix * vec4(w, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        if (distance(base.xz, uRef.xz) < uNear) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // a 3D tree is here
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `
+      uniform sampler2D uAtlas;
+      varying vec2 vUv; varying vec3 vTint; varying float vLight;
+      #include <fog_pars_fragment>
+      void main() {
+        vec4 c = texture2D(uAtlas, vUv);
+        if (c.a < 0.35) discard;
+        gl_FragColor = vec4(c.rgb * vTint * vLight, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+  });
+}
+
+let kitPromise = null;
+/** Load the textures, grow the tree types and make their pictures (once, shared by every hole). */
+export function loadTreeKit(renderer) {
+  kitPromise ??= (async () => {
+    const L = new THREE.TextureLoader();
+    const load = (f, srgb = true) =>
+      L.loadAsync(`assets/trees/${f}`).then((t) => {
+        if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.anisotropy = 4;
+        return t;
+      });
+    const [oakL, ashL, aspenL, pineL, oakB, birchB, pineB] = await Promise.all(
+      ['oak_leaves.png', 'ash_leaves.png', 'aspen_leaves.png', 'pine_leaves.png', 'oak_bark.jpg', 'birch_bark.jpg', 'pine_bark.jpg'].map((f) => load(f))
+    );
+    for (const t of [oakL, ashL, aspenL, pineL]) t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    const tex = { leaf: { oak: oakL, ash: ashL, aspen: aspenL, pine: pineL }, bark: { oak: oakB, birch: birchB, pine: pineB } };
+    const types = TYPES.map((ty) => growType(ty, tex));
+    const atlas = bakeAtlas(renderer, types);
+    const far = farMaterial(atlas);
+    far.uniforms.uAtlas.value = atlas.tex;
+    return { types, atlas, far, near: NEAR };
+  })();
+  return kitPromise;
+}
+
+/**
+ * Plant a hole's trees. trees: [{ x, y, h, v, rot, pine }] in course yards (y is 3D z), h = height;
+ * H(x, y) = ground height. Returns { group, update(camPos, seconds, windX, windZ, sunDir) }.
+ */
+export function plantForest(kit, trees, H) {
+  const group = new THREE.Group();
+  const { types, atlas } = kit;
+  const byType = types.map(() => []);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const p = new THREE.Vector3();
+  const sc = new THREE.Vector3();
+  const tint = new THREE.Color();
+  const UPV = new THREE.Vector3(0, 1, 0);
+
+  // Each tree: its type, where it stands and how it's turned, sized and tinted.
+  const plants = trees.map((t) => {
+    const pool = t.pine ? PINES : BROAD;
+    const ti = pool[t.v % pool.length];
+    const h = t.pine ? t.h * 1.15 : t.h;
+    q.setFromAxisAngle(UPV, t.rot);
+    p.set(t.x, H(t.x, t.y) - 0.3, t.y);
+    sc.set(h, h, h);
+    const mat = new THREE.Matrix4().compose(p, q, sc);
+    const k = (t.v * 37 + Math.floor(t.rot * 100)) % 9;
+    const col = new THREE.Color().setRGB(0.88 + k * 0.025, 0.92 + ((k * 5) % 9) * 0.015, 0.85 + ((k * 7) % 9) * 0.02);
+    const plant = { x: t.x, z: t.y, ti, mat, col, h, width: types[ti].width * h };
+    byType[ti].push(plant);
+    return plant;
+  });
+
+  // Near: two instanced meshes per type (limbs, leaves), filled with whichever of its trees are close.
+  const near = types.map((ty, i) => {
+    const n = Math.max(1, byType[i].length);
+    const limbs = new THREE.InstancedMesh(ty.bg, ty.bark, n);
+    const leaves = new THREE.InstancedMesh(ty.lg, ty.leaves, n);
+    leaves.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
+    for (const im of [limbs, leaves]) {
+      im.count = 0;
+      im.frustumCulled = false;
+      im.castShadow = false;
+      im.receiveShadow = false;
+      group.add(im);
+    }
+    return { limbs, leaves };
+  });
+
+  // Far: one camera-facing picture per tree, the whole forest in one instanced mesh.
+  const geo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+  const cell = new Float32Array(plants.length * 4);
+  const tints = new Float32Array(plants.length * 3);
+  const farMesh = new THREE.InstancedMesh(geo, kit.far, Math.max(1, plants.length));
+  plants.forEach((pl, i) => {
+    const ty = types[pl.ti];
+    const c = ty.cell;
+    // the picture's square spans c.w × c.h of the tree's (1-tall) frame, topping out at c.top
+    const scale = pl.h;
+    p.set(pl.x, pl.mat.elements[13] + (c.top - c.h) * scale, pl.z);
+    sc.set(c.w * scale, c.h * scale, 1);
+    farMesh.setMatrixAt(i, m.compose(p, q.identity(), sc));
+    cell.set([c.col / atlas.cols, c.row / atlas.rows, 1 / atlas.cols, 1 / atlas.rows], i * 4);
+    tints.set([pl.col.r, pl.col.g, pl.col.b], i * 3);
+  });
+  geo.setAttribute('aCell', new THREE.InstancedBufferAttribute(cell, 4));
+  geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(tints, 3));
+  farMesh.count = plants.length;
+  farMesh.frustumCulled = false;
+  farMesh.instanceMatrix.needsUpdate = true;
+  group.add(farMesh);
+
+  const ref = new THREE.Vector3(1e9, 0, 1e9);
+  function rebucket(cam) {
+    ref.copy(cam);
+    kit.far.uniforms.uRef.value.copy(cam);
+    const counts = types.map(() => 0);
+    for (const pl of plants) {
+      const d = Math.hypot(pl.x - cam.x, pl.z - cam.z);
+      if (d >= kit.near) continue;
+      const j = counts[pl.ti]++;
+      const nm = near[pl.ti];
+      nm.limbs.setMatrixAt(j, pl.mat);
+      nm.leaves.setMatrixAt(j, pl.mat);
+      nm.leaves.setColorAt(j, tint.copy(pl.col));
+    }
+    near.forEach((nm, i) => {
+      nm.limbs.count = nm.leaves.count = counts[i];
+      nm.limbs.instanceMatrix.needsUpdate = nm.leaves.instanceMatrix.needsUpdate = true;
+      nm.leaves.instanceColor.needsUpdate = true;
+    });
+  }
+
+  return {
+    group,
+    count: plants.length,
+    nearCount: () => near.reduce((s, nm) => s + nm.leaves.count, 0),
+    update(cam, seconds, windX, windZ, sunDir) {
+      if (Math.hypot(cam.x - ref.x, cam.z - ref.z) > REBUCKET) rebucket(cam);
+      shared.time.value = seconds;
+      // sway grows with the wind (mph), with a little movement even on a still day
+      const w = Math.hypot(windX, windZ);
+      const k = (0.25 + Math.min(w, 25) / 12) / Math.max(w, 1e-3);
+      shared.wind.value.set(w > 0.01 ? windX * k : 0.25, w > 0.01 ? windZ * k : 0.1);
+      if (sunDir) kit.far.uniforms.uSun.value.copy(sunDir);
+    },
+  };
+}

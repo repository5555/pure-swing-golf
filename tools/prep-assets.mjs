@@ -217,6 +217,31 @@ const skies = {
 prepDetail('grass', [detailChannel(tex('Grass005'), 512), detailChannel(tex('Grass006'), 512), detailChannel(tex('Grass004'), 512)], 512);
 prepDetail('sand', [detailChannel(tex('Ground093C'), 256, 1.2)], 256);
 
+// ---------- trees (EZ-Tree's bark and leaf textures) ----------
+// Leaf cards are already compact palette PNGs with transparency, so they're copied as they are; bark
+// photos are halved to 512 px (they're only seen on trunks and limbs).
+{
+  const src = path.join(RAW, 'trees/ez-tree/package/src/lib/assets');
+  const dir = path.join(OUT, 'trees');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const leaf of ['oak', 'ash', 'aspen', 'pine']) fs.copyFileSync(path.join(src, 'leaves', `${leaf}_color.png`), path.join(dir, `${leaf}_leaves.png`));
+  for (const bark of ['oak', 'birch', 'pine']) {
+    const img = readJPG(path.join(src, 'bark', `${bark}_color_1k.jpg`));
+    const W = img.width / 2;
+    const H = img.height / 2;
+    const data = Buffer.alloc(W * H * 4);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++)
+        for (let c = 0; c < 4; c++) {
+          const at = (yy, xx) => img.data[((2 * y + yy) * img.width + 2 * x + xx) * 4 + c];
+          data[(y * W + x) * 4 + c] = (at(0, 0) + at(0, 1) + at(1, 0) + at(1, 1) + 2) >> 2;
+        }
+    fs.writeFileSync(path.join(dir, `${bark}_bark.jpg`), jpeg.encode({ data, width: W, height: H }, 85).data);
+  }
+  const kb = fs.readdirSync(dir).reduce((s, f) => s + fs.statSync(path.join(dir, f)).size, 0) / 1024;
+  console.log(`trees: ${fs.readdirSync(dir).length} textures, ${kb.toFixed(0)} KB`);
+}
+
 fs.writeFileSync(
   path.join(root, 'src', 'skies.js'),
   `// Made by tools/prep-assets.mjs from the photo skies (Poly Haven, CC0). Don't edit by hand.\n` +

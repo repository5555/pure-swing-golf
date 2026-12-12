@@ -15,6 +15,7 @@ import { buildTerrain, WATER_LEVEL, fbm } from './terrain.js';
 import { shotLanding } from './shot.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SKIES } from './skies.js';
+import { loadTreeKit, plantForest } from './trees.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const BALL_R = 0.0234; // a real ball: 1.68 in
@@ -513,6 +514,15 @@ export class ShotView {
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer = r;
+    // Realistic trees load in the background; until they're ready (or if they can't load) the simple
+    // trees stand in, and the hole on screen is replanted as soon as they arrive.
+    this.treeKit = null;
+    loadTreeKit(r)
+      .then((kit) => {
+        this.treeKit = kit;
+        if (this.hole) this.replantTrees();
+      })
+      .catch((e) => console.warn('Realistic trees not loaded; keeping the simple ones.', e));
 
     this.scene = new THREE.Scene();
     this.sky = skyDome();
@@ -815,7 +825,24 @@ export class ShotView {
     sl.mesh.geometry.attributes.fade.needsUpdate = true;
   }
 
+  /** Swap the simple stand-in trees on the hole for the realistic ones. */
+  replantTrees() {
+    for (const o of this.oldTrees || []) {
+      this.holeGroup.remove(o);
+      o.geometry.dispose();
+    }
+    this.oldTrees = [];
+    this.plantTrees();
+  }
+
+  plantTrees() {
+    this.forest = plantForest(this.treeKit, this.treeData, this.hAt);
+    this.holeGroup.add(this.forest.group);
+  }
+
   buildTrees(hole) {
+    this.forest = null;
+    this.oldTrees = [];
     const H = this.hAt;
     const rnd = mulberry32(hole.seed * 17 + 3);
     // Indexed (shared-vertex) spheres so the crowns shade smoothly; lumpy so they read as foliage;
@@ -902,6 +929,9 @@ export class ShotView {
       far.push({ x, y, r, h: r * 2.3 + 4 + rnd() * 6, v: Math.floor(rnd() * 8), rot: rnd() * Math.PI * 2, pine: rnd() < 0.35 });
     }
 
+    this.treeData = [...list, ...far];
+    if (this.treeKit) return this.plantTrees();
+
     const make = (trees, detail, withTrunks, blobs = 3) => {
       const broadTrees = trees.filter((t) => !t.pine);
       const pines = trees.filter((t) => t.pine);
@@ -957,7 +987,9 @@ export class ShotView {
         if (im.instanceColor) im.instanceColor.needsUpdate = true;
       }
       if (trunks) trunks.count = ti;
-      this.holeGroup.add(...[crowns, cones, trunks].filter(Boolean));
+      const meshes = [crowns, cones, trunks].filter(Boolean);
+      this.holeGroup.add(...meshes);
+      this.oldTrees.push(...meshes);
     };
     // full detail only for the trees lining the hole; the woods behind them get lighter crowns
     const lining = [];
@@ -1624,6 +1656,7 @@ export class ShotView {
     this.sky.position.copy(this.camPos);
     this.sky.material.uniforms.uTime.value = now / 1000;
     for (const wm of this.waterMats || []) wm.uniforms.uTime.value = now / 1000;
+    this.forest?.update(this.camPos, now / 1000, G.wind?.vx || 0, G.wind?.vy || 0, SUN_DIR);
     // Zoom in a little as the ball flies away.
     let targetFov = this.mode === 'flight' && !putt ? this.baseFov * Math.max(0.55, 1 - this.flightT * 0.25) : this.baseFov;
     if (this.mode === 'pov') targetFov = Math.max(this.baseFov, 72);
