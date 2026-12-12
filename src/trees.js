@@ -12,21 +12,25 @@ import { Tree } from './eztree.js';
 const NEAR = 45; // yards: closer than this a tree is drawn in 3D (further, the picture looks the same)
 const REBUCKET = 4; // yards the camera moves before near/far is worked out again
 
-// Tree types: which EZ-Tree preset, its leaf and bark textures. Pines and broadleaf trees are chosen
-// separately (the course data says which each tree is).
+// Tree types: which EZ-Tree preset, its leaf and bark textures, and how much fuller than the preset to
+// grow the crown (more leaf cards, and bigger: [count, size]). Pines, broadleaf trees and bushes are
+// chosen separately (the course data says which each tree is).
 const TYPES = [
-  { preset: 'Oak Medium', leaf: 'oak', bark: 'oak', pine: false },
-  { preset: 'Oak Large', leaf: 'oak', bark: 'oak', pine: false },
-  { preset: 'Ash Medium', leaf: 'ash', bark: 'oak', pine: false },
-  { preset: 'Ash Large', leaf: 'ash', bark: 'oak', pine: false },
+  { preset: 'Oak Medium', leaf: 'oak', bark: 'oak', kind: 'broad', full: [1.6, 1.35] },
+  { preset: 'Oak Large', leaf: 'oak', bark: 'oak', kind: 'broad', full: [1.6, 1.3] },
+  { preset: 'Ash Medium', leaf: 'ash', bark: 'oak', kind: 'broad', full: [1.6, 1.35] },
+  { preset: 'Ash Large', leaf: 'ash', bark: 'oak', kind: 'broad', full: [1.6, 1.35] },
   // the aspen leaf photo is autumn gold; tinted, it reads as a summer yellow-green
-  { preset: 'Aspen Medium', leaf: 'aspen', bark: 'birch', pine: false, tint: 0x86c85c },
-  { preset: 'Aspen Large', leaf: 'aspen', bark: 'birch', pine: false, tint: 0x80c858 },
-  { preset: 'Pine Medium', leaf: 'pine', bark: 'pine', pine: true },
-  { preset: 'Pine Large', leaf: 'pine', bark: 'pine', pine: true },
+  { preset: 'Aspen Medium', leaf: 'aspen', bark: 'birch', kind: 'broad', tint: 0x86c85c, full: [1.6, 1.3] },
+  { preset: 'Aspen Large', leaf: 'aspen', bark: 'birch', kind: 'broad', tint: 0x80c858, full: [1.6, 1.3] },
+  { preset: 'Pine Medium', leaf: 'pine', bark: 'pine', kind: 'pine', full: [1.7, 1.3] },
+  { preset: 'Pine Large', leaf: 'pine', bark: 'pine', kind: 'pine', full: [1.7, 1.3] },
+  { preset: 'Bush 1', leaf: 'ash', bark: 'oak', kind: 'bush', full: [1.3, 1.2] },
 ];
-const BROAD = TYPES.map((t, i) => i).filter((i) => !TYPES[i].pine);
-const PINES = TYPES.map((t, i) => i).filter((i) => TYPES[i].pine);
+const pool = (kind) => TYPES.map((t, i) => i).filter((i) => TYPES[i].kind === kind);
+const BROAD = pool('broad');
+const PINES = pool('pine');
+const BUSHES = pool('bush');
 
 const ATLAS_COLS = 4;
 const CELL = 512;
@@ -69,6 +73,8 @@ function growType(type, tex) {
     o.branch.segments[l] = Math.min(o.branch.segments[l], l === 0 ? 7 : l === 1 ? 5 : 3);
     o.branch.sections[l] = Math.max(2, Math.round(o.branch.sections[l] * (l === 0 ? 0.8 : 0.55)));
   }
+  o.leaves.count = Math.round(o.leaves.count * type.full[0]);
+  o.leaves.size *= type.full[1];
   t.generate();
   const bg = t.branchesMesh.geometry;
   const lg = t.leavesMesh.geometry;
@@ -86,20 +92,28 @@ function growType(type, tex) {
   const nor = lg.attributes.normal;
   const v = new THREE.Vector3();
   const n = new THREE.Vector3();
+  // Leaves deep inside the crown and underneath are shaded by the leaves around them: darker.
+  const half = lg.boundingBox.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+  const shade = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i).sub(c).normalize();
+    v.fromBufferAttribute(pos, i).sub(c);
+    const out = Math.min(1, Math.hypot(v.x / half.x, v.y / half.y, v.z / half.z));
+    const k = Math.min(1.08, (0.5 + 0.5 * THREE.MathUtils.smoothstep(out, 0.15, 0.9)) * (0.9 + 0.18 * (v.y / half.y)));
+    shade[i * 3] = shade[i * 3 + 1] = shade[i * 3 + 2] = k;
+    v.normalize();
     n.fromBufferAttribute(nor, i);
     if (n.dot(v) < 0) n.negate();
     n.lerp(v, 0.75).normalize();
     nor.setXYZ(i, n.x, n.y, n.z);
   }
+  lg.setAttribute('color', new THREE.BufferAttribute(shade, 3));
   const width = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * s;
   const barkMap = tex.bark[type.bark].clone();
   barkMap.repeat.set(o.bark.textureScale.x, 1 / o.bark.textureScale.y);
   barkMap.needsUpdate = true;
   const bark = new THREE.MeshLambertMaterial({ map: barkMap, color: new THREE.Color(o.bark.tint) });
   const leaves = addSway(
-    new THREE.MeshLambertMaterial({ map: tex.leaf[type.leaf], color: new THREE.Color(type.tint ?? o.leaves.tint), side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: true })
+    new THREE.MeshLambertMaterial({ map: tex.leaf[type.leaf], color: new THREE.Color(type.tint ?? o.leaves.tint), side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: true, vertexColors: true })
   );
   t.branchesMesh.material.dispose();
   t.leavesMesh.material.dispose();
@@ -223,7 +237,7 @@ export function loadTreeKit(renderer) {
 }
 
 /**
- * Plant a hole's trees. trees: [{ x, y, h, v, rot, pine }] in course yards (y is 3D z), h = height;
+ * Plant a hole's trees. trees: [{ x, y, h, v, rot, pine, bush }] in course yards (y is 3D z), h = height;
  * H(x, y) = ground height. Returns { group, update(camPos, seconds, windX, windZ, sunDir) }.
  */
 export function plantForest(kit, trees, H) {
@@ -239,8 +253,8 @@ export function plantForest(kit, trees, H) {
 
   // Each tree: its type, where it stands and how it's turned, sized and tinted.
   const plants = trees.map((t) => {
-    const pool = t.pine ? PINES : BROAD;
-    const ti = pool[t.v % pool.length];
+    const kinds = t.bush ? BUSHES : t.pine ? PINES : BROAD;
+    const ti = kinds[t.v % kinds.length];
     const h = t.pine ? t.h * 1.15 : t.h;
     q.setFromAxisAngle(UPV, t.rot);
     p.set(t.x, H(t.x, t.y) - 0.3, t.y);
@@ -248,7 +262,7 @@ export function plantForest(kit, trees, H) {
     const mat = new THREE.Matrix4().compose(p, q, sc);
     const k = (t.v * 37 + Math.floor(t.rot * 100)) % 9;
     const col = new THREE.Color().setRGB(0.88 + k * 0.025, 0.92 + ((k * 5) % 9) * 0.015, 0.85 + ((k * 7) % 9) * 0.02);
-    const plant = { x: t.x, z: t.y, ti, mat, col, h, width: types[ti].width * h };
+    const plant = { x: t.x, z: t.y, ti, mat, col, h, width: types[ti].width * h, kind: types[ti].kind, base: p.y };
     byType[ti].push(plant);
     return plant;
   });
@@ -293,13 +307,17 @@ export function plantForest(kit, trees, H) {
   group.add(farMesh);
 
   const ref = new THREE.Vector3(1e9, 0, 1e9);
-  function rebucket(cam) {
+  const refDir = new THREE.Vector2(0, 0);
+  function rebucket(cam, fx, fz) {
     ref.copy(cam);
+    refDir.set(fx, fz);
     kit.far.uniforms.uRef.value.copy(cam);
     const counts = types.map(() => 0);
     for (const pl of plants) {
       const d = Math.hypot(pl.x - cam.x, pl.z - cam.z);
       if (d >= kit.near) continue;
+      // behind the camera (well outside the view, which is never wider than ~120°) and not right beside it
+      if (d > 10 && ((pl.x - cam.x) * fx + (pl.z - cam.z) * fz) / d < -0.4) continue;
       const j = counts[pl.ti]++;
       const nm = near[pl.ti];
       nm.limbs.setMatrixAt(j, pl.mat);
@@ -315,10 +333,15 @@ export function plantForest(kit, trees, H) {
 
   return {
     group,
+    plants,
     count: plants.length,
     nearCount: () => near.reduce((s, nm) => s + nm.leaves.count, 0),
-    update(cam, seconds, windX, windZ, sunDir) {
-      if (Math.hypot(cam.x - ref.x, cam.z - ref.z) > REBUCKET) rebucket(cam);
+    /** cam: camera position; look: the way it faces (re-worked out when it moves a few yards or turns). */
+    update(cam, look, seconds, windX, windZ, sunDir) {
+      const l = Math.hypot(look.x, look.z) || 1;
+      const fx = look.x / l;
+      const fz = look.z / l;
+      if (Math.hypot(cam.x - ref.x, cam.z - ref.z) > REBUCKET || fx * refDir.x + fz * refDir.y < 0.96) rebucket(cam, fx, fz);
       shared.time.value = seconds;
       // sway grows with the wind (mph), with a little movement even on a still day
       const w = Math.hypot(windX, windZ);

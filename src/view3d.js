@@ -291,6 +291,10 @@ const PHOTO = {
   uPhReady: { value: 0 },
   // repeats per yard of the short grass and the rough, how strongly the photo shows, sand repeats per yard
   uPhTune: { value: new THREE.Vector4(0.45, 0.28, 1.8, 0.8) },
+  // grass colour in 3D (the map keeps its own): tint (r, g, b) and depth (a power: above 1 is richer,
+  // deeper green); then how much darker the long rough is than the short grass
+  uGrade: { value: new THREE.Vector4(0.8, 0.92, 0.72, 1.35) },
+  uRoughDk: { value: 0.3 },
 };
 let photoAsked = false;
 function loadPhotoGround() {
@@ -319,8 +323,86 @@ const SURF = {
   uSurfBox: { value: new THREE.Vector4(0, 0, 1, 1) },
   uFw: { value: new THREE.Vector2(0, 6) }, // fairway stripes: first band edge (z), band width
   uGreen: { value: new THREE.Vector3(0, 0, 0) }, // green stripes: centre (x, z), half their extent
+  uShade: { value: null }, // tree shadows on the ground (red: 0 sunlit … 1 full shade), same box as uSurf
 };
 SURF.uSurf.value.needsUpdate = true;
+const NO_SHADE = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+NO_SHADE.needsUpdate = true;
+SURF.uShade.value = NO_SHADE;
+
+/**
+ * Tree shadows, painted once per hole from where the sun is in the sky photo: each crown's shadow is a
+ * soft, lumpy oval thrown away from the sun (longer the lower the sun), plus a thin trunk shadow.
+ * Overlapping shadows don't get darker (a spot is either in shade or not). Costs one texture read on
+ * the ground and nothing per frame.
+ */
+function treeShade(plants, box, sun) {
+  const S = 2; // pixels per yard: shadows are soft, so this is plenty
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(box.z * S);
+  c.height = Math.ceil(box.w * S);
+  const g = c.getContext('2d');
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, c.width, c.height);
+  g.globalCompositeOperation = 'lighten';
+  const el = Math.max(0.2, Math.asin(Math.min(1, sun.y)));
+  const run = 1 / Math.tan(el); // shadow length per yard of height
+  const ang = Math.atan2(-sun.z, -sun.x); // direction shadows fall, on the map
+  const dx = Math.cos(ang);
+  const dz = Math.sin(ang);
+  const rnd = mulberry32(plants.length * 7 + 11);
+  const blob = (x, z, along, across, v) => {
+    g.setTransform(S, 0, 0, S, -box.x * S, -box.y * S);
+    g.translate(x, z);
+    g.rotate(ang);
+    g.scale(along, across);
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+    gr.addColorStop(0, `rgb(${v},${v},${v})`);
+    gr.addColorStop(0.55, `rgb(${v},${v},${v})`);
+    gr.addColorStop(1, '#000');
+    g.fillStyle = gr;
+    g.fillRect(-1, -1, 2, 2);
+  };
+  for (const p of plants) {
+    if (p.x < box.x - 40 || p.z < box.y - 40 || p.x > box.x + box.z + 40 || p.z > box.y + box.w + 40) continue;
+    const pine = p.kind === 'pine';
+    const bush = p.kind === 'bush';
+    const lo = p.h * (bush ? 0.1 : pine ? 0.15 : 0.3); // bottom and top of the crown
+    const hi = p.h;
+    const r = p.width * (pine ? 0.4 : 0.45);
+    const mid = ((lo + hi) / 2) * run;
+    const along = r + ((hi - lo) / 2) * run * (pine ? 0.8 : 0.9);
+    const v = bush ? 175 : 215;
+    blob(p.x + dx * mid, p.z + dz * mid, along, r, v);
+    // lumps, so it's a crown's shadow, not an oval
+    for (let k = 0; k < 3; k++) {
+      const a = rnd() * Math.PI * 2;
+      const o = rnd() * 0.45;
+      blob(p.x + dx * mid + Math.cos(a) * along * o, p.z + dz * mid + Math.sin(a) * r * o, along * 0.55, r * 0.6, v - 25);
+    }
+    if (!bush) {
+      g.setTransform(S, 0, 0, S, -box.x * S, -box.y * S);
+      g.strokeStyle = 'rgb(150,150,150)';
+      g.lineWidth = Math.max(0.35, p.h * 0.03);
+      g.beginPath();
+      g.moveTo(p.x, p.z);
+      g.lineTo(p.x + dx * lo * run, p.z + dz * lo * run);
+      g.stroke();
+    }
+  }
+  // soften (the sky is big; shadow edges blur with distance from the crown)
+  const soft = document.createElement('canvas');
+  soft.width = c.width;
+  soft.height = c.height;
+  const sg = soft.getContext('2d');
+  sg.filter = 'blur(1.2px)';
+  sg.drawImage(c, 0, 0);
+  const t = new THREE.CanvasTexture(soft);
+  t.flipY = false; // looked up by map position, like the surface map
+  t.minFilter = THREE.LinearFilter;
+  t.generateMipmaps = false;
+  return t;
+}
 
 function surfaceTexture(hole, ground) {
   const S = 2;
@@ -353,6 +435,7 @@ function surfaceTexture(hole, ground) {
   g.fillStyle = 'rgb(30,0,0)';
   for (const bp of hole.bunkerPaths || []) g.fill(bp);
   const t = new THREE.CanvasTexture(c);
+  t.flipY = false; // the shader looks it up by map position: row 0 is the top of the map, not flipped
   t.minFilter = THREE.LinearFilter;
   t.generateMipmaps = false;
   return t;
@@ -371,7 +454,7 @@ function groundMaterial(map, opts = {}) {
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nvarying vec3 vWPos;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nvarying vec3 vWPos;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -384,6 +467,7 @@ function groundMaterial(map, opts = {}) {
           float c = texture2D(uDetail, vWPos.xz * 0.021 + 0.71).r;
           // blades: fine and faint on the green, coarse and strong in the rough
           float a;
+          float sandW = 0.0;
           if (uPhReady > 0.5) {
             // real grass: short grass at two scales blended by broad noise so the tiling can't line up,
             // the rough in patches of thinner and thicker grass, and sand grain in the bunkers
@@ -392,7 +476,7 @@ function groundMaterial(map, opts = {}) {
             float shortA = mix(g1.r, g2.r, smoothstep(0.35, 0.65, c));
             float roughA = mix(g2.g, g2.b, smoothstep(0.42, 0.62, b));
             a = 0.5 + (mix(shortA, roughA, smoothstep(0.35, 0.85, len)) - 0.5) * uPhTune.z;
-            float sandW = (1.0 - smoothstep(0.025, 0.06, abs(len - 0.118))) * pow(1.0 - surf.b, 4.0) * (1.0 - surf.g);
+            sandW = (1.0 - smoothstep(0.025, 0.06, abs(len - 0.118))) * pow(1.0 - surf.b, 4.0) * (1.0 - surf.g);
             if (sandW > 0.01) a = mix(a, 0.5 + (texture2D(uSandPh, vWPos.xz * uPhTune.w).r - 0.5) * 2.2, sandW);
           } else {
             a = texture2D(uDetail, vWPos.xz * mix(1.7, 0.55, len)).r;
@@ -413,6 +497,11 @@ function groundMaterial(map, opts = {}) {
           float g2 = mod(floor((y2 + uGreen.z) / 2.2), 2.0) < 0.5 ? 1.0 : -1.0;
           sheen += surf.b * (g1 * dot(vd, vec2(0.7071, 0.7071)) + g2 * dot(vd, vec2(0.7071, -0.7071))) * 0.04;
           diffuseColor.rgb *= grain * (1.0 + sheen);
+          vec3 graded = pow(max(diffuseColor.rgb, 0.0), vec3(uGrade.w)) * uGrade.rgb * (1.0 - uRoughDk * smoothstep(0.55, 1.0, len));
+          diffuseColor.rgb = mix(diffuseColor.rgb, graded, 1.0 - sandW);
+          // tree shadows: only the sky lights the grass there, so darker and a little cooler
+          float shade = texture2D(uShade, (vWPos.xz - uSurfBox.xy) / uSurfBox.zw).r;
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.5, 0.55, 0.62), shade);
         }`
       );
   };
@@ -838,10 +927,66 @@ export class ShotView {
   plantTrees() {
     this.forest = plantForest(this.treeKit, this.treeData, this.hAt);
     this.holeGroup.add(this.forest.group);
+    if (SURF.uShade.value !== NO_SHADE) SURF.uShade.value.dispose();
+    SURF.uShade.value = treeShade(this.forest.plants, SURF.uSurfBox.value, SUN_DIR);
+  }
+
+  /**
+   * Extra woods for the realistic trees, outside the course only (no ball goes there, so play is
+   * unchanged): a second, younger layer of trees filling the gaps along the tree line so it reads as a
+   * solid forest, and bushes along its edge.
+   */
+  woodsFill(hole, list, rnd) {
+    const { w, h } = hole.bounds;
+    const out = (x, y) => Math.hypot(Math.max(0, -x, x - w), Math.max(0, -y, y - h));
+    const CELL = 8;
+    const grid = new Map();
+    const at = (x, y) => Math.floor(x / CELL) + ',' + Math.floor(y / CELL);
+    const put = (t) => {
+      const k = at(t.x, t.y);
+      if (!grid.has(k)) grid.set(k, []);
+      grid.get(k).push(t);
+    };
+    const free = (x, y, r, k) => {
+      const cx = Math.floor(x / CELL);
+      const cy = Math.floor(y / CELL);
+      for (let i = -2; i <= 2; i++)
+        for (let j = -2; j <= 2; j++)
+          for (const t of grid.get(cx + i + ',' + (cy + j)) || []) if (Math.hypot(t.x - x, t.y - y) < (r + t.r) * k) return false;
+      return true;
+    };
+    list.forEach(put);
+    const fill = [];
+    const per = (w + h) * 2;
+    for (let i = 0; i < per * 1.4; i++) {
+      const x = -60 + rnd() * (w + 120);
+      const y = -60 + rnd() * (h + 120);
+      const o = out(x, y);
+      if (o < 1.5 || o > 60) continue;
+      const r = 3 + rnd() * 3.5;
+      if (!free(x, y, r, 0.55)) continue;
+      const t = { x, y, r, h: r * 2.2 + 3 + rnd() * 6, v: Math.floor(rnd() * 8), rot: rnd() * Math.PI * 2, pine: rnd() < 0.35 };
+      put(t);
+      fill.push(t);
+    }
+    // bushes: along the edge of the woods facing the course
+    const bushes = [];
+    for (let i = 0; i < per * 0.5; i++) {
+      const x = -12 + rnd() * (w + 24);
+      const y = -12 + rnd() * (h + 24);
+      const o = out(x, y);
+      if (o < 0.5 || o > 9) continue;
+      const r = 1.6 + rnd() * 1.6;
+      if (bushes.some((b) => Math.hypot(b.x - x, b.y - y) < (r + b.r) * 0.8)) continue;
+      bushes.push({ x, y, r, h: r * 1.5 + rnd(), v: Math.floor(rnd() * 4), rot: rnd() * Math.PI * 2, bush: true });
+    }
+    return [...fill, ...bushes];
   }
 
   buildTrees(hole) {
     this.forest = null;
+    if (SURF.uShade.value !== NO_SHADE) SURF.uShade.value.dispose();
+    SURF.uShade.value = NO_SHADE;
     this.oldTrees = [];
     const H = this.hAt;
     const rnd = mulberry32(hole.seed * 17 + 3);
@@ -919,7 +1064,7 @@ export class ShotView {
     const list = hole.trees.map((t) => ({ ...t, pine: t.v >= 6 }));
     const { w, h } = hole.bounds;
     const far = [];
-    for (let i = 0; i < 2000; i++) {
+    for (let i = 0; i < (this.treeKit ? 6000 : 2000); i++) {
       const x = -300 + rnd() * (w + 600);
       const y = -300 + rnd() * (h + 600);
       const out = Math.hypot(Math.max(0, -x, x - w), Math.max(0, -y, y - h));
@@ -929,7 +1074,7 @@ export class ShotView {
       far.push({ x, y, r, h: r * 2.3 + 4 + rnd() * 6, v: Math.floor(rnd() * 8), rot: rnd() * Math.PI * 2, pine: rnd() < 0.35 });
     }
 
-    this.treeData = [...list, ...far];
+    this.treeData = [...list, ...this.woodsFill(hole, list, rnd), ...far];
     if (this.treeKit) return this.plantTrees();
 
     const make = (trees, detail, withTrunks, blobs = 3) => {
@@ -1656,7 +1801,7 @@ export class ShotView {
     this.sky.position.copy(this.camPos);
     this.sky.material.uniforms.uTime.value = now / 1000;
     for (const wm of this.waterMats || []) wm.uniforms.uTime.value = now / 1000;
-    this.forest?.update(this.camPos, now / 1000, G.wind?.vx || 0, G.wind?.vy || 0, SUN_DIR);
+    this.forest?.update(this.camPos, this.camera.getWorldDirection(this.lookDir ??= new THREE.Vector3()), now / 1000, G.wind?.vx || 0, G.wind?.vy || 0, SUN_DIR);
     // Zoom in a little as the ball flies away.
     let targetFov = this.mode === 'flight' && !putt ? this.baseFov * Math.max(0.55, 1 - this.flightT * 0.25) : this.baseFov;
     if (this.mode === 'pov') targetFov = Math.max(this.baseFov, 72);
