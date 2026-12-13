@@ -204,6 +204,119 @@ function bakeAtlas(renderer, types) {
   return { tex: rt.texture, cols: ATLAS_COLS, rows };
 }
 
+/**
+ * Pictures of each tree type from straight above (lit by the course's sun), for the overhead map: there
+ * every tree is one flat picture, so the whole forest costs next to nothing to draw.
+ */
+function bakeTopAtlas(renderer, types) {
+  const CELL2 = 256;
+  const rows = Math.ceil(types.length / ATLAS_COLS);
+  const rt = new THREE.WebGLRenderTarget(ATLAS_COLS * CELL2, rows * CELL2, { colorSpace: THREE.SRGBColorSpace });
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xd9e8ff, 0x3a5228, 1.02));
+  const sun = new THREE.DirectionalLight(0xffeccc, 3.0);
+  sun.position.set(-18, 30, -12); // where the course's sun is (see view3d's SUN_DIR)
+  scene.add(sun);
+  const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 5);
+  cam.up.set(0, 0, -1); // (map up is −z)
+  cam.position.set(0, 3, 0);
+  cam.lookAt(0, 0, 0);
+  const prev = { rt: renderer.getRenderTarget(), color: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha(), auto: renderer.autoClear, tone: renderer.toneMapping };
+  renderer.setRenderTarget(rt);
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.setClearColor(0x2c4626, 0);
+  renderer.clear();
+  renderer.autoClear = false;
+  const box = new THREE.Box3();
+  // (a little in from the edge: the soft fill spreads)
+  types.forEach((ty, i) => {
+    box.setFromBufferAttribute(ty.lg.attributes.position).union(new THREE.Box3().setFromBufferAttribute(ty.bg.attributes.position));
+    const half = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z) * 1.08 + 0.01;
+    cam.left = cam.bottom = -half;
+    cam.right = cam.top = half;
+    cam.updateProjectionMatrix();
+    ty.topCell = { col: i % ATLAS_COLS, row: Math.floor(i / ATLAS_COLS), half };
+    // (leaves only: from above the limbs are under them, bar the odd bare tip that would read as a speck)
+    const lm = new THREE.Mesh(ty.lg, ty.leaves);
+    const bm = new THREE.Group();
+    scene.add(lm);
+    rt.viewport.set(ty.topCell.col * CELL2, ty.topCell.row * CELL2, CELL2, CELL2);
+    rt.scissor.copy(rt.viewport);
+    rt.scissorTest = true;
+    renderer.setRenderTarget(rt);
+    renderer.render(scene, cam);
+    scene.remove(bm, lm);
+  });
+  // From above, the leaf cards are mostly edge-on and the crown looks thin; a real crown is a solid mass.
+  // So under the leaves goes a soft-filled copy of them (blurred, so it takes their colours, and darker,
+  // as the leaves deeper in are), and the edge is trimmed where the blur thins out.
+  const W = rt.width;
+  const Hh = rt.height;
+  const px = new Uint8Array(W * Hh * 4);
+  renderer.readRenderTargetPixels(rt, 0, 0, W, Hh, px);
+  renderer.setRenderTarget(prev.rt);
+  renderer.setClearColor(prev.color, prev.alpha);
+  renderer.autoClear = prev.auto;
+  renderer.toneMapping = prev.tone;
+  const src = document.createElement('canvas');
+  src.width = W;
+  src.height = Hh;
+  const img = new ImageData(new Uint8ClampedArray(px.buffer), W, Hh);
+  src.getContext('2d').putImageData(img, 0, 0);
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = Hh;
+  const g = c.getContext('2d');
+  g.filter = 'blur(7px) brightness(0.8)';
+  for (let i = 0; i < 4; i++) g.drawImage(src, 0, 0); // (several times over: the blur thins it)
+  g.filter = 'blur(2px) brightness(0.85)';
+  g.drawImage(src, 0, 0);
+  g.filter = 'none';
+  g.drawImage(src, 0, 0);
+  rt.dispose();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.flipY = false; // (rows as the render target had them)
+  tex.anisotropy = 4;
+  return { tex, cols: ATLAS_COLS, rows };
+}
+
+/** The overhead map's trees: each plant as its picture from above, lying flat at its crown's height. */
+export function mapTrees(kit, plants) {
+  const group = new THREE.Group();
+  // (a crown's top is in the open sky and sun, so brighter than the leaves seen from the side)
+  const mat = new THREE.MeshBasicMaterial({ map: kit.top.tex, alphaTest: 0.5, side: THREE.DoubleSide, color: new THREE.Color().setRGB(1.55, 1.55, 1.4) });
+  const byType = kit.types.map(() => []);
+  for (const pl of plants) byType[pl.ti].push(pl);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const p = new THREE.Vector3();
+  const sc = new THREE.Vector3();
+  kit.types.forEach((ty, i) => {
+    const list = byType[i];
+    if (!list.length) return;
+    const c = ty.topCell;
+    const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const uv = geo.attributes.uv;
+    for (let k = 0; k < uv.count; k++) uv.setXY(k, (c.col + uv.getX(k)) / kit.top.cols, (c.row + uv.getY(k)) / kit.top.rows);
+    const im = new THREE.InstancedMesh(geo, mat, list.length);
+    list.forEach((pl, j) => {
+      const w = c.half * 2 * pl.h;
+      p.set(pl.x, pl.base + pl.h * 0.98, pl.z);
+      sc.set(w, 1, w);
+      im.setMatrixAt(j, m.compose(p, q, sc));
+      im.setColorAt(j, pl.col);
+    });
+    im.frustumCulled = false;
+    group.add(im);
+  });
+  group.dispose = () => {
+    group.traverse((o) => o.geometry?.dispose());
+    mat.dispose();
+  };
+  return group;
+}
+
 /** The far trees: camera-facing pictures, all in one draw call; hidden where the 3D trees take over. */
 function farMaterial(atlas) {
   return new THREE.ShaderMaterial({
@@ -272,12 +385,13 @@ export function loadTreeKit(renderer) {
     const tex = { leaf: { oak: oakL, ash: ashL, aspen: aspenL, pine: pineL }, bark: { oak: oakB, birch: birchB, pine: pineB } };
     const types = TYPES.map((ty) => growType(ty, tex));
     const atlas = bakeAtlas(renderer, types);
+    const top = bakeTopAtlas(renderer, types);
     const far = farMaterial(atlas);
     far.uniforms.uAtlas.value = atlas.tex;
     // (the wind and time are shared with the 3D trees, so near and far move as one)
     far.uniforms.uTime = shared.time;
     far.uniforms.uWind = shared.wind;
-    return { types, atlas, far, near: NEAR };
+    return { types, atlas, top, far, near: NEAR };
   })();
   return kitPromise;
 }

@@ -187,9 +187,15 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
   // Woods floor outside the course, rough inside.
   g.fillStyle = C.forestFloor;
   g.fillRect(ox, oy, wYd, hYd);
+  // (the rough fading into the woods floor over a few yards, not along a ruled line)
   g.fillStyle = C.rough;
+  g.filter = 'blur(' + Math.max(1, S * 3) + 'px)';
   g.beginPath();
   g.roundRect(-4, -4, w + 8, h + 8, 14);
+  g.fill();
+  g.filter = 'none';
+  g.beginPath();
+  g.roundRect(0, 0, w, h, 12);
   g.fill();
 
   // Large soft mottling so the rough isn't flat.
@@ -418,8 +424,20 @@ export class Renderer {
     this.vcy = this.H * (this.W < 700 ? 0.56 : 0.5);
   }
 
+  /** The course photographed from above (see View3D.bakeMap): drawn in place of the painted map. */
+  setPhoto(ground, green) {
+    const a = this.ground;
+    const b = this.greenHi;
+    this.photo = {
+      ground: ground && { ...a, img: ground },
+      green: green && { ...b, img: green },
+      at: performance.now(),
+    };
+  }
+
   setHole(hole) {
     this.hole = hole;
+    this.photo = null;
     const M = 40;
     const wYd = hole.bounds.w + M * 2;
     const hYd = hole.bounds.h + M * 2;
@@ -445,14 +463,24 @@ export class Renderer {
     ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * (this.vcx - cam.x * s), dpr * (this.vcy - cam.y * s));
     const px = 1 / s; // one CSS pixel in yards
 
+    const ph = this.photo;
     const gnd = this.ground;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(gnd.img, gnd.x, gnd.y, gnd.w, gnd.h);
+    // the painted map until the photo's ready, then the photo (fading in over it)
+    const fade = ph?.ground ? Math.min(1, (now - ph.at) / 500) : 0;
+    if (fade < 1) ctx.drawImage(gnd.img, gnd.x, gnd.y, gnd.w, gnd.h);
+    if (fade > 0) {
+      ctx.globalAlpha = fade;
+      ctx.drawImage(ph.ground.img, gnd.x, gnd.y, gnd.w, gnd.h);
+      ctx.globalAlpha = 1;
+    }
     if (s * dpr > gnd.S * 1.25) {
-      const gh = this.greenHi;
+      const gh = fade >= 1 && ph.green ? ph.green : this.greenHi;
       ctx.drawImage(gh.img, gh.x, gh.y, gh.w, gh.h);
     }
+    // the picture's edges fade into the dark of the woods beyond, so it isn't a pasted-on rectangle
+    this.drawEdges(ctx, gnd);
 
     // Visible world rectangle (for culling).
     const view = {
@@ -468,8 +496,13 @@ export class Renderer {
     if (G.landMark) this.drawLandMark(ctx, G.landMark, now, px);
     if (G.state === 'aim') this.drawAim(ctx, G, now, px);
     this.drawTrail(ctx, G.trail, px);
+    if (G.state === 'aim' && !G.club.putter && !this.hole.range) this.drawYardages(ctx, G, px);
     this.drawBall(ctx, G, px, 'shadow');
-    this.drawTrees(ctx, view);
+    if (fade < 1) {
+      ctx.globalAlpha = 1 - fade;
+      this.drawTrees(ctx, view);
+      ctx.globalAlpha = 1;
+    }
     this.drawFlag(ctx, G, now, px);
     this.drawBall(ctx, G, px, 'ball');
   }
@@ -637,6 +670,79 @@ export class Renderer {
       ctx.arc(tx, ty, 2.5 * px, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
+  }
+
+  drawEdges(ctx, gnd) {
+    const F = 26; // yards of fade
+    const edge = (x0, y0, x1, y1, rx, ry, rw, rh) => {
+      const gr = ctx.createLinearGradient(x0, y0, x1, y1);
+      gr.addColorStop(0, C.forest);
+      gr.addColorStop(1, 'rgba(28,53,32,0)');
+      ctx.fillStyle = gr;
+      ctx.fillRect(rx, ry, rw, rh);
+    };
+    const { x, y, w, h } = gnd;
+    edge(x, 0, x + F, 0, x, y, F, h);
+    edge(x + w, 0, x + w - F, 0, x + w - F, y, F, h);
+    edge(0, y, 0, y + F, x, y, w, F);
+    edge(0, y + h, 0, y + h - F, x, y + h - F, w, F);
+  }
+
+  /**
+   * Yardages, as on a golf GPS: how far to the target, and from there on to the flag (a dotted line to
+   * the pin with the distance part way along). Kept clear of the ball and the target ring.
+   */
+  drawYardages(ctx, G, px) {
+    const b = G.ball;
+    const f = fwd(G.aim);
+    const L = G.aimDist;
+    const tx = b.x + f.x * L;
+    const ty = b.y + f.y * L;
+    const pin = this.hole.pin;
+    const rest = Math.hypot(pin.x - tx, pin.y - ty);
+    ctx.save();
+    if (rest > 12) {
+      const r = Math.max(3, L * 0.035) * 1.1;
+      const ux = (pin.x - tx) / rest;
+      const uy = (pin.y - ty) / rest;
+      ctx.setLineDash([1.5 * px, 5 * px]);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(255,214,90,0.85)';
+      ctx.lineWidth = 2 * px;
+      ctx.beginPath();
+      ctx.moveTo(tx + ux * r, ty + uy * r);
+      ctx.lineTo(pin.x - ux * 3, pin.y - uy * 3);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const k = Math.min(0.5, 40 / rest);
+      this.tag(ctx, tx + (pin.x - tx) * k, ty + (pin.y - ty) * k, `${Math.round(rest)}`, px, true);
+    }
+    // the carry, beside the target ring on the side away from the pin's line
+    const side = (pin.x - b.x) * f.y - (pin.y - b.y) * f.x > 0 ? 1 : -1;
+    const off = Math.max(3, L * 0.035) + 16 * px;
+    this.tag(ctx, tx + -f.y * off * side, ty + f.x * off * side, `${Math.round(L)}`, px, false);
+    ctx.restore();
+  }
+
+  /** A small yardage label (yellow for distances to the flag), drawn the same size whatever the zoom. */
+  tag(ctx, x, y, text, px, gold) {
+    // (in screen pixels: crisp text at any zoom)
+    const p = ctx.getTransform().transformPoint(new DOMPoint(x, y));
+    const d = this.dpr;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.font = `700 ${14 * d}px 'Barlow Condensed', 'Arial Narrow', sans-serif`;
+    const w = ctx.measureText(text).width + 14 * d;
+    const h = 20 * d;
+    ctx.fillStyle = 'rgba(12,22,14,0.8)';
+    ctx.beginPath();
+    ctx.roundRect(p.x - w / 2, p.y - h / 2, w, h, h / 2);
+    ctx.fill();
+    ctx.fillStyle = gold ? '#ffd65a' : '#fff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, p.x, p.y + 1 * d);
     ctx.restore();
   }
 

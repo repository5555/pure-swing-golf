@@ -133,6 +133,15 @@ function loadHole(hole, maxWind) {
   $('title').classList.add('hidden');
 }
 
+/** The overhead map becomes a photo of the 3D course (as soon as its trees are in). */
+shotView.onForest = () => {
+  const gr = renderer.ground;
+  const gh = renderer.greenHi;
+  if (!gr || shotView.hole !== renderer.hole) return;
+  const img = shotView.bakeMap(gr.x, gr.y, gr.w, gr.h, gr.S);
+  if (img) renderer.setPhoto(img, shotView.bakeMap(gh.x, gh.y, gh.w, gh.h, gh.S));
+};
+
 function startHole(i) {
   G.mode = 'course';
   G.holeIdx = i;
@@ -800,7 +809,142 @@ function updateButtons() {
   // face the target again: shown once you've turned away from where the game lined you up
   const turned = G.autoAimAt != null && Math.abs(Math.atan2(Math.sin(G.aim - G.autoAimAt), Math.cos(G.aim - G.autoAimAt))) > rad(1);
   $('reaimBtn').classList.toggle('hidden', !(G.state === 'aim' && !G.replay && !G.reading && turned));
+  $('flyBtn').classList.toggle('hidden', !(G.state === 'aim' && G.mode === 'course' && !G.replay && !G.reading && !G.flyby));
 }
+
+// ───────────────────────────── Flyover ─────────────────────────────
+
+/**
+ * What to know about a hole, in the order you come to it: water across the line, bunkers and ponds in
+ * play beside it (left or right as you look down the hole, and how far from the tee), then the green.
+ */
+function flybyNotes(hole) {
+  const line = hole.centerline;
+  const tee = hole.tee;
+  const segs = [];
+  let total = 0;
+  for (let i = 0; i < line.length - 1; i++) {
+    const [ax, ay] = line[i];
+    const [bx, by] = line[i + 1];
+    const l = Math.hypot(bx - ax, by - ay);
+    segs.push({ ax, ay, dx: (bx - ax) / l, dy: (by - ay) / l, s0: total, l });
+    total += l;
+  }
+  const project = (x, y) => {
+    let best = null;
+    for (const g of segs) {
+      const t = clamp((x - g.ax) * g.dx + (y - g.ay) * g.dy, 0, g.l);
+      const px = g.ax + g.dx * t;
+      const py = g.ay + g.dy * t;
+      const d = Math.hypot(x - px, y - py);
+      if (!best || d < best.d) best = { d, s: g.s0 + t, side: g.dx * (y - py) - g.dy * (x - px) > 0 ? 'right' : 'left' };
+    }
+    return best;
+  };
+  const from = (x, y) => Math.round(dist(tee.x, tee.y, x, y));
+  const notes = [];
+  // water across the line of play
+  let wet = null;
+  for (let d = 0; d <= total; d += 2) {
+    const g = segs.find((q) => d <= q.s0 + q.l) || segs[segs.length - 1];
+    const x = g.ax + g.dx * (d - g.s0);
+    const y = g.ay + g.dy * (d - g.s0);
+    const w = surfaceAt(hole, x, y) === 'water';
+    if (w && wet == null) wet = { d, x, y };
+    if (!w && wet != null) {
+      notes.push({ s: wet.d, e: d, html: `Water crosses · <b>${from(x, y)} y</b> to carry` });
+      wet = null;
+    }
+  }
+  // ponds beside it
+  (hole.water || []).forEach((wd) => {
+    if (wd.river) return;
+    const p = project(wd.cx, wd.cy);
+    if (p.d - Math.max(wd.rx, wd.ry) > hole.clear + 12 || p.d < Math.min(wd.rx, wd.ry)) return;
+    notes.push({ s: p.s, html: `Water ${p.side} · <b>${from(wd.cx, wd.cy)} y</b>` });
+  });
+  // bunkers in play (the ones round the green are told with the green)
+  let guard = 0;
+  for (const b of hole.bunkers || []) {
+    if (dist(b.cx, b.cy, hole.pin.x, hole.pin.y) < 32) {
+      guard++;
+      continue;
+    }
+    const p = project(b.cx, b.cy);
+    if (p.d > hole.clear + 16) continue;
+    notes.push({ s: p.s, html: `Bunker ${p.side} · <b>${from(b.cx, b.cy)} y</b>` });
+  }
+  notes.sort((a, b) => a.s - b.s);
+  // (two things close together are told as one)
+  const merged = [];
+  for (const n of notes) {
+    const last = merged[merged.length - 1];
+    if (last && n.s - last.s < 22) last.html += ` &nbsp;·&nbsp; ${n.html}`;
+    else merged.push({ ...n });
+  }
+  const g = hole.green;
+  const deep = Math.round(Math.max(g.rx, g.ry) * 2);
+  const green = { s: total, html: `The green · <b>${hole.length} y</b>${guard ? ` · ${guard} bunker${guard > 1 ? 's' : ''} guarding it` : ''} · ${deep} y deep` };
+  return { notes: merged, green };
+}
+
+function startFlyby() {
+  if (G.state !== 'aim' || G.flyby || G.replay || G.mode !== 'course' || !shotView.hole) return;
+  const hole = G.hole;
+  G.flyby = { t: 0, prevView: G.view, note: null, ...flybyNotes(hole) };
+  $('flyEyebrow').textContent = `Hole ${hole.index + 1} · Par ${hole.par}`;
+  $('flyName').textContent = hole.name;
+  $('flyYards').textContent = `${hole.length} yards`;
+  $('flyNote').classList.remove('show');
+  $('flyTitle').classList.remove('show');
+  setView('3d');
+  shotView.startFlyby();
+  pad.setEnabled(false);
+  document.body.classList.add('flyby');
+  requestAnimationFrame(() => document.body.classList.add('fly-in'));
+}
+
+function endFlyby() {
+  const F = G.flyby;
+  if (!F) return;
+  G.flyby = null;
+  shotView.stopFlyby();
+  document.body.classList.remove('flyby', 'fly-in');
+  setView(F.prevView);
+  pad.setEnabled(true);
+}
+
+function updateFlyby(dt) {
+  const F = G.flyby;
+  const fb = shotView.flyby;
+  if (!fb) return endFlyby();
+  F.t += dt;
+  $('flyTitle').classList.toggle('show', F.t > 0.3 && F.t < 2.9);
+  // then what's coming up as the camera flies on towards it
+  let note = null;
+  if (F.t > 3.1) {
+    const a = fb.alongNow ?? 0;
+    // (water stays told until the camera is over its far bank)
+    note = F.notes.find((n) => (n.e ?? n.s) > a + 12 && n.s < a + 160) || (a > fb.total - 90 ? F.green : null);
+  }
+  if (note !== F.note) {
+    F.note = note;
+    const el = $('flyNote');
+    el.classList.remove('show');
+    clearTimeout(F.swap);
+    if (note)
+      F.swap = setTimeout(() => {
+        el.innerHTML = note.html;
+        el.classList.add('show');
+      }, 300);
+  }
+  if (fb.done) {
+    F.hold = (F.hold || 0) + dt;
+    if (F.hold > 1.6) endFlyby();
+  }
+}
+$('flyBtn').addEventListener('click', startFlyby);
+$('flyby').addEventListener('click', endFlyby);
 $('reaimBtn').addEventListener('click', () => {
   if (G.state !== 'aim') return;
   autoAim();
@@ -1044,6 +1188,7 @@ function updateCamera(dt) {
 
 function update(dt, now) {
   updateButtons();
+  if (G.flyby) return updateFlyby(dt);
   if (G.replay) {
     updateReplay(dt);
     updateCamera(dt);
@@ -1144,6 +1289,10 @@ canvas.addEventListener(
 );
 
 window.addEventListener('keydown', (e) => {
+  if (G.flyby && (e.key === 'Escape' || e.key === ' ')) {
+    e.preventDefault();
+    return endFlyby();
+  }
   if (G.state !== 'aim') return;
   if (e.key === 'ArrowLeft') G.aim -= rad(e.shiftKey ? 3 : 0.5);
   else if (e.key === 'ArrowRight') G.aim += rad(e.shiftKey ? 3 : 0.5);
@@ -1555,7 +1704,7 @@ shotView.placeBall(G);
 setView('3d');
 
 // Handy for tuning from the browser console.
-window.__golf = { G, pad, startHole, startRange, shotView, prepareShot, takeShot, startReplay, endReplay, step: (dt, now) => { update(dt, now); shotView.update(dt, now, G, swingState(now)); } };
+window.__golf = { G, pad, renderer, startHole, startRange, shotView, prepareShot, takeShot, startReplay, endReplay, step: (dt, now) => { update(dt, now); shotView.update(dt, now, G, swingState(now)); } };
 
 // The title framing depends on the menu height, which settles once the fonts arrive.
 document.fonts?.ready.then(() => shotView.applyOffset());

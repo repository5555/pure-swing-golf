@@ -15,7 +15,7 @@ import { buildTerrain, WATER_LEVEL, fbm } from './terrain.js';
 import { shotLanding } from './shot.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SKIES } from './skies.js';
-import { loadTreeKit, plantForest } from './trees.js';
+import { loadTreeKit, plantForest, mapTrees } from './trees.js';
 import { GrassField } from './grass.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -821,6 +821,7 @@ export class ShotView {
 
     // Far ground so the world doesn't end at the course edge.
     const far = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshLambertMaterial({ color: 0x2b4a2a }));
+    this.farGround = far;
     far.rotation.x = -Math.PI / 2;
     far.position.y = -60;
     this.scene.add(far);
@@ -1206,6 +1207,77 @@ export class ShotView {
     this.holeGroup.add(this.forest.group);
     if (SURF.uShade.value !== NO_SHADE) SURF.uShade.value.dispose();
     SURF.uShade.value = treeShade(this.forest.plants, SURF.uSurfBox.value, SUN_DIR);
+    // (once the hole is all built: the overhead map is a photo of it)
+    queueMicrotask(() => this.onForest?.());
+  }
+
+  /**
+   * The overhead map: a photo of this very course from straight above (the same ground, water, sand,
+   * tree shadows and light as the 3D view, every tree a flat picture of itself from above), taken once
+   * a hole. Covers x, y, w, h (yd) at S px a yard; returns a canvas, or null if the trees aren't ready.
+   */
+  bakeMap(x, y, w, h, S) {
+    if (!this.forest || !this.treeKit?.top) return null;
+    const r = this.renderer;
+    const W = Math.round(w * S);
+    const Hh = Math.round(h * S);
+    const out = document.createElement('canvas');
+    out.width = W;
+    out.height = Hh;
+    const g = out.getContext('2d');
+    const buf = r.getDrawingBufferSize(new THREE.Vector2());
+    const tw = Math.min(buf.x, 2048);
+    const th = Math.min(buf.y, 2048);
+    if (tw < 64 || th < 64) return null;
+    // only the course itself: no golfer, ball, sky, flags, 3D trees or grass blades
+    const hidden = [];
+    const hide = (o) => {
+      if (o && o.visible) {
+        o.visible = false;
+        hidden.push(o);
+      }
+    };
+    for (const o of this.scene.children) if (o !== this.holeGroup && !o.isLight && o !== this.farGround) hide(o);
+    for (const o of this.holeGroup.children) if (o.userData.mapHide) hide(o);
+    hide(this.forest.group);
+    hide(this.grass?.mesh);
+    hide(this.slope?.mesh);
+    const flat = mapTrees(this.treeKit, this.forest.plants);
+    this.holeGroup.add(flat);
+    // the camera: straight down, map up being −z, high enough to clear every hill and tree
+    const f = this.terrain.field;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let k = 0; k < f.length; k++) {
+      if (f[k] < lo) lo = f[k];
+      if (f[k] > hi) hi = f[k];
+    }
+    const top = hi + 45;
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, top - lo + 20);
+    cam.up.set(0, 0, -1);
+    const vp = r.getViewport(new THREE.Vector4());
+    r.setViewport(0, 0, tw / r.getPixelRatio(), th / r.getPixelRatio());
+    for (let py = 0; py < Hh; py += th) {
+      for (let px = 0; px < W; px += tw) {
+        const cx = x + (px + tw / 2) / S;
+        const cz = y + (py + th / 2) / S;
+        cam.left = -tw / S / 2;
+        cam.right = tw / S / 2;
+        cam.top = th / S / 2;
+        cam.bottom = -th / S / 2;
+        cam.position.set(cx, top, cz);
+        cam.lookAt(cx, top - 10, cz);
+        cam.updateProjectionMatrix();
+        r.render(this.scene, cam);
+        // (the drawing buffer's bottom-left th rows hold the picture)
+        g.drawImage(r.domElement, 0, buf.y - th, tw, th, px, py, tw, th);
+      }
+    }
+    r.setViewport(vp);
+    this.holeGroup.remove(flat);
+    flat.dispose();
+    for (const o of hidden) o.visible = true;
+    return out;
   }
 
   /**
@@ -1580,6 +1652,7 @@ export class ShotView {
     const flag = new THREE.Mesh(flagGeo, new THREE.MeshStandardMaterial({ map: flagTexture(label ?? (this.hole.index ?? 0) + 1, ...(colors || [])), roughness: 0.92, side: THREE.DoubleSide }));
     flag.position.set(x, gy + H - 0.025, y);
     flag.castShadow = true;
+    stick.userData.mapHide = flag.userData.mapHide = true; // (the overhead map draws its own flags)
     this.holeGroup.add(cup, stick, flag);
     if (waving) {
       this.cup = cup;
@@ -1588,6 +1661,87 @@ export class ShotView {
       this.flag = flag;
       this.flagBase = flagGeo.attributes.position.array.slice();
     }
+  }
+
+  /**
+   * A flyover of the hole, as TV shows one: from low behind the tee, up and away down the line of play
+   * high over the fairway, then down onto the green and round the flag. Returns how long it runs (s).
+   */
+  startFlyby() {
+    const hole = this.hole;
+    const H = this.hAt;
+    const line = hole.centerline;
+    // the centre line by distance along it
+    const segs = [];
+    let total = 0;
+    for (let i = 0; i < line.length - 1; i++) {
+      const [ax, ay] = line[i];
+      const [bx, by] = line[i + 1];
+      const l = Math.hypot(bx - ax, by - ay);
+      segs.push({ ax, ay, dx: (bx - ax) / l, dy: (by - ay) / l, s0: total, l });
+      total += l;
+    }
+    const at = (d) => {
+      d = Math.max(0, Math.min(total, d));
+      const g = segs.find((q) => d <= q.s0 + q.l) || segs[segs.length - 1];
+      const k = d - g.s0;
+      return { x: g.ax + g.dx * k, y: g.ay + g.dy * k, dx: g.dx, dy: g.dy };
+    };
+    // (a height over the ground, or over some floor it must stay above: a raised tee or green)
+    const V = (x, y, up, floor = -Infinity) => new THREE.Vector3(x, Math.max(H(x, y), floor) + up, y);
+    const pin = hole.pin;
+    const pos = [];
+    const look = [];
+    const along = []; // how far down the hole each point is (for the captions)
+    const key = (p, l, d) => {
+      pos.push(p);
+      look.push(l);
+      along.push(d);
+    };
+    const s0 = at(0);
+    const la = (d, up = 0) => {
+      const q = at(d);
+      return V(q.x, q.y, up);
+    };
+    // low behind the tee, looking away down the hole; then rising over it
+    const teeH = H(s0.x, s0.y);
+    key(V(s0.x - s0.dx * 18, s0.y - s0.dy * 18, 3.2, teeH), la(70, 3), -18);
+    key(V(s0.x + s0.dx * 6, s0.y + s0.dy * 6, 13, teeH), la(110, 0), 6);
+    // high down the line of play, always looking on ahead
+    const end = Math.max(60, total - 55);
+    const n = Math.max(1, Math.round((end - 40) / 65));
+    for (let i = 1; i <= n; i++) {
+      const d = 40 + ((end - 40) * i) / n;
+      const q = at(d);
+      // (drifting a little off the line, from side to side, so the land turns beneath)
+      const side = Math.sin(i * 1.9 + hole.seed) * 10;
+      key(V(q.x - q.dy * side, q.y + q.dx * side, 30 + 6 * Math.sin(i * 1.3)), d + 95 >= total ? V(pin.x, pin.y, 0) : la(d + 95, 0), d);
+    }
+    // down onto the green, then round behind the flag
+    const ax = pin.x - at(total).dx * 1;
+    const ay = pin.y - at(total).dy * 1;
+    const a0 = Math.atan2(-at(total).dy, -at(total).dx); // the side the hole comes in from
+    const turn = Math.sin(hole.seed * 7.3) > 0 ? 1 : -1;
+    const pinLook = V(pin.x, pin.y, 1);
+    [[0.15, 36, 15], [0.85, 29, 11], [1.55, 26, 9], [2.1, 25, 8.5]].forEach(([a, r, up], j) => {
+      const ang = a0 + turn * a;
+      key(V(ax + Math.cos(ang) * r, ay + Math.sin(ang) * r, up, pinLook.y - 1), pinLook, total - 10 + j * 5);
+    });
+    this.flyby = {
+      pos: new THREE.CatmullRomCurve3(pos, false, 'centripetal'),
+      look: new THREE.CatmullRomCurve3(look, false, 'centripetal'),
+      along,
+      total,
+      t: 0,
+      T: 6 + total / 50,
+    };
+    this.snapCamera = true;
+    return this.flyby.T;
+  }
+
+  stopFlyby() {
+    this.flyby = null;
+    this.snapCamera = true;
   }
 
   /** Repaint the high-detail ground patch around the ball. */
@@ -2091,7 +2245,23 @@ export class ShotView {
     const camSide = putt ? (tall ? 0.5 : 0.6) : tall ? -0.25 : 0.2;
     const camUp = putt ? (tall ? 2.0 : 1.85) : tall ? 1.7 : 1.55;
     const pin3 = new THREE.Vector3(this.hole.pin.x, this.hAt(this.hole.pin.x, this.hole.pin.y), this.hole.pin.y);
-    if (this.mode === 'land') {
+    const fb = this.flyby;
+    if (fb) {
+      fb.t += dt;
+      // eased in and out: it lifts off gently and settles on the green
+      const x = Math.min(1, fb.t / fb.T);
+      // (even speed along the path, but for easing off the tee and onto the green)
+      const v = x * x * x * (x * (x * 6 - 15) + 10) * 0.7 + x * 0.3;
+      const u = fb.pos.getUtoTmapping(v);
+      pos = fb.pos.getPoint(u);
+      look = fb.look.getPoint(u);
+      const i = u * (fb.along.length - 1);
+      const i0 = Math.floor(i);
+      fb.alongNow = fb.along[i0] + (fb.along[Math.min(fb.along.length - 1, i0 + 1)] - fb.along[i0]) * (i - i0);
+      fb.done = x >= 1;
+      // never through a hill or the tree tops
+      pos.y = Math.max(pos.y, this.hAt(pos.x, pos.z) + 2.5);
+    } else if (this.mode === 'land') {
       const o = this.orbit;
       this.landT += dt;
       const ballGround = new THREE.Vector3(b.x, groundY, b.y);
@@ -2194,7 +2364,7 @@ export class ShotView {
       look = ctr.clone().addScaledVector(F, 2.5).addScaledVector(UP, -0.05);
     }
     // The player can drag the camera round: about the ball when chasing it, about the golfer behind him.
-    if ((this.userYaw || this.userPitch) && (this.mode === 'chase' || this.mode === 'flight' || this.mode === 'fixed')) {
+    if (!fb && (this.userYaw || this.userPitch) && (this.mode === 'chase' || this.mode === 'flight' || this.mode === 'fixed')) {
       const pivot = this.mode === 'chase' ? this.ball.position.clone() : this.mode === 'fixed' ? this.fixed.pivot.clone() : base.clone().addScaledVector(UP, 1);
       const q = new THREE.Quaternion().setFromAxisAngle(UP, this.userYaw);
       const off = pos.clone().sub(pivot).applyQuaternion(q);
@@ -2208,7 +2378,7 @@ export class ShotView {
     const lowCam = this.mode === 'pov' ? 0.12 : this.mode === 'read' ? 0.1 : this.mode === 'fixed' && this.fixed.name === 'cup' ? 0.05 : this.mode === 'fixed' && (this.fixed.name === 'hole' || this.fixed.frame) ? 0.3 : 0.5;
     pos.y = Math.max(pos.y, this.hAt(pos.x, pos.z) + lowCam);
     const kRate = this.titleCam ? 1.5 : this.mode === 'land' ? 5 : this.mode === 'chase' ? 14 : this.mode === 'pov' ? 40 : this.mode === 'fixed' ? 10 : this.mode === 'read' ? 3 : this.mode === 'flight' ? (putt ? 3.2 : 9) : 6;
-    const k = this.snapCamera ? 1 : 1 - Math.exp(-dt * kRate);
+    const k = this.snapCamera || fb ? 1 : 1 - Math.exp(-dt * kRate);
     this.snapCamera = false;
     this.camPos.lerp(pos, k);
     this.camLook.lerp(look, k);
@@ -2224,6 +2394,7 @@ export class ShotView {
     if (this.mode === 'pov') targetFov = Math.max(this.baseFov, 72);
     if (this.mode === 'fixed') targetFov = this.fixed.name === 'cup' ? Math.max(this.baseFov, 74) : this.fixed.name === 'hole' ? this.baseFov * 0.8 : this.fixed.frame ? (G.shot?.phase === 'flight' || !G.shot ? this.baseFov * 0.72 : Math.min(this.baseFov * 1.1, Math.max(this.baseFov * 0.56, this.fixed.fitFov || 0))) : this.baseFov; // (easing in once it's down, as far as keeps ball and flag in)
     if (this.mode === 'read') targetFov = this.baseFov * 0.85;
+    if (fb) targetFov = this.portrait ? 62 : 48;
     // in the cup the flagstick would be right in your face; reading, the golfer steps away
     const cupCam = this.mode === 'fixed' && this.fixed.name === 'cup';
     // pulled (for a putt), or out of the way of the camera down in the cup
