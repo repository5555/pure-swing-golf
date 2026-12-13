@@ -37,6 +37,8 @@ const G = {
   followBall: false,
   overview: false,
   userZoom: 1,
+  mapZoom: 1, // the whole-hole map zoomed in (1 = the whole hole)
+  mapCenter: null,
   trail: [],
   shot: null,
   landMark: null,
@@ -809,7 +811,23 @@ function updateButtons() {
   // face the target again: shown once you've turned away from where the game lined you up
   const turned = G.autoAimAt != null && Math.abs(Math.atan2(Math.sin(G.aim - G.autoAimAt), Math.cos(G.aim - G.autoAimAt))) > rad(1);
   $('reaimBtn').classList.toggle('hidden', !(G.state === 'aim' && !G.replay && !G.reading && turned));
-  $('flyBtn').classList.toggle('hidden', !(G.state === 'aim' && G.mode === 'course' && !G.replay && !G.reading && !G.flyby));
+  // the hole preview: only before the hole's first shot
+  const preview = G.state === 'aim' && G.mode === 'course' && G.strokes === 0 && !G.replay && !G.reading && !G.flyby;
+  if (preview && G.hole && $('flyBtn').dataset.hole !== String(G.hole.index)) {
+    const h = G.hole;
+    const secs = Math.round(6 + h.length / 50);
+    $('flyBtn').dataset.hole = String(h.index);
+    $('flyBtnHole').textContent = `Hole ${h.index + 1} · Par ${h.par}`;
+    $('flyBtnTime').textContent = `0:${String(secs).padStart(2, '0')}`;
+  }
+  $('flyBtn').classList.toggle('hidden', !preview);
+  // zooming the whole-hole map
+  const zoomable = G.overview && G.view === 'map' && G.state === 'aim' && !G.replay;
+  $('mapZoom').classList.toggle('hidden', !zoomable);
+  if (zoomable) {
+    $('zoomIn').disabled = G.mapZoom >= MAP_ZOOM_MAX - 0.01;
+    $('zoomOut').disabled = G.mapZoom <= 1.01;
+  }
 }
 
 // ───────────────────────────── Flyover ─────────────────────────────
@@ -889,7 +907,7 @@ function flybyNotes(hole) {
 }
 
 function startFlyby() {
-  if (G.state !== 'aim' || G.flyby || G.replay || G.mode !== 'course' || !shotView.hole) return;
+  if (G.state !== 'aim' || G.flyby || G.replay || G.mode !== 'course' || G.strokes > 0 || !shotView.hole) return;
   const hole = G.hole;
   G.flyby = { t: 0, prevView: G.view, note: null, ...flybyNotes(hole) };
   $('flyEyebrow').textContent = `Hole ${hole.index + 1} · Par ${hole.par}`;
@@ -1164,6 +1182,8 @@ function frameShot() {
     const { w, h } = G.hole.bounds;
     fitCamera([[0, 0], [w, h]], 4);
     G.camTarget.scale /= G.userZoom;
+    G.mapFit = { ...G.camTarget };
+    if (G.mapZoom > 1.01 && G.mapCenter) G.camTarget = { ...G.mapCenter, scale: G.mapFit.scale * G.mapZoom };
     return;
   }
   const b = G.ball;
@@ -1172,6 +1192,49 @@ function frameShot() {
   if (G.club.putter || distToPin() < 70) pts.push([G.hole.pin.x, G.hole.pin.y]);
   fitCamera(pts, G.club.putter ? 8 : 16);
 }
+
+// ── Zooming and panning the whole-hole map ──
+const MAP_ZOOM_MAX = 5;
+function resetMapZoom() {
+  G.mapZoom = 1;
+  G.mapCenter = null;
+}
+/** Keep the zoomed map over the hole. */
+function clampMapCenter(c) {
+  const { w, h } = G.hole.bounds;
+  return { x: clamp(c.x, 0, w), y: clamp(c.y, 0, h) };
+}
+/** Zoom the map by f, keeping the course under screen point (sx, sy) where it is. */
+function zoomMapAt(f, sx, sy, instant) {
+  if (!G.overview || !G.mapFit) return;
+  const fit = G.mapFit;
+  const z = clamp(G.mapZoom * f, 1, MAP_ZOOM_MAX);
+  const from = instant ? G.cam : G.camTarget;
+  const w = renderer.toWorld(sx, sy, from);
+  const s = fit.scale * z;
+  G.mapZoom = z;
+  G.mapCenter = z <= 1.01 ? null : clampMapCenter({ x: w.x - (sx - renderer.vcx) / s, y: w.y - (sy - renderer.vcy) / s });
+  G.camTarget = G.mapCenter ? { ...G.mapCenter, scale: s } : { ...fit };
+  if (instant) G.cam = { ...G.camTarget };
+}
+/** Slide the zoomed map by a drag of (dx, dy) screen pixels. */
+function panMap(dx, dy) {
+  if (!G.overview || !G.mapCenter) return;
+  const s = G.camTarget.scale;
+  G.mapCenter = clampMapCenter({ x: G.mapCenter.x - dx / s, y: G.mapCenter.y - dy / s });
+  G.camTarget = { ...G.mapCenter, scale: s };
+  G.cam = { ...G.camTarget };
+}
+// (the buttons zoom in on where the shot is aimed, while it's on screen)
+const zoomCentre = () => {
+  const f = fwd(G.aim);
+  const c = G.camTarget;
+  const sx = renderer.vcx + (G.ball.x + f.x * G.aimDist - c.x) * c.scale;
+  const sy = renderer.vcy + (G.ball.y + f.y * G.aimDist - c.y) * c.scale;
+  return sx > 0 && sx < renderer.W && sy > 0 && sy < renderer.H ? [sx, sy] : [renderer.vcx, renderer.vcy];
+};
+$('zoomIn').addEventListener('click', () => zoomMapAt(1.6, ...zoomCentre()));
+$('zoomOut').addEventListener('click', () => zoomMapAt(1 / 1.6, ...zoomCentre()));
 
 function updateCamera(dt) {
   if (G.followBall) {
@@ -1256,21 +1319,71 @@ requestAnimationFrame(loop);
 // ───────────────────────────── Input ─────────────────────────────
 
 let aimPointer = null;
+let aimBefore = 0;
+const touches = new Map();
+let pinch = null;
+let drag = null; // one finger on the zoomed-in map: a drag slides it, a tap aims
+const pinchNow = () => {
+  const [a, b] = [...touches.values()];
+  return { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+};
 function aimAt(e) {
   const w = renderer.toWorld(e.clientX, e.clientY, G.cam);
   if (dist(w.x, w.y, G.ball.x, G.ball.y) < 1) return;
   G.aim = headingTo(G.ball.x, G.ball.y, w.x, w.y);
 }
 canvas.addEventListener('pointerdown', (e) => {
-  if (G.state !== 'aim' || aimPointer != null) return;
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touches.size === 2 && G.overview && G.state === 'aim') {
+    // a second finger: pinch to zoom the map (and leave the aim as it was)
+    if (aimPointer != null) G.aim = aimBefore;
+    aimPointer = null;
+    pinch = pinchNow();
+    drag = null;
+    return;
+  }
+  if (G.state !== 'aim' || aimPointer != null || pinch) return;
+  if (G.overview && G.mapZoom > 1.01) {
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    canvas.setPointerCapture(e.pointerId);
+    return;
+  }
   aimPointer = e.pointerId;
+  aimBefore = G.aim;
   canvas.setPointerCapture(e.pointerId);
   aimAt(e);
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && touches.size >= 2) {
+    const p = pinchNow();
+    zoomMapAt(p.d / pinch.d, p.x, p.y, true);
+    panMap(p.x - pinch.x, p.y - pinch.y);
+    pinch = p;
+    return;
+  }
+  if (drag && e.pointerId === drag.id) {
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8) return;
+    if (drag.moved) panMap(e.clientX - drag.x, e.clientY - drag.y);
+    drag.moved = true;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    return;
+  }
   if (e.pointerId === aimPointer && G.state === 'aim') aimAt(e);
 });
 const endAim = (e) => {
+  touches.delete(e.pointerId);
+  if (pinch && touches.size < 2) pinch = null;
+  if (drag && e.pointerId === drag.id) {
+    const tap = !drag.moved && e.type === 'pointerup';
+    drag = null;
+    if (tap && G.state === 'aim') {
+      aimAt(e);
+      frameShot();
+    }
+    return;
+  }
   if (e.pointerId !== aimPointer) return;
   aimPointer = null;
   if (G.state === 'aim') frameShot();
@@ -1282,6 +1395,7 @@ canvas.addEventListener(
   'wheel',
   (e) => {
     e.preventDefault();
+    if (G.overview && G.state === 'aim') return zoomMapAt(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY, false);
     G.userZoom = clamp(G.userZoom * Math.exp(-e.deltaY * 0.0012), 0.4, 3);
     if (G.state === 'aim') frameShot();
   },
@@ -1314,6 +1428,7 @@ $('clubNext').addEventListener('click', () => changeClub(1));
 $('mapBtn').addEventListener('click', () => {
   if (G.state === 'aim') {
     G.overview = !G.overview;
+    resetMapZoom();
     frameShot();
     setView(G.overview ? 'map' : '3d');
   } else if (G.state === 'moving' || G.state === 'settle') {
