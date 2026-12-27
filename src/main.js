@@ -1,12 +1,13 @@
 import { HOLES, buildHole, buildRange, surfaceAt, lieAt, LIE_NAMES } from './course.js';
 import { Renderer } from './render.js';
 import { SwingPad, shapeName, setDifficulty, TUNING } from './swing.js';
-import { CLUBS, flightName, createShot, advance, shotLanding, prepareClubs, expectedCarry, powerToCarry, powerToPutt, PUTT_MAX } from './shot.js';
+import { CLUBS, flightName, createShot, advance, shotLanding, prepareClubs, expectedCarry, powerToCarry, powerToPutt, PUTT_MAX, elevationLoss } from './shot.js';
 import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { clamp, lerp, dist, fwd, right, headingTo, rad } from './util.js';
 import { ShotView, CUP_DEPTH, CUP_R } from './view3d.js';
 import { buildTerrain } from './terrain.js';
+import { PHYS, SURF, GRAV, YD } from './physics.js';
 import { Tutorial } from './tutorial.js';
 import { golfBallURL } from './ballart.js';
 
@@ -99,11 +100,13 @@ pad.estimate = (p) =>
   G.club.putter
     ? `${Math.round(powerToPutt(Math.min(p, 1)) * 3)} ft`
     : `${Math.round(powerToCarry(G.club, Math.min(p, 1.08)) * lieMult())} y`;
+// (the putter's marks at round distances, closer together at the short end where most putts are:
+// at a quarter, half… of the stroke they'd read 13, 34, 60 ft, too far apart to judge a 20-footer by)
+const PUTT_TICKS = [10, 20, 30, 45, 60, 90];
 pad.ticks = () =>
-  [0.25, 0.5, 0.75, 1].map((p) => ({
-    p,
-    label: G.club.putter ? `${Math.round(powerToPutt(p) * 3)}ft` : `${Math.round(powerToCarry(G.club, p) * lieMult())}`,
-  }));
+  G.club.putter
+    ? PUTT_TICKS.map((ft) => ({ p: Math.min(1, Math.pow(ft / 3 / PUTT_MAX, 1 / 1.4)), label: `${ft}ft` }))
+    : [0.25, 0.5, 0.75, 1].map((p) => ({ p, label: `${Math.round(powerToCarry(G.club, p) * lieMult())}` }));
 
 // ───────────────────────────── Flow ─────────────────────────────
 
@@ -210,6 +213,7 @@ function prepareShot() {
   }
   updateSlope();
   pad.setEnabled(true);
+  pad.trace = null; // (a new shot starts with a clean meter, not the last swing's stroke)
   pad.impactAt = 0;
   sfx.rolling(0);
   updateStatus();
@@ -743,6 +747,24 @@ const savePref = (k, v) => {
     /* storage blocked */
   }
 };
+
+// Range quick fire: once a ball lands, the next is teed up at once (no waiting for it to roll out, no card).
+const QUICK_KEY = 'pureSwing.quickFire';
+G.quickFire = pref(QUICK_KEY, '0', (v) => v === '0' || v === '1') === '1';
+function showQuickFire() {
+  $('quickBtn').classList.toggle('on', G.quickFire);
+  $('quickBtn').setAttribute('aria-pressed', String(G.quickFire));
+  $('quickState').textContent = G.quickFire ? 'On' : 'Off';
+}
+showQuickFire();
+$('quickBtn').addEventListener('click', () => {
+  G.quickFire = !G.quickFire;
+  savePref(QUICK_KEY, G.quickFire ? '1' : '0');
+  showQuickFire();
+  hud.toast(G.quickFire ? 'Quick fire: next ball as soon as it lands' : 'Quick fire off', '', 1800);
+  // (turned on while a ball is still rolling out: move straight on)
+  if (G.quickFire && G.state === 'moving' && G.carry != null) quickFinish();
+});
 G.ballCam = pref('pureSwing.ballCam', 'variety', (v) => v in CAMS);
 G.replayCam = pref('pureSwing.replayCam', 'variety', (v) => v in CAMS);
 G.tracer = pref('pureSwing.tracer', 'yellow', (v) => v in TRACERS);
@@ -821,6 +843,7 @@ function updateButtons() {
     $('flyBtnTime').textContent = `0:${String(secs).padStart(2, '0')}`;
   }
   $('flyBtn').classList.toggle('hidden', !preview);
+  $('quickBtn').classList.toggle('hidden', !(G.mode === 'range' && !G.replay && !G.flyby && ['aim', 'moving', 'settle'].includes(G.state)));
   // zooming the whole-hole map
   const zoomable = G.overview && G.view === 'map' && G.state === 'aim' && !G.replay;
   $('mapZoom').classList.toggle('hidden', !zoomable);
@@ -988,6 +1011,17 @@ function shotOutcome() {
   return rows;
 }
 
+/** Range quick fire: skip the roll-out (where the ball stops is already worked out) and score it. */
+function quickFinish() {
+  const sim = G.shot.sim;
+  const n = sim.x.length - 1;
+  G.ball = { x: sim.x[n], y: sim.y[n], z: 0 };
+  const bad = sim.events.find((e) => e.type === 'water' || e.type === 'ob');
+  const holed = sim.events.some((e) => e.type === 'holed');
+  sfx.rolling(0);
+  rangeResult(bad ? { banner: bad.type === 'water' ? 'Water Hazard' : 'Out of Bounds', bad: true } : holed ? { banner: 'Holed It!' } : {});
+}
+
 /** Range: record the shot, show the card, then tee up another ball. */
 function rangeResult({ banner = '', bad = false }) {
   G.state = 'settle';
@@ -1003,6 +1037,15 @@ function rangeResult({ banner = '', bad = false }) {
   const off = (G.ball.x - G.shotStart.x) * Math.cos(h) + (G.ball.y - G.shotStart.y) * Math.sin(h);
   const outcome = [...shotOutcome()];
   if (!G.shot?.putt) outcome.push(['Offline', Math.abs(off) < 0.5 ? '0' : `${Math.round(Math.abs(off))}`, Math.abs(off) < 0.5 ? 'y' : `y ${off > 0 ? 'R' : 'L'}`]);
+  if (G.quickFire) {
+    // the numbers in a line, and straight on to the next ball
+    const txt = [banner, ...outcome.map(([k, v, u]) => `${k} ${v}${u ? ' ' + u : ''}`)].filter(Boolean).join(' · ');
+    hud.toast(txt, bad ? 'bad' : '', 2600);
+    G.timer = 0;
+    G.after = nextBall;
+    updateStatus();
+    return;
+  }
   if (G.best[G.club.id]) outcome.push(['Best', Math.round(G.best[G.club.id]), 'y']);
   hud.showResult({ banner, bad, outcome, next: 'Next Ball' });
   G.after = nextBall;
@@ -1057,7 +1100,64 @@ function updateSlope() {
   const deg = (a, c) => clamp(Math.atan2(H(b.x + a.x * d, b.y + a.y * d) - H(b.x - a.x * d, b.y - a.y * d), 2 * d) * c, -14, 14);
   const flat = G.lie === 'tee' || G.club.putter;
   G.slope = flat ? { along: 0, across: 0 } : { along: deg(f, 180 / Math.PI), across: deg(r, 180 / Math.PI) };
-  hud.setLie(G.lie, G.club, G.slope);
+  hud.setLie(G.lie, G.club, G.slope, shotRead());
+}
+
+/**
+ * Reading a putt: how far the hole is above or below the ball (rise, yards; + uphill), and how long it
+ * plays: the flat-green putt that takes the same stroke, from the slope the ball feels all along the line
+ * (as the physics pulls it: downhill helps it on, uphill holds it back) and how the surface slows it.
+ */
+/**
+ * Off the green: how far the hole is above or below the ball (rise, yards) and the distance the shot
+ * plays (yards): going uphill the ball comes down sooner, so it plays longer; downhill, shorter.
+ */
+function shotRead() {
+  if (G.club?.putter) return greenRead();
+  if (!G.hole || G.mode === 'range') return null;
+  const T = buildTerrain(G.hole);
+  const b = G.ball;
+  const p = G.hole.pin;
+  const d = dist(b.x, b.y, p.x, p.y);
+  if (d < 2) return null;
+  const rise = T.heightAt(p.x, p.y) - T.heightAt(b.x, b.y);
+  // (for a chip the full shot's figure is scaled down with the distance)
+  const loss = elevationLoss(G.club, rise) * Math.min(1, d / Math.max(30, expectedCarry(G.club, G.lie)));
+  return { rise, plays: Math.max(1, d + loss), yards: true };
+}
+
+function greenRead() {
+  if (!G.club?.putter || !G.hole) return null;
+  const T = buildTerrain(G.hole);
+  const b = G.ball;
+  const p = G.hole.pin;
+  const d = dist(b.x, b.y, p.x, p.y);
+  if (d < 0.5) return null;
+  const rise = T.heightAt(p.x, p.y) - T.heightAt(b.x, b.y);
+  const ux = (p.x - b.x) / d;
+  const uy = (p.y - b.y) / d;
+  const GK = (YD * PHYS.slopeScale) / 0.06;
+  const N = Math.max(8, Math.ceil(d));
+  let plays = 0;
+  for (let i = 0; i < N; i++) {
+    const t = (i + 0.5) / N;
+    const x = b.x + (p.x - b.x) * t;
+    const y = b.y + (p.y - b.y) * t;
+    const surf = surfaceAt(G.hole, x, y);
+    let help; // m/s² along the line towards the hole
+    if (surf === 'green') {
+      const g = T.greenGrad(x, y);
+      const m = Math.hypot(g.x, g.y);
+      help = -GK * (g.x * ux + g.y * uy) * (m > 0.08 ? 0.08 / m : 1);
+    } else {
+      const g = T.groundGrad(x, y);
+      const m = Math.hypot(g.x, g.y);
+      help = m < 0.004 ? 0 : -(5 / 7) * GRAV * (g.x * ux + g.y * uy) * (m > 0.5 ? 0.5 / m : 1);
+    }
+    const roll = (SURF[surf] || SURF.rough).roll;
+    plays += (Math.max(roll * 0.1, roll - help) / SURF.green.roll) * (d / N);
+  }
+  return { rise, plays: Math.max(d * 0.15, plays) };
 }
 
 function pickClub() {
@@ -1097,7 +1197,7 @@ function setClub(i) {
   pad.isPutter = !!G.club.putter;
   shotView.setClub(G.club);
   hud.setClub(G.club, expectedCarry(G.club, G.lie));
-  hud.setLie(G.lie, G.club, G.slope);
+  hud.setLie(G.lie, G.club, G.slope, shotRead());
   $('spinCtl').classList.toggle('disabled', !!G.club.putter);
   updateAimDist();
 }
@@ -1277,6 +1377,8 @@ function update(dt, now) {
     const groundSpeed = G.ball.z < 0.01 && dt > 0 ? dist(px, py, G.ball.x, G.ball.y) / dt : 0;
     sfx.rolling(groundSpeed * 0.9144, surfaceAt(G.hole, G.ball.x, G.ball.y));
     if (ev) onShotEvent(ev, now);
+    // quick fire: a moment to see it land, then on to the next ball
+    if (G.state === 'moving' && G.mode === 'range' && G.quickFire && G.carry != null && G.landMark && now - G.landMark.t > 1100) quickFinish();
     if (G.state !== 'moving') {
       sfx.rolling(0);
       setFast(false);

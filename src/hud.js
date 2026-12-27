@@ -36,6 +36,7 @@ export function setHole(hole, holeCount) {
   $('chHole').textContent = `Hole ${hole.index + 1}`;
   $('chPar').textContent = `Par ${hole.par}`;
   $('padPinLabel').textContent = 'to pin';
+  $('padPinLabel').classList.remove('read');
 }
 
 /** Hole card for the driving range. */
@@ -49,6 +50,7 @@ export function setRange() {
   $('chHole').textContent = 'Range';
   $('chPar').textContent = 'Practice';
   $('padPinLabel').textContent = 'last';
+  $('padPinLabel').classList.remove('read');
 }
 
 function setLabels(a, b, c) {
@@ -217,7 +219,27 @@ export function setSetup(club, adj, stance) {
 
 let shownLie = null;
 /** The lie under the spin ball: a picture of how the ball sits, and what it costs. */
-export function setLie(lie, club, slope) {
+/** "▼ 4 in Downhill" — how far the hole is above or below the ball (rise in yards). */
+export function riseText(rise, feet = false) {
+  const inches = Math.abs(rise) * 36;
+  if (feet ? inches < 18 : inches < 1) return 'Level';
+  const amt = feet ? `${Math.round(inches / 12)} ft` : inches < 24 ? `${Math.round(inches)} in` : `${(inches / 12).toFixed(1)} ft`;
+  return rise > 0 ? `▲ ${amt} Uphill` : `▼ ${amt} Downhill`;
+}
+
+/**
+ * The hole above or below, and the distance it plays: "▲ Pin 12 ft above · Plays 168 y" (off the green: said
+ * of the pin, so it isn't mixed up with an uphill or downhill lie), or "▼ 5 in Downhill · Plays 25 ft" (putts).
+ */
+export function readText(read, short = false) {
+  const len = read.yards ? `${Math.round(read.plays)} y` : `${Math.round(read.plays * 3)} ft`;
+  let rise = riseText(read.rise, read.yards);
+  if (read.yards && rise !== 'Level') rise = rise.replace(/^(.) (.+) (Uphill|Downhill)$/, (m, a, amt, w) => `${a} ${short ? '' : 'Pin '}${amt} ${w === 'Uphill' ? 'above' : 'below'}`);
+  else if (short) rise = rise.replace(/ (Uphill|Downhill)$/, '');
+  return `${rise} · ${short ? 'plays' : 'Plays'} ${len}`;
+}
+
+export function setLie(lie, club, slope, read = null) {
   if (lie !== shownLie) {
     shownLie = lie;
     drawLie($('lieBack'), $('lieFront'), lie, { cx: 42, cy: 40, r: 32 });
@@ -228,7 +250,14 @@ export function setLie(lie, club, slope) {
   const tilt = Math.max(-17, Math.min(17, -sl.across * 1.5));
   for (const id of ['lieBack', 'lieFront']) $(id).style.transform = `rotate(${tilt.toFixed(1)}deg)`;
   $('lieSlope').textContent = slopeText(sl);
+  // the hole above or below, and the distance it plays (putting: the flat-green length to pull the meter to)
+  $('lieElev').textContent = read ? readText(read) : '';
   const cost = $('lieCost');
+  const pinLabel = $('padPinLabel');
+  if (pinLabel.textContent !== 'last') {
+    pinLabel.textContent = read ? readText(read, true) : 'to pin';
+    pinLabel.classList.toggle('read', !!read);
+  }
   if (club.putter) {
     cost.textContent = lie === 'green' ? 'Putting' : '';
     cost.classList.remove('bad');
@@ -257,7 +286,7 @@ export function flashLie() {
   const cost = $('lieCost');
   $('lieToastCost').textContent = cost.textContent;
   $('lieToastCost').classList.toggle('bad', cost.classList.contains('bad'));
-  $('lieToastSlope').textContent = $('lieSlope').textContent;
+  $('lieToastSlope').textContent = [$('lieSlope').textContent, $('lieElev').textContent].filter(Boolean).join(' · ');
   t.classList.add('show');
   clearTimeout(lieTimer);
   lieTimer = setTimeout(() => t.classList.remove('show'), 2800);

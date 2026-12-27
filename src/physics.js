@@ -185,10 +185,14 @@ function meetCup(p, v, pin, t0, pinIn, sample) {
  *   spinRpm, axisDeg (+ = curves right), wind: { vx, vy } mph (map),
  *   surface(xYd, yYd) → 'green' | 'fairway' | … | 'water' | 'ob',
  *   tree(xYd, yYd, zYd) → bool, pin: { x, y } yd, slope: { x, y } yd/s² (map),
- *   rand: () → [0, 1)
+ *   rand: () → [0, 1),
+ *   ground(xYd, yYd) → yd: the ground's height there relative to where the ball is struck from (optional:
+ *     the flight then comes down on the real ground, short going uphill and long going down)
  * }
  * Returns a timeline: { t[], x[], y[], z[] (yards), events[{ t, type, … }], landT, end, launch }
  */
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
 export function simulateShot(o) {
   const rand = o.rand || Math.random;
   const out = { t: [], x: [], y: [], z: [], events: [] };
@@ -236,8 +240,11 @@ export function simulateShot(o) {
   };
 
   // ── Flight ──
+  // (heights in the flight are measured from the ground the ball is struck from; gz is the ground under it)
+  const gz = o.ground ? (q) => o.ground(q[0] / YD, -q[1] / YD) * YD : () => 0;
+  const flightFrom = out.t.length;
   if (o.speed > 0 && o.launchDeg > 0) {
-    push(0, p);
+    push(0, p, true);
     for (let guard = 0; guard < 240 * 20; guard++) {
       const a1 = accel(p, v, w);
       const p2 = p.map((c, i) => c + v[i] * dt * 0.5);
@@ -252,12 +259,14 @@ export function simulateShot(o) {
       const np = p.map((c, i) => c + (dt / 6) * (v[i] + 2 * v2[i] + 2 * v3[i] + v4[i]));
       const nv = v.map((c, i) => c + (dt / 6) * (a1[i] + 2 * a2[i] + 2 * a3[i] + a4[i]));
       w *= Math.exp(-SPIN_DECAY * dt);
-      if (np[2] <= 0 && nv[2] < 0) {
+      const above = np[2] - gz(np);
+      if (above <= 0 && nv[2] < 0) {
         // interpolate to the moment of touchdown
-        const f = p[2] / (p[2] - np[2]);
+        const was = p[2] - gz(p);
+        const f = was > above ? clamp01(was / (was - above)) : 1;
         p = p.map((c, i) => c + (np[i] - c) * f);
         v = v.map((c, i) => c + (nv[i] - c) * f);
-        p[2] = 0;
+        p[2] = gz(p);
         t += dt * f;
         break;
       }
@@ -266,9 +275,9 @@ export function simulateShot(o) {
       t += dt;
       apex = Math.max(apex, p[2]);
       if (t >= nextSample) {
-        push(t, p);
+        push(t, p, true);
         nextSample += PHYS.sampleDt;
-        if (o.tree && o.tree(p[0] / YD, -p[1] / YD, p[2] / YD)) {
+        if (o.tree && o.tree(p[0] / YD, -p[1] / YD, (p[2] - gz(p)) / YD)) {
           // Clipped a tree: knocked down with most of its speed gone.
           out.events.push({ t, type: 'tree' });
           v = [-v[0] * 0.15 + (rand() - 0.5) * 2, -v[1] * 0.15 + (rand() - 0.5) * 2, -1];
@@ -297,6 +306,20 @@ export function simulateShot(o) {
     out.landX = p[0] / YD;
     out.landY = -p[1] / YD;
   }
+  // The flight's heights are drawn over a straight line from the ground it left to the ground it comes
+  // down on (so it doesn't hop over every bump), so give them from that line; from here on, heights are
+  // from the ground where it came down (or the ground under the tree it hit).
+  if (o.ground && out.t.length > flightFrom) {
+    const gEnd = gz(p) / YD;
+    const x0 = out.x[flightFrom], y0 = out.y[flightFrom];
+    const ex = p[0] / YD - x0, ey = -p[1] / YD - y0;
+    const L2 = ex * ex + ey * ey;
+    for (let i = flightFrom; i < out.t.length; i++) {
+      const k = L2 > 1e-6 ? clamp01(((out.x[i] - x0) * ex + (out.y[i] - y0) * ey) / L2) : 1;
+      out.z[i] = Math.max(0, out.z[i] - gEnd * k);
+    }
+    p[2] = Math.max(0, p[2] - gz(p));
+  } else for (let i = flightFrom; i < out.t.length; i++) out.z[i] = Math.max(0, out.z[i]);
 
   // ── Ground: bounces then roll ──
   const pin = [o.pin.x * YD, -o.pin.y * YD];

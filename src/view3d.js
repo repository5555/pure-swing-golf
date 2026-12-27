@@ -11,6 +11,9 @@ import { Effects } from './effects.js';
 import { paintGround } from './render.js';
 import { mulberry32, distToPolyline } from './util.js';
 import { dimpleBumpCanvas } from './ballart.js';
+import { FlagCloth, addTranslucency } from './cloth.js';
+
+const FLAG_SUN = { value: new THREE.Vector3(0, 1, 0) }; // the sun's direction as the camera sees it
 import { buildTerrain, WATER_LEVEL, fbm } from './terrain.js';
 import { shotLanding } from './shot.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -1822,11 +1825,17 @@ export class ShotView {
     stick.add(shaft, cap);
     stick.traverse((o) => { o.renderOrder = 4; o.castShadow = true; });
     cup.add(ferrule);
-    // The flag: cloth with a hemmed edge and the hole number, rippling with the wind.
-    const flagGeo = new THREE.PlaneGeometry(0.6, 0.4, 18, 8);
-    flagGeo.translate(0.3 + 0.007, -0.2, 0);
-    const flag = new THREE.Mesh(flagGeo, new THREE.MeshStandardMaterial({ map: flagTexture(label ?? (this.hole.index ?? 0) + 1, ...(colors || [])), roughness: 0.92, side: THREE.DoubleSide }));
+    // The flag: cloth with a hemmed edge and the hole number. The hole's own flag is real cloth, hung
+    // on the stick by its sleeve and blown by the wind; the range's target flags fly out stiffly.
+    const COLS = waving ? 18 : 18;
+    const ROWS = waving ? 12 : 8;
+    const flagGeo = new THREE.PlaneGeometry(0.6, 0.4, COLS, ROWS);
+    flagGeo.translate(0.3 + 0.011, -0.2, 0);
+    const flagMat = new THREE.MeshStandardMaterial({ map: flagTexture(label ?? (this.hole.index ?? 0) + 1, ...(colors || [])), roughness: 0.86, side: THREE.DoubleSide });
+    if (waving) addTranslucency(flagMat, FLAG_SUN);
+    const flag = new THREE.Mesh(flagGeo, flagMat);
     flag.position.set(x, gy + H - 0.025, y);
+    flag.frustumCulled = !waving;
     flag.castShadow = true;
     stick.userData.mapHide = flag.userData.mapHide = true; // (the overhead map draws its own flags)
     this.holeGroup.add(cup, stick, flag);
@@ -1835,7 +1844,7 @@ export class ShotView {
       this.ferrule = ferrule;
       this.stick = stick;
       this.flag = flag;
-      this.flagBase = flagGeo.attributes.position.array.slice();
+      this.cloth = new FlagCloth(flagGeo, COLS, ROWS);
     }
   }
 
@@ -2606,32 +2615,16 @@ export class ShotView {
       if (sl.mesh.visible) this.flowSlope(dt, size * 0.5);
     }
 
-    // Flag ripples in the wind.
-    if (this.flag) {
-      // Light wind: the flag hangs and stirs. Strong wind: it flies out straight and snaps.
-      const geo = this.flag.geometry;
-      const a = geo.attributes.position;
-      // 0 mph: hangs limp down the stick, barely moving. 20 mph and up: straight out, snapping hard.
-      const w = Math.min(1, Math.max(0, G.wind.mph / 20));
-      const droop = Math.pow(1 - w, 1.4) * 1.45;
-      const t = now / 1000;
-      const freq = 2 + 11 * w;
-      const amp = 0.004 + 0.075 * Math.sqrt(w);
-      for (let i = 0; i < a.count; i++) {
-        const x0 = Math.max(0, this.flagBase[i * 3] - 0.007);
-        const y0 = this.flagBase[i * 3 + 1];
-        const u = x0 / 0.6;
-        const d = droop * Math.pow(u, 0.8) + Math.sin(t * 0.7 + u * 2) * 0.12 * w * (1 - w);
-        const wave = Math.sin(t * freq - u * 7.5) * amp * Math.pow(u, 1.2) + Math.sin(t * freq * 1.7 - u * 13 + y0 * 9) * amp * 0.3 * u;
-        a.setXYZ(i, 0.007 + x0 * Math.cos(d), y0 - x0 * Math.sin(d) * 0.9, wave);
-      }
-      a.needsUpdate = true;
-      geo.computeVertexNormals();
-      this.flag.rotation.y = -G.wind.angle + Math.PI / 2;
+    // The flag's cloth blows in the wind (only while it's there to be seen).
+    if (this.cloth && this.flag.visible) {
+      const far = this.camera.position.distanceToSquared(this.flag.position) > 70 * 70;
+      this.cloth.update(Math.min(dt, 0.1), G.wind.vx, G.wind.vy, far);
     }
   }
 
   render() {
+    this.camera.updateMatrixWorld();
+    FLAG_SUN.value.copy(SUN_DIR).transformDirection(this.camera.matrixWorldInverse);
     FOG_SUN.x = SUN_DIR.x;
     FOG_SUN.y = SUN_DIR.y;
     FOG_SUN.z = SUN_DIR.z;

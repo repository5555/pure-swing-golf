@@ -121,6 +121,48 @@ export function prepareClubs() {
   setTimeout(step, 0);
 }
 
+/** The ground (or a pond's surface) anywhere, as a height above the spot the ball is struck from. */
+export function groundFrom(hole, ball) {
+  const T = buildTerrain(hole);
+  const h0 = T.heightAt(ball.x, ball.y);
+  return (x, y) => {
+    const lv = T.waterLevelAt(x, y);
+    const h = T.heightAt(x, y);
+    return (lv == null ? h : Math.max(h, lv)) - h0;
+  };
+}
+
+/**
+ * How much shorter (+) or longer (−) a full shot with this club carries when where it comes down is rise
+ * yards above (+) or below (−) where it's struck from: from its flight on level ground, the distance
+ * along the way down to that height (beyond the landing, carried on at the angle it comes down).
+ */
+const flatFlights = new Map();
+export function elevationLoss(club, rise) {
+  if (club.putter) return 0;
+  let fl = flatFlights.get(club.id);
+  if (!fl) {
+    const { carry, r } = carryOf(speedTable(club).full, club.launch, club.spin);
+    fl = { carry, r, tanD: Math.tan(rad(Math.max(10, r.launch.descentDeg))) };
+    flatFlights.set(club.id, fl);
+  }
+  const { r, carry } = fl;
+  if (rise <= 0) return rise / fl.tanD;
+  const n = r.t.length;
+  let top = 0;
+  for (let i = 1; i < n; i++) if (r.z[i] > r.z[top]) top = i;
+  if (rise >= r.z[top]) return carry; // it can't get up there
+  for (let i = n - 1; i > top; i--) {
+    if (r.z[i - 1] >= rise) {
+      const a = r.z[i - 1], b = r.z[i];
+      const u = a > b ? (a - rise) / (a - b) : 0;
+      const d0 = Math.hypot(r.x[i - 1], r.y[i - 1]), d1 = Math.hypot(r.x[i], r.y[i]);
+      return carry - (d0 + (d1 - d0) * u);
+    }
+  }
+  return 0;
+}
+
 function treeTest(hole, ball) {
   return (x, y, z) => {
     if (z > 26 || dist(x, y, ball.x, ball.y) < 6) return false;
@@ -169,6 +211,7 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft
     slope: hole.slope,
     greenGrad: buildTerrain(hole).greenGrad,
     groundGrad: buildTerrain(hole).groundGrad,
+    ground: groundFrom(hole, ball),
   };
 
   let sim;

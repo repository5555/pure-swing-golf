@@ -107,8 +107,12 @@ function addSway(mat) {
           float lean = position.y * position.y * (0.35 * sin(uTime * 1.1 + tp) + 0.15 * sin(uTime * 1.9 + tp * 1.3) + 0.45) * gust;
           // each leaf card flickers at its tip
           float flutter = uv.y * (0.6 * sin(uTime * 4.3 + ph) + 0.4 * sin(uTime * 7.1 + ph * 1.7)) * (0.5 + 0.5 * gust);
-          transformed.xz += uWind * (lean * 0.02 + flutter * 0.006);
-          transformed.y += flutter * length(uWind) * 0.003;
+          // (the leaves' flicker grows with the wind only so far: past a breeze it's the branches that toss,
+          // and a leaf card flapping further would come away from its twig)
+          float wl = length(uWind);
+          vec2 fw = uWind * min(1.0, 2.6 / max(wl, 1e-3));
+          transformed.xz += uWind * lean * 0.02 + fw * flutter * 0.006;
+          transformed.y += flutter * min(wl, 2.6) * 0.003;
         }`
       );
   };
@@ -554,11 +558,14 @@ export function plantForest(kit, trees, H) {
       const fx = look.x / l;
       const fz = look.z / l;
       if (Math.hypot(cam.x - ref.x, cam.z - ref.z) > REBUCKET || fx * refDir.x + fz * refDir.y < 0.96) rebucket(cam, fx, fz);
-      shared.time.value = seconds;
-      // sway grows with the wind (mph), with a little movement even on a still day
+      // sway grows with the wind (mph), faster than in step with it, as wind's force does: a little
+      // movement on a still day, a gentle sway at 10 mph, crowns tossing at 15 and whipping at 20–25
       const w = Math.hypot(windX, windZ);
-      const k = (0.25 + Math.min(w, 25) / 12) / Math.max(w, 1e-3);
+      const k = (0.25 + 0.012 * Math.min(w, 25) ** 2) / Math.max(w, 1e-3);
       shared.wind.value.set(w > 0.01 ? windX * k : 0.25, w > 0.01 ? windZ * k : 0.1);
+      // and quickens: in a strong wind the branches rock faster as well as further (the clock the sway
+      // runs on goes up to 60% faster; the wind is set once a hole, so it never jumps mid-shot)
+      shared.time.value = seconds * (1 + 0.6 * Math.min(w, 25) / 25);
       if (sunDir) kit.far.uniforms.uSun.value.copy(sunDir);
     },
   };
