@@ -403,8 +403,17 @@ export function faceInfo(club) {
  * the sole on y = 0, z towards the target). Returns { group, hosel, sweet }: where the shaft enters
  * the head and the middle of the face, both in that space.
  */
+const HEADS = new Map();
 export function clubHead3D(club) {
   const kind = club?.putter ? 'PT' : club?.id === 'DR' ? 'DR' : club?.id === '3W' ? '3W' : club?.id === 'PW' || club?.id === 'SW' ? 'W' : 'I';
+  // each head made once, then handed out again: building one (its finely shaped surface and milled face
+  // picture) every club change took time and left the last one's GPU buffers behind
+  const key = kind + ':' + (club?.loft ?? 0);
+  if (!HEADS.has(key)) HEADS.set(key, makeHead3D(club, kind));
+  return HEADS.get(key);
+}
+
+function makeHead3D(club, kind) {
   const g = kind === 'DR' ? woodHead(true) : kind === '3W' ? woodHead(false) : kind === 'PT' ? putterHead() : ironHead(kind === 'W');
   const shaft = g.userData.shaft;
   g.remove(shaft);

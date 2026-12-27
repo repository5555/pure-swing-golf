@@ -81,7 +81,7 @@ export class GrassField {
     this.wind = { value: new THREE.Vector2(0.3, 0.1) };
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { uRoot: this.root, uTime: this.time, uWind: this.wind, uShade: shared.uShade, uSurfBox: shared.uSurfBox });
+      Object.assign(sh.uniforms, { uRoot: this.root, uTime: this.time, uWind: this.wind, uShade: shared.uShade, uSurfBox: shared.uSurfBox, uContact: shared.uContact });
       sh.vertexShader = sh.vertexShader
         .replace(
           '#include <common>',
@@ -110,15 +110,16 @@ export class GrassField {
           }`
         );
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying float vH; varying vec2 vMap;\nuniform sampler2D uShade; uniform vec4 uSurfBox; uniform float uRoot;')
+        .replace('#include <common>', '#include <common>\nvarying float vH; varying vec2 vMap;\nuniform sampler2D uShade; uniform vec4 uSurfBox; uniform float uRoot; uniform vec3 uContact;')
         // lit like the ground under it from either side (no flipping the normal on a blade's back)
         .replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;')
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
           diffuseColor.rgb *= mix(uRoot, 1.12, sqrt(vH)); // shaded at the root, catching the light at the tip
-          float shade = texture2D(uShade, (vMap - uSurfBox.xy) / uSurfBox.zw).r;
-          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.36, 0.41, 0.5), shade);`
+          vec2 shAo = texture2D(uShade, (vMap - uSurfBox.xy) / uSurfBox.zw).rg;
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.36, 0.41, 0.5), shAo.r) * (1.0 - 0.5 * shAo.g);
+          diffuseColor.rgb *= 1.0 - uContact.z * (1.0 - smoothstep(0.1, 0.75, distance(vMap, uContact.xy)));`
         );
     };
     this.mesh = new THREE.Mesh(g, mat);
@@ -134,11 +135,18 @@ export class GrassField {
    */
   grow(bx, by, paint, surf, H, seed) {
     const t0 = performance.now();
+    const T = this.tune;
     const pctx = paint.canvas.getContext('2d', { willReadFrequently: true });
-    const pix = pctx.getImageData(0, 0, paint.canvas.width, paint.canvas.height).data;
     const pw = paint.canvas.width;
     const ph = paint.canvas.height;
-    const T = this.tune;
+    // only the painted pixels the blades can stand on are read back (about a tenth of the patch): reading
+    // a picture back off the GPU is slow, and goes by its size
+    const reach = Math.max(T.rLong, R_SHORT) + 0.2;
+    const sx = Math.min(pw - 1, Math.max(0, Math.floor((bx - reach - paint.ox) * paint.S)));
+    const sy = Math.min(ph - 1, Math.max(0, Math.floor((by - reach - paint.oy) * paint.S)));
+    const sw = Math.max(1, Math.min(pw, Math.ceil((bx + reach - paint.ox) * paint.S) + 1) - sx);
+    const sh = Math.max(1, Math.min(ph, Math.ceil((by + reach - paint.oy) * paint.S) + 1) - sy);
+    const pix = pctx.getImageData(sx, sy, sw, sh).data;
     this.root.value = T.root;
     const grade = this.shared.uGrade.value;
     const roughDk = this.shared.uRoughDk.value;
@@ -152,6 +160,8 @@ export class GrassField {
     let n = 0;
     // the surface map, read smoothly (as the ground shader reads it), so the long grass ends along the
     // same soft outline as the ground under it, not in half-yard steps
+    const sd = surf.data;
+    const out = [0, 0, 0]; // (one array, filled again for each spot)
     const surfAt = (x, y) => {
       const fx = Math.min(surf.w - 1.001, Math.max(0, (x - surf.x) * surf.S - 0.5));
       const fy = Math.min(surf.h - 1.001, Math.max(0, (y - surf.y) * surf.S - 0.5));
@@ -159,12 +169,12 @@ export class GrassField {
       const py = Math.floor(fy);
       const u = fx - px;
       const v = fy - py;
-      const at = (ix, iy, c) => surf.data[(iy * surf.w + ix) * 4 + c] / 255;
-      const out = [0, 0, 0];
+      const i00 = (py * surf.w + px) * 4;
+      const i01 = i00 + surf.w * 4;
       for (let c = 0; c < 3; c++) {
-        const a = at(px, py, c) + (at(px + 1, py, c) - at(px, py, c)) * u;
-        const b = at(px, py + 1, c) + (at(px + 1, py + 1, c) - at(px, py + 1, c)) * u;
-        out[c] = a + (b - a) * v;
+        const a = sd[i00 + c] + (sd[i00 + 4 + c] - sd[i00 + c]) * u;
+        const b = sd[i01 + c] + (sd[i01 + 4 + c] - sd[i01 + c]) * u;
+        out[c] = (a + (b - a) * v) / 255;
       }
       return out;
     };
@@ -204,18 +214,20 @@ export class GrassField {
         // colour from the painted ground under it, graded like the 3D ground
         const qx = Math.min(pw - 1, Math.max(0, Math.floor((x - paint.ox) * paint.S)));
         const qy = Math.min(ph - 1, Math.max(0, Math.floor((y - paint.oy) * paint.S)));
-        const q = (qy * pw + qx) * 4;
+        const q = (Math.min(sh - 1, Math.max(0, qy - sy)) * sw + Math.min(sw - 1, Math.max(0, qx - sx))) * 4;
         col.setRGB(pix[q] / 255, pix[q + 1] / 255, pix[q + 2] / 255, THREE.SRGBColorSpace);
         const v = 1 - T.vary + rnd() * T.vary * 2;
         // some blades yellower (older, drier), some bluer
         const warm = (rnd() - 0.5) * 2 * T.warm;
         const dk = 1 - roughDk * Math.min(1, Math.max(0, (len - 0.55) / 0.45));
-        const gr = [Math.pow(col.r, grade.w) * grade.x, Math.pow(col.g, grade.w) * grade.y, Math.pow(col.b, grade.w) * grade.z];
-        const lum = 0.2126 * gr[0] + 0.7152 * gr[1] + 0.0722 * gr[2];
+        const gr0 = Math.pow(col.r, grade.w) * grade.x;
+        const gr1 = Math.pow(col.g, grade.w) * grade.y;
+        const gr2 = Math.pow(col.b, grade.w) * grade.z;
+        const lum = 0.2126 * gr0 + 0.7152 * gr1 + 0.0722 * gr2;
         const st = sat.x + (sat.y - sat.x) * Math.min(1, Math.max(0, (len - 0.55) / 0.45));
-        C[n * 3] = (lum + (gr[0] - lum) * st) * v * dk * (1 + warm * 1.6);
-        C[n * 3 + 1] = (lum + (gr[1] - lum) * st) * v * dk * (1 + warm * 0.4);
-        C[n * 3 + 2] = (lum + (gr[2] - lum) * st) * v * dk * (1 - warm * 1.2);
+        C[n * 3] = (lum + (gr0 - lum) * st) * v * dk * (1 + warm * 1.6);
+        C[n * 3 + 1] = (lum + (gr1 - lum) * st) * v * dk * (1 + warm * 0.4);
+        C[n * 3 + 2] = (lum + (gr2 - lum) * st) * v * dk * (1 - warm * 1.2);
         P[n * 3] = x;
         P[n * 3 + 1] = H(x, y) - 0.003;
         P[n * 3 + 2] = y;

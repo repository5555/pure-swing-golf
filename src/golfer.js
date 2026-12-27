@@ -12,6 +12,14 @@ import * as THREE from 'three';
 import { clubHead3D } from './clubart.js';
 
 const YD = 1.0936; // yards per metre
+
+/** Take a club out of the scene, freeing the shaft and grip made for it (the head is kept, to use again). */
+function freeClub(club) {
+  club.removeFromParent();
+  club.traverse((o) => {
+    if (o.userData.own) o.geometry.dispose();
+  });
+}
 const smooth = (t) => t * t * (3 - 2 * t);
 const clamp01 = (t) => Math.max(0, Math.min(1, t));
 
@@ -194,6 +202,7 @@ export class Golfer {
 
   buildArms() {
     if (!this.pivot) return;
+    if (this.wrist) freeClub(this.wrist);
     this.pivot.clear();
     const { skin, shirt } = this.mats;
     if (!this.ballPos) this.fit(null);
@@ -234,7 +243,7 @@ export class Golfer {
   /** The club as a group whose origin is the grip point, in body-space axes. toBall: grip point → ball (m). */
   makeClub(toBall) {
     const club = new THREE.Group();
-    const art = clubHead3D(this.clubDef);
+    const art = clubHead3D(this.clubDef); // (the same head each time for a club: it's only placed anew)
     // head space (x toe, y up, z to target) → body space (z away from the golfer, y up, x to target)
     const M = new THREE.Matrix4().set(0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1);
     const contact = toBall.clone().add(new THREE.Vector3(-0.023, 0, 0)); // the face just behind the ball
@@ -264,12 +273,14 @@ export class Golfer {
     shaft.position.copy(gripEnd).add(hosel).multiplyScalar(0.5);
     shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), shaftDir.clone().negate());
     shaft.castShadow = true;
+    shaft.userData.own = true;
     club.add(shaft);
     // rubber grip
     const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0115, 0.0095, 0.26, 10), new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.8 }));
     grip.position.copy(shaftDir).multiplyScalar(0.13 - GRIP);
     grip.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), shaftDir.clone().negate());
     grip.castShadow = true;
+    grip.userData.own = true;
     club.add(grip);
     // marks where the clubhead meets the ball, for finding impact in the motion capture
     const head = new THREE.Object3D();
@@ -374,7 +385,7 @@ export class Golfer {
     const k = this.putter ? 'putt' : 'drive';
     const K = CLIPS[k];
     m.k = k;
-    if (m.club) m.club.removeFromParent();
+    if (m.club) freeClub(m.club);
     m.holder.position.set(0, 0, 0);
     this.mPose(k, K.addr);
     const local = (o) => {

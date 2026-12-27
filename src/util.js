@@ -27,23 +27,40 @@ export function gauss(rand = Math.random) {
 export function smoothClosedPath(pts) {
   const path = new Path2D();
   const n = pts.length;
+  // its bounding box (each curve stays inside its control points), so a point well away from it can be
+  // ruled out without asking the canvas, which is slow: path.bb = [minX, minY, maxX, maxY]
+  const bb = [Infinity, Infinity, -Infinity, -Infinity];
+  const grow = (x, y) => {
+    if (x < bb[0]) bb[0] = x;
+    if (y < bb[1]) bb[1] = y;
+    if (x > bb[2]) bb[2] = x;
+    if (y > bb[3]) bb[3] = y;
+  };
   path.moveTo(pts[0][0], pts[0][1]);
+  grow(pts[0][0], pts[0][1]);
   for (let i = 0; i < n; i++) {
     const p0 = pts[(i - 1 + n) % n];
     const p1 = pts[i];
     const p2 = pts[(i + 1) % n];
     const p3 = pts[(i + 2) % n];
-    path.bezierCurveTo(
-      p1[0] + (p2[0] - p0[0]) / 6,
-      p1[1] + (p2[1] - p0[1]) / 6,
-      p2[0] - (p3[0] - p1[0]) / 6,
-      p2[1] - (p3[1] - p1[1]) / 6,
-      p2[0],
-      p2[1]
-    );
+    const c1x = p1[0] + (p2[0] - p0[0]) / 6;
+    const c1y = p1[1] + (p2[1] - p0[1]) / 6;
+    const c2x = p2[0] - (p3[0] - p1[0]) / 6;
+    const c2y = p2[1] - (p3[1] - p1[1]) / 6;
+    path.bezierCurveTo(c1x, c1y, c2x, c2y, p2[0], p2[1]);
+    grow(c1x, c1y);
+    grow(c2x, c2y);
+    grow(p2[0], p2[1]);
   }
   path.closePath();
+  path.bb = bb;
   return path;
+}
+
+/** Could (x, y) be inside the path, or within pad of it? (false only when it surely isn't) */
+export function nearBox(path, x, y, pad = 0) {
+  const b = path.bb;
+  return !b || (x >= b[0] - pad && x <= b[2] + pad && y >= b[1] - pad && y <= b[3] + pad);
 }
 
 /** Wobbly ellipse outline (bunkers, ponds, greens). */

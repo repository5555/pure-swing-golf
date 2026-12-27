@@ -15,8 +15,56 @@ import { buildTerrain, WATER_LEVEL, fbm } from './terrain.js';
 import { shotLanding } from './shot.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SKIES } from './skies.js';
-import { loadTreeKit, plantForest, mapTrees } from './trees.js';
+import { loadTreeKit, plantForest, mapTrees, setTreeSun } from './trees.js';
 import { GrassField } from './grass.js';
+
+// Computers get the extras that phones would pay too much for (bloom; sharper water reflections).
+const HIGH_END = !window.matchMedia?.('(pointer: coarse)').matches;
+
+/*
+ * Haze: three.js's distance fog, reworked for every material at once. It thins looking up (the haze lies
+ * low over the land) and turns warm and bright looking toward the sun. fogSunDir and fogGlow are plain
+ * objects, so every material shares the one copy (three copies vectors into each material, not these).
+ */
+const FOG_SUN = { x: 0, y: 1, z: 0 };
+const FOG_GLOW = { x: 0.3, y: 0.22, z: 0.1 };
+THREE.ShaderChunk.fog_pars_vertex = `#ifdef USE_FOG
+  varying float vFogDepth; varying vec3 vFogDir;
+#endif`;
+THREE.ShaderChunk.fog_vertex = `#ifdef USE_FOG
+  vFogDepth = - mvPosition.z;
+  vFogDir = ( vec4( mvPosition.xyz, 0.0 ) * viewMatrix ).xyz;
+#endif`;
+THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG
+  uniform vec3 fogColor; uniform vec3 fogSunDir; uniform vec3 fogGlow;
+  varying float vFogDepth; varying vec3 vFogDir;
+  #ifdef FOG_EXP2
+    uniform float fogDensity;
+  #else
+    uniform float fogNear; uniform float fogFar;
+  #endif
+#endif`;
+THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
+  #ifdef FOG_EXP2
+    float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+  #else
+    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+  #endif
+  vec3 fogD = normalize( vFogDir );
+  fogFactor *= 1.0 - 0.5 * smoothstep( 0.03, 0.35, fogD.y );
+  float fogSunF = pow( max( dot( fogD, fogSunDir ), 0.0 ), 5.0 );
+  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor + fogGlow * fogSunF, fogFactor );
+#endif`;
+for (const k in THREE.ShaderLib) {
+  const u = THREE.ShaderLib[k].uniforms;
+  if (u?.fogColor) Object.assign(u, { fogSunDir: { value: FOG_SUN }, fogGlow: { value: FOG_GLOW } });
+}
+Object.assign(THREE.UniformsLib.fog, { fogSunDir: { value: FOG_SUN }, fogGlow: { value: FOG_GLOW } });
+
+/** The ponds' reflection: one picture of the world mirrored in the water, shared by every pond. */
+const REFL = { uRefl: { value: null }, uReflMat: { value: new THREE.Matrix4() } };
+const BLOOM = { strength: 0.28, threshold: 0.965 }; // (in the finished picture's 0–1 brightness)
+export const GFX_TUNE = { FOG_GLOW, BLOOM, REFL }; // (for tuning live)
 
 const UP = new THREE.Vector3(0, 1, 0);
 const BALL_R = 0.0234; // a real ball: 1.68 in
@@ -300,7 +348,9 @@ function skyDome() {
   });
   const m = new THREE.Mesh(new THREE.SphereGeometry(2000, 32, 16), mat);
   m.frustumCulled = false;
-  m.renderOrder = -10;
+  // Drawn after the land, not before: only where nothing else is (the land hides most of it, and its clouds
+  // aren't cheap). It sits exactly at the far plane, which passes the depth test only where nothing's drawn.
+  m.renderOrder = 10;
   return m;
 }
 
@@ -408,6 +458,7 @@ const SURF = {
   uSurfBox: { value: new THREE.Vector4(0, 0, 1, 1) },
   uFw: { value: new THREE.Vector2(0, 6) }, // fairway stripes: first band edge (z), band width
   uGreen: { value: new THREE.Vector3(0, 0, 0) }, // green stripes: centre (x, z), half their extent
+  uContact: { value: new THREE.Vector3(0, 0, 0) }, // where the golfer stands (x, z) and how dark round their feet
   uShade: { value: null }, // tree shadows on the ground (red: 0 sunlit … 1 full shade), same box as uSurf
 };
 SURF.uSurf.value.needsUpdate = true;
@@ -421,7 +472,7 @@ SURF.uShade.value = NO_SHADE;
  * Overlapping shadows don't get darker (a spot is either in shade or not). Costs one texture read on
  * the ground and nothing per frame.
  */
-function treeShade(plants, box, sun) {
+function treeShade(plants, box, sun, hole) {
   const S = 2; // pixels per yard: shadows are soft, so this is plenty
   const c = document.createElement('canvas');
   c.width = Math.ceil(box.z * S);
@@ -496,6 +547,52 @@ function treeShade(plants, box, sun) {
   const sg = soft.getContext('2d');
   sg.filter = 'blur(0.9px)';
   sg.drawImage(c, 0, 0);
+  // Ambient occlusion in the green channel: where little sky reaches the ground at all, darker whatever
+  // the sun does: tight round each trunk's foot (all of a bush's) and in under the lip of each bunker.
+  const ao = document.createElement('canvas');
+  ao.width = c.width;
+  ao.height = c.height;
+  const ag = ao.getContext('2d');
+  ag.fillStyle = '#000';
+  ag.fillRect(0, 0, ao.width, ao.height);
+  ag.globalCompositeOperation = 'lighten';
+  ag.setTransform(S, 0, 0, S, -box.x * S, -box.y * S);
+  for (const p of plants) {
+    if (p.x < box.x - 5 || p.z < box.y - 5 || p.x > box.x + box.z + 5 || p.z > box.y + box.w + 5) continue;
+    const bush = p.kind === 'bush';
+    const r = bush ? p.width * 0.42 : Math.min(2.4, Math.max(0.9, p.width * 0.16));
+    const gr = ag.createRadialGradient(p.x, p.z, 0, p.x, p.z, r);
+    gr.addColorStop(0, bush ? 'rgb(170,170,170)' : '#fff');
+    gr.addColorStop(0.35, bush ? 'rgb(130,130,130)' : 'rgb(170,170,170)');
+    gr.addColorStop(1, '#000');
+    ag.fillStyle = gr;
+    ag.fillRect(p.x - r, p.z - r, r * 2, r * 2);
+  }
+  for (const bp of hole?.bunkerPaths || []) {
+    ag.save();
+    ag.clip(bp);
+    ag.strokeStyle = 'rgb(150,150,150)';
+    ag.lineWidth = 2.2;
+    ag.stroke(bp);
+    ag.restore();
+  }
+  const aoSoft = document.createElement('canvas');
+  aoSoft.width = c.width;
+  aoSoft.height = c.height;
+  const asg = aoSoft.getContext('2d');
+  asg.filter = 'blur(1.2px)';
+  asg.drawImage(ao, 0, 0);
+  // the two into one picture: red the sun's shade, green the occlusion (each grey tinted to its one
+  // channel, then added; done by the canvas itself, as reading the pixels back stalls for a fifth of a second)
+  sg.globalCompositeOperation = 'multiply';
+  sg.fillStyle = '#f00';
+  sg.fillRect(0, 0, c.width, c.height);
+  asg.globalCompositeOperation = 'multiply';
+  asg.fillStyle = '#0f0';
+  asg.fillRect(0, 0, c.width, c.height);
+  sg.globalCompositeOperation = 'lighter';
+  sg.filter = 'none';
+  sg.drawImage(aoSoft, 0, 0);
   const t = new THREE.CanvasTexture(soft);
   t.flipY = false; // looked up by map position, like the surface map
   t.minFilter = THREE.LinearFilter;
@@ -585,7 +682,7 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
       // (moving vertices, not discarding pixels, keeps the GPU's early depth test working)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;\nif (vWPos.x > uCut.x && vWPos.x < uCut.z && vWPos.z > uCut.y && vWPos.z < uCut.w) transformed.y -= 0.6;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform vec2 uSat;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nuniform sampler2D uLawn;\nuniform sampler2D uLawnN;\nuniform sampler2D uRough;\nuniform sampler2D uRoughN;\nuniform vec4 uPh2;\nuniform vec4 uPh3;\nuniform float uPhDark;\nvarying vec3 vWPos;\nvec2 gPl;\nvec2 gPr;\nvec2 gPl1;\nvec2 gPr1;\nfloat gW0;\nfloat gW1;\nfloat gRoughW;\nfloat gBump;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform vec2 uSat;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nuniform vec3 uContact;\nuniform sampler2D uLawn;\nuniform sampler2D uLawnN;\nuniform sampler2D uRough;\nuniform sampler2D uRoughN;\nuniform vec4 uPh2;\nuniform vec4 uPh3;\nuniform float uPhDark;\nvarying vec3 vWPos;\nvec2 gPl;\nvec2 gPr;\nvec2 gPl1;\nvec2 gPr1;\nfloat gW0;\nfloat gW1;\nfloat gRoughW;\nfloat gBump;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -667,8 +764,10 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
           graded = mix(vec3(dot(graded, vec3(0.2126, 0.7152, 0.0722))), graded, mix(uSat.x, uSat.y, smoothstep(0.55, 1.0, len)));
           diffuseColor.rgb = mix(diffuseColor.rgb, graded, 1.0 - sandW);
           // tree shadows: only the sky lights the grass there, so darker and a little cooler
-          float shade = texture2D(uShade, (vWPos.xz - uSurfBox.xy) / uSurfBox.zw).r;
-          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.36, 0.41, 0.5), shade);
+          vec2 shAo = texture2D(uShade, (vWPos.xz - uSurfBox.xy) / uSurfBox.zw).rg;
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.36, 0.41, 0.5), shAo.r) * (1.0 - 0.55 * shAo.g);
+          // the turf round the golfer's feet gets less sky
+          diffuseColor.rgb *= 1.0 - uContact.z * (1.0 - smoothstep(0.1, 0.75, distance(vWPos.xz, uContact.xy)));
         }`
       )
       .replace(
@@ -705,8 +804,10 @@ function waterMaterial() {
           uTime: { value: 0 },
           uDeep: { value: new THREE.Color('#0b2a33') },
           uShallow: { value: new THREE.Color('#2a5a4c') },
+          uReflOn: { value: 0 },
         },
       ]),
+      ...REFL,
       uTop: { value: SKY_TOP },
       uHorizon: { value: SKY_HORIZON },
       uSun: { value: SUN_DIR },
@@ -714,12 +815,15 @@ function waterMaterial() {
     },
     vertexShader: `
       attribute float depth;
+      uniform mat4 uReflMat;
       varying vec3 vW;
       varying float vDepth;
+      varying vec4 vRefl;
       #include <fog_pars_vertex>
       void main() {
         vec4 w = modelMatrix * vec4(position, 1.0);
         vW = w.xyz;
+        vRefl = uReflMat * w;
         vDepth = depth;
         vec4 mvPosition = viewMatrix * w;
         gl_Position = projectionMatrix * mvPosition;
@@ -727,7 +831,9 @@ function waterMaterial() {
       }`,
     fragmentShader: `
       uniform float uTime; uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uShallow; uniform float uSkyReady;
+      uniform sampler2D uRefl; uniform float uReflOn;
       varying vec3 vW;
+      varying vec4 vRefl;
       ${SKY_LOOKUP}
       varying float vDepth;
       #include <fog_pars_fragment>
@@ -761,8 +867,15 @@ function waterMaterial() {
         float skyShare = uSkyReady > 0.5 ? smoothstep(0.07, 0.3, r.y) : 0.55 + 0.45 * smoothstep(0.0, 0.12, r.y);
         if (uSkyReady > 0.5) trees = vec3(0.045, 0.085, 0.06) * (0.75 + 0.5 * vnoise(p * 0.15 + 3.0));
         sky = mix(trees, sky, skyShare);
+        // the real reflection when there is one: the banks, trees and sky mirrored, broken up by the ripples
+        // (still water is a good mirror even looking fairly steeply down: the body's dark, the reflection bright)
+        if (uReflOn > 0.5) {
+          // (with a little of the sky's blue kept, so a pond mirroring dark woods still reads as water)
+          sky = mix(texture2D(uRefl, vRefl.xy / vRefl.w + n.xz * 0.12).rgb, sky, 0.14);
+          fres = 0.14 + 0.86 * pow(1.0 - max(dot(n, v), 0.0), 3.0);
+        }
         vec3 body = mix(uShallow, uDeep, smoothstep(0.0, 0.7, vDepth));
-        vec3 col = mix(body, sky, clamp(fres, 0.0, 0.85));
+        vec3 col = mix(body, sky, clamp(fres, 0.0, uReflOn > 0.5 ? 0.92 : 0.85));
         col += vec3(1.0, 0.95, 0.85) * pow(max(dot(r, uSun), 0.0), 180.0) * 2.2;
         float shore = 1.0 - smoothstep(0.0, 0.06, vDepth);
         col = mix(col, vec3(0.08, 0.1, 0.06), shore * 0.5);
@@ -787,6 +900,22 @@ export class ShotView {
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer = r;
+    // the water's mirror picture: drawn small (it's broken up by ripples anyway), only while water's in view
+    this.refl = {
+      rt: new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType }),
+      cam: new THREE.PerspectiveCamera(),
+      scale: HIGH_END ? 0.5 : 0.33,
+      frustum: new THREE.Frustum(),
+      m: new THREE.Matrix4(),
+      plane: new THREE.Plane(),
+      v: new THREE.Vector3(),
+      t: new THREE.Vector3(),
+      q: new THREE.Vector4(),
+      clip: new THREE.Vector4(),
+      size: new THREE.Vector2(),
+    };
+    REFL.uRefl.value = this.refl.rt.texture;
+    if (HIGH_END) this.loadBloom();
     // Realistic trees load in the background; until they're ready (or if they can't load) the simple
     // trees stand in, and the hole on screen is replanted as soon as they arrive.
     this.treeKit = null;
@@ -949,6 +1078,7 @@ export class ShotView {
     useSky(hole.sky || 'midday', this.scene.fog);
     this.hole = hole;
     this.noise = noise;
+    const old = this.holeResources();
     this.holeGroup.clear();
 
     this.terrain = buildTerrain(hole);
@@ -980,6 +1110,7 @@ export class ShotView {
     this.patchCut = { value: NO_CUT.value.clone() };
     const gm = new THREE.Mesh(gg, groundMaterial(tex, {}, this.patchCut));
     gm.receiveShadow = true;
+    this.groundMesh = gm;
     this.holeGroup.add(gm);
     this.buildHills(hole, ground);
     this.buildWater(hole);
@@ -989,16 +1120,20 @@ export class ShotView {
     this.patch = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), groundMaterial(null, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
     this.patch.receiveShadow = true;
     this.patch.visible = false;
+    // Draw order, nearest things first, so the GPU skips ground it would only paint over: the grass blades,
+    // then this patch, then the trees, then the coarse ground (whose costly shading under the patch and
+    // behind the trees is then never run). The meshes all sit at the origin, so three.js can't sort them.
+    this.patch.renderOrder = -2;
     this.holeGroup.add(this.patch);
 
     // 3D grass blades round the ball (grown with the patch), from the course map and the painted ground.
     const sc = SURF.uSurf.value.image;
     this.surfData = { data: sc.getContext('2d').getImageData(0, 0, sc.width, sc.height).data, w: sc.width, h: sc.height, x: ground.x, y: ground.y, S: 2 };
-    if (this.grass) {
-      this.grass.mesh.geometry.dispose();
-      this.grass.mesh.material.dispose();
-    }
-    this.grass = new GrassField({ uShade: SURF.uShade, uSurfBox: SURF.uSurfBox, uGrade: PHOTO.uGrade, uRoughDk: PHOTO.uRoughDk, uSat: PHOTO.uSat });
+    // (one field for every hole: a new one would mean building its shader again, a third of a second)
+    this.grass ??= new GrassField({ uShade: SURF.uShade, uSurfBox: SURF.uSurfBox, uContact: SURF.uContact, uGrade: PHOTO.uGrade, uRoughDk: PHOTO.uRoughDk, uSat: PHOTO.uSat });
+    this.grass.mesh.visible = false;
+    this.grass.mesh.geometry.instanceCount = 0;
+    this.grass.mesh.renderOrder = -3;
     this.holeGroup.add(this.grass.mesh);
 
     this.buildTrees(hole);
@@ -1006,6 +1141,36 @@ export class ShotView {
     this.buildFlag(hole);
     this.seatCup();
     this.buildSlope(hole);
+    this.freeOld(old);
+  }
+
+  /** What the hole's meshes hold on the GPU: geometries (and instance buffers) and textures. */
+  holeResources() {
+    const geo = new Set();
+    const tex = new Set();
+    // (not a render target's own picture, such as the water's mirror: freeing that would break it)
+    const addTex = (v) => v?.isTexture && !v.isRenderTargetTexture && tex.add(v);
+    this.holeGroup.traverse((o) => {
+      if (o.geometry) geo.add(o.geometry);
+      if (o.isInstancedMesh) geo.add(o);
+      for (const m of o.material ? [].concat(o.material) : []) {
+        for (const k in m) addTex(m[k]);
+        if (m.uniforms) for (const k in m.uniforms) addTex(m.uniforms[k].value);
+      }
+    });
+    addTex(SURF.uSurf.value);
+    return { geo, tex };
+  }
+
+  /**
+   * Free what the last hole used and this one doesn't (shared pieces, such as the trees' shapes, stay).
+   * Not its materials: they hold no memory of their own, and freeing them would throw away their
+   * compiled shaders, to be built again (a stall of a third of a second or so) on the next hole.
+   */
+  freeOld(old) {
+    const now = this.holeResources();
+    for (const g of old.geo) if (!now.geo.has(g)) g.dispose();
+    for (const t of old.tex) if (!now.tex.has(t)) t.dispose();
   }
 
   /** The land beyond the hole: rolling, wooded hills fading into the haze. */
@@ -1049,6 +1214,7 @@ export class ShotView {
   buildWater(hole) {
     const H = this.hAt;
     this.waterMats = [];
+    this.waterBodies = [];
     (hole.water || []).forEach((wd, wi) => {
       if (wd.line) return this.buildRiver(wd, this.terrain.ponds[wi]);
       const level = (this.terrain.waterLevelAt(wd.cx, wd.cy) ?? WATER_LEVEL) + 0.04;
@@ -1081,6 +1247,7 @@ export class ShotView {
       const m = new THREE.Mesh(geo, mat);
       m.renderOrder = 1;
       this.waterMats.push(mat);
+      this.addWaterBody(m, mat, level);
       this.holeGroup.add(m);
     });
   }
@@ -1128,7 +1295,13 @@ export class ShotView {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 1;
     this.waterMats.push(mat);
+    this.addWaterBody(mesh, mat, level);
     this.holeGroup.add(mesh);
+  }
+
+  addWaterBody(mesh, mat, level) {
+    mesh.geometry.computeBoundingSphere();
+    this.waterBodies.push({ mesh, mat, level, sphere: mesh.geometry.boundingSphere, seen: false });
   }
 
   /** The green's slope as flowing dots (only shown when putting). */
@@ -1206,9 +1379,10 @@ export class ShotView {
     this.forest = plantForest(this.treeKit, this.treeData, this.hAt);
     this.holeGroup.add(this.forest.group);
     if (SURF.uShade.value !== NO_SHADE) SURF.uShade.value.dispose();
-    SURF.uShade.value = treeShade(this.forest.plants, SURF.uSurfBox.value, SUN_DIR);
-    // (once the hole is all built: the overhead map is a photo of it)
-    queueMicrotask(() => this.onForest?.());
+    SURF.uShade.value = treeShade(this.forest.plants, SURF.uSurfBox.value, SUN_DIR, this.hole);
+    // (the overhead map is a photo of it: taken once the hole's first frame is up, so it doesn't hold that back)
+    const hole = this.hole;
+    requestAnimationFrame(() => setTimeout(() => this.hole === hole && this.onForest?.(), 0));
   }
 
   /**
@@ -1242,6 +1416,8 @@ export class ShotView {
     hide(this.forest.group);
     hide(this.grass?.mesh);
     hide(this.slope?.mesh);
+    // (the water's mirror picture is for the game camera: from straight above, the plain water look)
+    for (const b of this.waterBodies || []) b.mat.uniforms.uReflOn.value = 0;
     const flat = mapTrees(this.treeKit, this.forest.plants);
     this.holeGroup.add(flat);
     // the camera: straight down, map up being −z, high enough to clear every hill and tree
@@ -2400,6 +2576,8 @@ export class ShotView {
     // pulled (for a putt), or out of the way of the camera down in the cup
     if (this.stick) this.stick.visible = this.flag.visible = this.ferrule.visible = !cupCam && !G.pinOut;
     this.golfer.root.visible = this.mode !== 'read';
+    // (darker turf round the golfer's feet, in the ground and grass shaders: none while they're away)
+    SURF.uContact.value.set(this.golfer.root.position.x, this.golfer.root.position.z, this.golfer.root.visible ? 0.4 : 0);
     // from inside the ball you don't see the ball
     this.ball.visible = !(this.mode === 'pov' && G.state === 'moving');
     // Landing camera: wide while the ball drops in, then zoom in on it once it's down.
@@ -2454,8 +2632,193 @@ export class ShotView {
   }
 
   render() {
+    FOG_SUN.x = SUN_DIR.x;
+    FOG_SUN.y = SUN_DIR.y;
+    FOG_SUN.z = SUN_DIR.z;
+    setTreeSun(SUN_DIR);
+    this.renderReflection();
     this.renderer.render(this.scene, this.camera);
+    if (this.glow && !this.bloomOff) this.renderBloom();
     this.keepFrameRate();
+  }
+
+  /**
+   * Computers: a soft glow round the brightest things (sun glints on the water, the ball, bright cloud).
+   * Worked out from the finished frame and added over it, so the picture itself is exactly as before:
+   * the frame's copied, its brightest parts kept and blurred small (two sizes, for a soft wide falloff),
+   * then laid back over the top.
+   */
+  loadBloom() {
+    const rt = () => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
+    const quad = (frag, uniforms, extra = {}) =>
+      new THREE.Mesh(
+        new THREE.PlaneGeometry(2, 2),
+        new THREE.ShaderMaterial({
+          uniforms,
+          depthTest: false,
+          depthWrite: false,
+          toneMapped: false,
+          vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+          fragmentShader: 'varying vec2 vUv;\n' + frag,
+          ...extra,
+        })
+      );
+    const B = {
+      frame: null,
+      a: rt(),
+      b: rt(),
+      c: rt(),
+      d: rt(),
+      cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
+      scene: new THREE.Scene(),
+      size: new THREE.Vector2(),
+    };
+    B.bright = quad(
+      `uniform sampler2D tMap; uniform vec2 uPx; uniform float uT;
+      void main() {
+        // (four taps: a quarter-size picture that doesn't miss small glints)
+        vec3 c = texture2D(tMap, vUv + uPx * vec2(-0.5, -0.5)).rgb + texture2D(tMap, vUv + uPx * vec2(0.5, -0.5)).rgb
+          + texture2D(tMap, vUv + uPx * vec2(-0.5, 0.5)).rgb + texture2D(tMap, vUv + uPx * vec2(0.5, 0.5)).rgb;
+        c *= 0.25;
+        float l = max(c.r, max(c.g, c.b));
+        gl_FragColor = vec4(c * smoothstep(uT, uT + 0.12, l), 1.0);
+      }`,
+      { tMap: { value: null }, uPx: { value: new THREE.Vector2() }, uT: { value: BLOOM.threshold } }
+    );
+    B.blur = quad(
+      `uniform sampler2D tMap; uniform vec2 uDir;
+      void main() {
+        vec3 c = texture2D(tMap, vUv).rgb * 0.227;
+        c += (texture2D(tMap, vUv + uDir * 1.385).rgb + texture2D(tMap, vUv - uDir * 1.385).rgb) * 0.316;
+        c += (texture2D(tMap, vUv + uDir * 3.231).rgb + texture2D(tMap, vUv - uDir * 3.231).rgb) * 0.07;
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+      { tMap: { value: null }, uDir: { value: new THREE.Vector2() } }
+    );
+    B.add = quad(
+      `uniform sampler2D tA; uniform sampler2D tB; uniform float uK;
+      void main() { gl_FragColor = vec4((texture2D(tA, vUv).rgb * 0.6 + texture2D(tB, vUv).rgb * 0.9) * uK, 1.0); }`,
+      { tA: { value: null }, tB: { value: null }, uK: { value: BLOOM.strength } },
+      { blending: THREE.AdditiveBlending, transparent: true }
+    );
+    B.scene.add(B.bright);
+    this.glow = B;
+  }
+
+  /** Add the glow over the frame just drawn to the screen. */
+  renderBloom() {
+    const B = this.glow;
+    const r = this.renderer;
+    r.getDrawingBufferSize(B.size);
+    const W = B.size.x;
+    const H = B.size.y;
+    if (!B.frame || B.frame.image.width !== W || B.frame.image.height !== H) {
+      B.frame?.dispose();
+      B.frame = new THREE.FramebufferTexture(W, H);
+      const q = (k) => [Math.max(4, Math.round(W / k)), Math.max(4, Math.round(H / k))];
+      B.a.setSize(...q(4));
+      B.b.setSize(...q(4));
+      B.c.setSize(...q(8));
+      B.d.setSize(...q(8));
+    }
+    r.copyFramebufferToTexture(B.frame);
+    const auto = r.autoClear;
+    r.autoClear = false;
+    const pass = (mesh, target) => {
+      B.scene.children[0] = mesh;
+      r.setRenderTarget(target);
+      r.render(B.scene, B.cam);
+    };
+    B.bright.material.uniforms.tMap.value = B.frame;
+    B.bright.material.uniforms.uPx.value.set(1 / W, 1 / H);
+    B.bright.material.uniforms.uT.value = BLOOM.threshold;
+    pass(B.bright, B.a);
+    const u = B.blur.material.uniforms;
+    const blur = (from, to, dx, dy) => {
+      u.tMap.value = from.texture;
+      u.uDir.value.set(dx / from.width, dy / from.height);
+      pass(B.blur, to);
+    };
+    blur(B.a, B.b, 1, 0);
+    blur(B.b, B.a, 0, 1);
+    // (then a wider, softer one at half that size)
+    blur(B.a, B.c, 1, 0);
+    blur(B.c, B.d, 0, 1);
+    blur(B.d, B.c, 1.6, 0);
+    blur(B.c, B.d, 0, 1.6);
+    const au = B.add.material.uniforms;
+    au.tA.value = B.a.texture;
+    au.tB.value = B.d.texture;
+    au.uK.value = BLOOM.strength;
+    pass(B.add, null);
+    B.scene.children[0] = B.bright;
+    r.autoClear = auto;
+  }
+
+  /**
+   * The world mirrored in the water: drawn from a camera below the surface (as far below as this one is
+   * above), into a small picture the water shader looks up. Only when water is in view and near enough to
+   * matter; ponds at another level from the nearest one keep the plain sky-and-trees guess.
+   */
+  renderReflection() {
+    const bodies = this.waterBodies;
+    const R = this.refl;
+    if (!bodies?.length) return;
+    const cam = this.camera;
+    cam.updateMatrixWorld();
+    R.frustum.setFromProjectionMatrix(R.m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    let best = null;
+    let bd = Infinity;
+    for (const b of bodies) {
+      b.seen = R.frustum.intersectsSphere(b.sphere);
+      if (!b.seen) continue;
+      const d = Math.max(0, cam.position.distanceTo(b.sphere.center) - b.sphere.radius);
+      if (d < bd) {
+        bd = d;
+        best = b;
+      }
+    }
+    const L = best?.level;
+    const on = best && bd < 450 && cam.position.y > L + 0.05;
+    for (const b of bodies) b.mat.uniforms.uReflOn.value = on && b.seen && Math.abs(b.level - L) < 0.35 ? 1 : 0;
+    if (!on) return;
+    const r = this.renderer;
+    r.getDrawingBufferSize(R.size);
+    const w = Math.max(64, Math.round(R.size.x * R.scale));
+    const h = Math.max(64, Math.round(R.size.y * R.scale));
+    if (R.rt.width !== w || R.rt.height !== h) R.rt.setSize(w, h);
+    // the camera mirrored in the water's plane
+    const vc = R.cam;
+    vc.position.set(cam.position.x, 2 * L - cam.position.y, cam.position.z);
+    cam.getWorldDirection(R.t).add(cam.position);
+    R.t.y = 2 * L - R.t.y;
+    vc.up.set(0, 1, 0).applyQuaternion(cam.quaternion);
+    vc.up.y = -vc.up.y;
+    vc.lookAt(R.t);
+    vc.updateMatrixWorld();
+    vc.projectionMatrix.copy(cam.projectionMatrix);
+    REFL.uReflMat.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(vc.projectionMatrix).multiply(vc.matrixWorldInverse);
+    // the near plane tilted to lie on the water, so nothing below the surface gets into the picture
+    R.plane.setFromNormalAndCoplanarPoint(R.v.set(0, 1, 0), R.t.set(0, L, 0)).applyMatrix4(vc.matrixWorldInverse);
+    const c = R.clip.set(R.plane.normal.x, R.plane.normal.y, R.plane.normal.z, R.plane.constant);
+    const P = vc.projectionMatrix.elements;
+    R.q.set((Math.sign(c.x) + P[8]) / P[0], (Math.sign(c.y) + P[9]) / P[5], -1, (1 + P[10]) / P[14]);
+    c.multiplyScalar(2 / c.dot(R.q));
+    P[2] = c.x;
+    P[6] = c.y;
+    P[10] = c.z + 1;
+    P[14] = c.w;
+    // what the water needn't show: itself, the grass blades (too fine to see), decals on the ground
+    const hide = [...bodies.map((b) => b.mesh), this.grass?.mesh, this.slope?.mesh, this.ballShadow, this.ballContact].filter((o) => o?.visible);
+    for (const o of hide) o.visible = false;
+    const prev = r.getRenderTarget();
+    r.shadowMap.autoUpdate = false; // (the sun's shadows were drawn for this frame already)
+    r.setRenderTarget(R.rt);
+    r.clear();
+    r.render(this.scene, vc);
+    r.setRenderTarget(prev);
+    r.shadowMap.autoUpdate = true;
+    for (const o of hide) o.visible = true;
   }
 
   /**
@@ -2485,6 +2848,10 @@ export class ShotView {
     if (Math.abs(next - cur) > 0.01) {
       this.ratioAt = now;
       this.renderer.setPixelRatio(next);
+    } else if (med > 23) {
+      // still too slow at the lowest resolution: drop the bloom, then draw the water's mirror smaller
+      if (this.glow && !this.bloomOff) this.bloomOff = true;
+      else this.refl.scale = Math.max(0.2, this.refl.scale * 0.75);
     }
   }
 

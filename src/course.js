@@ -3,6 +3,7 @@
 import {
   mulberry32,
   smoothClosedPath,
+  nearBox,
   blobPoints,
   fairwayPoints,
   bunkerPoints,
@@ -199,6 +200,7 @@ function build(def, index) {
   const t = def.tee;
   hole.teePath = new Path2D();
   hole.teePath.roundRect(t.x - t.w / 2, t.y - t.h / 2, t.w, t.h, 2.5);
+  hole.teePath.bb = [t.x - t.w / 2, t.y - t.h / 2, t.x + t.w / 2, t.y + t.h / 2];
   hole.length = Math.round(polylineLength(def.centerline));
   const g = def.green;
   const r = Math.max(g.rx, g.ry) + 8;
@@ -208,21 +210,25 @@ function build(def, index) {
   return hole;
 }
 
+// (the most a 3.4 yd stroke reaches past its path: half its width times the canvas's miter limit of 10)
+const FRINGE_PAD = 17;
 export function surfaceAt(hole, x, y) {
   const { w, h } = hole.bounds;
   if (x < 0 || y < 0 || x > w || y > h) return 'ob';
-  for (const p of hole.waterPaths) if (hitCtx.isPointInPath(p, x, y)) return 'water';
-  for (const p of hole.bunkerPaths) if (hitCtx.isPointInPath(p, x, y)) return 'bunker';
-  if (hitCtx.isPointInPath(hole.greenPath, x, y)) return 'green';
+  // (each shape's box is checked first: the same answers, but the physics asks this every step of a roll)
+  const inP = (p) => nearBox(p, x, y) && hitCtx.isPointInPath(p, x, y);
+  for (const p of hole.waterPaths) if (inP(p)) return 'water';
+  for (const p of hole.bunkerPaths) if (inP(p)) return 'bunker';
+  if (inP(hole.greenPath)) return 'green';
   hitCtx.lineWidth = 3.4;
-  if (hitCtx.isPointInStroke(hole.greenPath, x, y)) return 'fringe';
+  if (nearBox(hole.greenPath, x, y, FRINGE_PAD) && hitCtx.isPointInStroke(hole.greenPath, x, y)) return 'fringe';
   for (const t of hole.targets) {
-    if (hitCtx.isPointInPath(t.path, x, y)) return 'green';
-    if (hitCtx.isPointInStroke(t.path, x, y)) return 'fringe';
+    if (inP(t.path)) return 'green';
+    if (nearBox(t.path, x, y, FRINGE_PAD) && hitCtx.isPointInStroke(t.path, x, y)) return 'fringe';
   }
-  if (hitCtx.isPointInPath(hole.teePath, x, y)) return 'tee';
-  for (const p of hole.riverBanks || []) if (hitCtx.isPointInPath(p, x, y)) return 'rough';
-  for (const p of hole.fairwayPaths) if (hitCtx.isPointInPath(p, x, y)) return 'fairway';
+  if (inP(hole.teePath)) return 'tee';
+  for (const p of hole.riverBanks || []) if (inP(p)) return 'rough';
+  for (const p of hole.fairwayPaths) if (inP(p)) return 'fairway';
   return 'rough';
 }
 

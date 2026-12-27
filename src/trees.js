@@ -62,13 +62,33 @@ const BUSHES = pool('bush');
 const ATLAS_COLS = 4;
 const CELL = 512;
 
-const shared = { time: { value: 0 }, wind: { value: new THREE.Vector2(0.2, 0.1) } };
+const shared = { time: { value: 0 }, wind: { value: new THREE.Vector2(0.2, 0.1) }, sun: { value: new THREE.Vector3(0, 1, 0) } };
+
+/** Where the sun is (a unit vector toward it): the leaves glow when it's behind them. */
+export function setTreeSun(dir) {
+  shared.sun.value.copy(dir);
+}
+
+// sunlight through leaves: yellow-green, strongest looking straight toward the sun
+const GLOW = 'vec3(1.25, 1.2, 0.5)';
 
 /** Leaves sway: the whole crown leans gently with the wind, and each leaf card flutters at its tip. */
 function addSway(mat) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = shared.time;
     sh.uniforms.uWind = shared.wind;
+    sh.uniforms.uSunW = shared.sun;
+    // backlit leaves: looking toward the sun, light comes through them (the leaves deep in the crown,
+    // shaded darker by their vertex colour, glow less)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uSunW;').replace(
+      '#include <opaque_fragment>',
+      `{
+        vec3 sunV = normalize((viewMatrix * vec4(uSunW, 0.0)).xyz);
+        float back = pow(max(dot(-normalize(vViewPosition), sunV), 0.0), 3.0);
+        outgoingLight += diffuseColor.rgb * ${GLOW} * back * 1.5;
+      }
+      #include <opaque_fragment>`
+    );
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform vec2 uWind;')
       .replace(
@@ -327,7 +347,7 @@ function farMaterial(atlas) {
       attribute vec4 aCell; // the type's picture in the atlas: u, v, width, height
       attribute vec3 aTint;
       uniform vec3 uRef; uniform float uNear; uniform vec3 uSun; uniform float uTime; uniform vec2 uWind;
-      varying vec2 vUv; varying vec3 vTint; varying float vLight;
+      varying vec2 vUv; varying vec3 vTint; varying float vLight; varying float vGlow;
       #include <fog_pars_vertex>
       void main() {
         vec3 base = instanceMatrix[3].xyz;
@@ -346,6 +366,8 @@ function farMaterial(atlas) {
         // trees between you and the sun are backlit, a little darker; ones with the sun behind you, brighter
         vec2 vd = normalize(-to);
         vLight = 1.0 - 0.18 * dot(vd, normalize(uSun.xz));
+        // (and glow at their edges, as the 3D trees' leaves do)
+        vGlow = pow(max(dot(normalize(w - cameraPosition), normalize(uSun)), 0.0), 3.0);
         vec4 mvPosition = viewMatrix * vec4(w, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         if (distance(base.xz, uRef.xz) < uNear) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // a 3D tree is here
@@ -353,12 +375,12 @@ function farMaterial(atlas) {
       }`,
     fragmentShader: `
       uniform sampler2D uAtlas;
-      varying vec2 vUv; varying vec3 vTint; varying float vLight;
+      varying vec2 vUv; varying vec3 vTint; varying float vLight; varying float vGlow;
       #include <fog_pars_fragment>
       void main() {
         vec4 c = texture2D(uAtlas, vUv);
         if (c.a < 0.35) discard;
-        gl_FragColor = vec4(c.rgb * vTint * vLight, 1.0);
+        gl_FragColor = vec4(c.rgb * vTint * (vLight + ${GLOW} * vGlow * 0.9), 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
@@ -433,6 +455,8 @@ export function plantForest(kit, trees, H) {
     const n = Math.max(1, byType[i].length);
     const limbs = new THREE.InstancedMesh(ty.bg, ty.bark, n);
     const leaves = new THREE.InstancedMesh(ty.lg, ty.leaves, n);
+    // (drawn before the ground, which then isn't shaded where trees stand in front of it)
+    limbs.renderOrder = leaves.renderOrder = -1;
     leaves.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
     for (const im of [limbs, leaves]) {
       im.count = 0;
@@ -449,6 +473,7 @@ export function plantForest(kit, trees, H) {
   const cell = new Float32Array(plants.length * 4);
   const tints = new Float32Array(plants.length * 3);
   const farMesh = new THREE.InstancedMesh(geo, kit.far, Math.max(1, plants.length));
+  farMesh.renderOrder = -1;
   plants.forEach((pl, i) => {
     const ty = types[pl.ti];
     const c = ty.cell;
@@ -463,13 +488,39 @@ export function plantForest(kit, trees, H) {
   geo.setAttribute('aCell', new THREE.InstancedBufferAttribute(cell, 4));
   geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(tints, 3));
   farMesh.count = plants.length;
+  // Each far tree's data as planted, so the pictures can be put in a new order: nearest first, so the GPU
+  // can skip the trees standing behind them in a wood (it rejects hidden pixels before colouring them)
+  const farSrc = { mat: farMesh.instanceMatrix.array.slice(), cell: cell.slice(), tint: tints.slice() };
+  const farOrder = new Uint32Array(plants.length).map((_, i) => i);
+  const farDist = new Float32Array(plants.length);
+  function sortFar(cam) {
+    for (let i = 0; i < plants.length; i++) farDist[i] = (plants[i].x - cam.x) ** 2 + (plants[i].z - cam.z) ** 2;
+    farOrder.sort((a, b) => farDist[a] - farDist[b]);
+    const M = farMesh.instanceMatrix.array;
+    for (let j = 0; j < plants.length; j++) {
+      const i = farOrder[j];
+      M.set(farSrc.mat.subarray(i * 16, i * 16 + 16), j * 16);
+      cell.set(farSrc.cell.subarray(i * 4, i * 4 + 4), j * 4);
+      tints.set(farSrc.tint.subarray(i * 3, i * 3 + 3), j * 3);
+    }
+    farMesh.instanceMatrix.needsUpdate = true;
+    geo.attributes.aCell.needsUpdate = true;
+    geo.attributes.aTint.needsUpdate = true;
+  }
   farMesh.frustumCulled = false;
   farMesh.instanceMatrix.needsUpdate = true;
   group.add(farMesh);
 
   const ref = new THREE.Vector3(1e9, 0, 1e9);
   const refDir = new THREE.Vector2(0, 0);
+  const sortRef = new THREE.Vector3(1e9, 0, 1e9);
   function rebucket(cam, fx, fz) {
+    // (the far pictures re-sorted only once the camera has moved well away: the order changes slowly, and
+    // turning doesn't change it at all)
+    if (Math.hypot(cam.x - sortRef.x, cam.z - sortRef.z) > 25) {
+      sortFar(cam);
+      sortRef.copy(cam);
+    }
     ref.copy(cam);
     refDir.set(fx, fz);
     kit.far.uniforms.uRef.value.copy(cam);
