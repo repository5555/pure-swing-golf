@@ -20,27 +20,29 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./src/audio.js": "./src/audio.js?v=my63x477",
-        "./src/ballart.js": "./src/ballart.js?v=my63x477",
-        "./src/cloth.js": "./src/cloth.js?v=my63x477",
-        "./src/clubart.js": "./src/clubart.js?v=my63x477",
-        "./src/course.js": "./src/course.js?v=my63x477",
-        "./src/effects.js": "./src/effects.js?v=my63x477",
-        "./src/eztree.js": "./src/eztree.js?v=my63x477",
-        "./src/golfer.js": "./src/golfer.js?v=my63x477",
-        "./src/grass.js": "./src/grass.js?v=my63x477",
-        "./src/hud.js": "./src/hud.js?v=my63x477",
-        "./src/main.js": "./src/main.js?v=my63x477",
-        "./src/physics.js": "./src/physics.js?v=my63x477",
-        "./src/render.js": "./src/render.js?v=my63x477",
-        "./src/shot.js": "./src/shot.js?v=my63x477",
-        "./src/skies.js": "./src/skies.js?v=my63x477",
-        "./src/swing.js": "./src/swing.js?v=my63x477",
-        "./src/terrain.js": "./src/terrain.js?v=my63x477",
-        "./src/trees.js": "./src/trees.js?v=my63x477",
-        "./src/tutorial.js": "./src/tutorial.js?v=my63x477",
-        "./src/util.js": "./src/util.js?v=my63x477",
-        "./src/view3d.js": "./src/view3d.js?v=my63x477"
+        "./src/audio.js": "./src/audio.js?v=my6anmun",
+        "./src/ballart.js": "./src/ballart.js?v=my6anmun",
+        "./src/bests.js": "./src/bests.js?v=my6anmun",
+        "./src/cloth.js": "./src/cloth.js?v=my6anmun",
+        "./src/clubart.js": "./src/clubart.js?v=my6anmun",
+        "./src/course.js": "./src/course.js?v=my6anmun",
+        "./src/effects.js": "./src/effects.js?v=my6anmun",
+        "./src/eztree.js": "./src/eztree.js?v=my6anmun",
+        "./src/golfer.js": "./src/golfer.js?v=my6anmun",
+        "./src/grass.js": "./src/grass.js?v=my6anmun",
+        "./src/hud.js": "./src/hud.js?v=my6anmun",
+        "./src/main.js": "./src/main.js?v=my6anmun",
+        "./src/physics.js": "./src/physics.js?v=my6anmun",
+        "./src/render.js": "./src/render.js?v=my6anmun",
+        "./src/shot.js": "./src/shot.js?v=my6anmun",
+        "./src/skies.js": "./src/skies.js?v=my6anmun",
+        "./src/swing.js": "./src/swing.js?v=my6anmun",
+        "./src/terrain.js": "./src/terrain.js?v=my6anmun",
+        "./src/trees.js": "./src/trees.js?v=my6anmun",
+        "./src/tutorial.js": "./src/tutorial.js?v=my6anmun",
+        "./src/util.js": "./src/util.js?v=my6anmun",
+        "./src/view3d.js": "./src/view3d.js?v=my6anmun",
+        "./src/world.js": "./src/world.js?v=my6anmun"
       }
     }
   </script>
@@ -239,6 +241,9 @@
       appearance: none; -webkit-appearance: none; background: rgba(255,255,255,0.06) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f2c14e' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 8px center / 16px no-repeat; }
     #optsMenu select option { background: #14251c; color: #f3ecdb; }
     #optsMenu .opt-group { padding: 8px 10px 10px; border-top: 1px solid var(--line); }
+    #optsMenu .opt-group.hidden { display: none; }
+    #optsMenu > .opt-group:first-child { border-top: none; }
+    #optsMenu .opt-group.hidden + button { border-top: none; }
     #optsMenu .opt-group label { display: block; font: 600 11.5px/1 var(--cond); color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 7px; }
     #optsMenu .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
     #optsMenu .seg.swatches { grid-template-columns: 1fr 1fr 1fr; }
@@ -356,6 +361,10 @@
     #tapBtn { display: flex; align-items: center; justify-content: center; gap: 7px; align-self: flex-start; padding: 10px 16px; font: 700 15px/1 var(--cond); letter-spacing: 0.03em; background: var(--flag); color: var(--ink); border-color: var(--flag); }
     #tapBtn svg { width: 19px; height: 19px; }
     #tapBtn.hidden { display: none; }
+    /* as big as Next Shot: inside two feet it's the likely next move */
+    #repTap { flex: 1; display: flex; align-items: center; justify-content: center; padding: 14px 10px; border-radius: 14px; font: 800 22px/1 var(--cond); letter-spacing: 0.02em; background: #6fcf8a; color: #0d1f14; border: none; }
+    #repTap:hover { background: #86dc9e; }
+    #repTap.hidden { display: none; }
     body.reading #spinCtl, body.reading #club, body.reading #lieToast { visibility: hidden; }
     @media (max-height: 720px) { #topRight { flex-direction: row; align-items: flex-start; } }
     #menuBtn[aria-expanded="true"] { background: var(--flag); border-color: var(--flag); }
@@ -562,6 +571,31 @@
       box-shadow: 0 10px 30px rgba(0,0,0,0.3); transition: transform 0.12s, background 0.12s;
     }
     .menu-play:hover { background: #ffd145; }
+    /* the coastal nine: there, but quieter than the demo */
+    .menu-row .menu-item.menu-wip { border-style: dashed; background: none; opacity: 0.82; }
+    /* your bests */
+    #bests .sheet { max-height: calc(100vh - 32px); overflow-y: auto; }
+    #bests h4 { font: 700 13px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 16px 0 8px; }
+    .b-rounds { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .b-course h3 { font: 700 16px/1.1 var(--cond); margin-bottom: 6px; }
+    .b-course table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .b-course td { padding: 4px 0; border-top: 1px solid rgba(255,255,255,0.07); }
+    .b-course td:first-child { width: 18px; color: var(--muted); }
+    .b-course td:last-child { text-align: right; color: var(--muted); font-size: 12px; }
+    .b-course td small { color: var(--muted); margin-left: 3px; }
+    .b-course td.none { color: var(--muted); font-size: 13px; text-align: left; }
+    .b-recs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .b-rec { padding: 9px 10px; border-radius: 9px; background: rgba(255,255,255,0.05); display: flex; flex-direction: column; gap: 3px; }
+    .b-rec span { font: 600 12px/1 var(--cond); color: var(--muted); }
+    .b-rec b { font: 700 24px/1 var(--cond); }
+    .b-rec b small { font-size: 14px; margin-left: 2px; color: var(--muted); }
+    .b-rec > small { font-size: 11.5px; color: var(--muted); line-height: 1.2; }
+    .b-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; text-align: center; }
+    .b-counts b { display: block; font: 700 22px/1 var(--cond); }
+    .b-counts span { font-size: 11px; color: var(--muted); }
+    .bests-actions { display: flex; gap: 8px; margin-top: 16px; }
+    .bests-actions .primary { flex: 1; margin-top: 0; }
+    #bestsClear { padding: 0 14px; font-size: 13px; color: var(--muted); background: rgba(255,255,255,0.06); border-radius: 10px; }
     .menu-play:active { transform: translateY(1px); }
     .menu-play b { display: block; font: italic 800 26px/1 var(--cond); text-transform: uppercase; letter-spacing: 0.01em; }
     .menu-play small { display: block; font: 600 13px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.66; margin-top: 5px; }
@@ -695,8 +729,10 @@
       <div><b id="windMph">0</b><small>mph</small></div>
     </div>
     <div id="optsMenu" class="card hidden" role="menu" aria-label="Options">
+      <div class="opt-group" id="optHoleGroup"><label for="optHole">Go to Hole</label><select id="optHole"></select></div>
       <button id="optSound" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path class="snd-on" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path class="snd-off" d="m16 9 6 6M22 9l-6 6"/></svg><span>Sound On</span></button>
       <button id="optSummary" role="menuitemcheckbox" aria-checked="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8.5h8M8 12.5h8M8 16.5h5"/></svg><span>Shot Summary: On</span></button>
+      <div class="opt-group"><label for="optTime">Time of Day</label><select id="optTime"></select></div>
       <div class="opt-group"><label for="optCam">Shot Camera</label><select id="optCam"></select></div>
       <div class="opt-group"><label for="optReplayCam">Replay Camera</label><select id="optReplayCam"></select></div>
       <div class="opt-group"><label>Shot Tracer</label><div class="seg swatches" id="optTracer">
@@ -751,7 +787,7 @@
       <div id="repEyebrow" class="eyebrow"></div>
       <div id="repBanner"></div>
       <div class="rep-head"><span id="repShape">Straight</span><span id="repContact" class="pill good">Pure</span><span id="repFlight" class="pill flight"></span></div>
-      <div class="rep-actions"><button id="replayBtn" class="hidden"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>Replay</button><button id="mulligan" class="hidden">↺ Mulligan</button><button id="repNext" class="primary">Next Shot</button></div>
+      <div class="rep-actions"><button id="replayBtn" class="hidden"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>Replay</button><button id="mulligan" class="hidden">↺ Mulligan</button><button id="repTap" class="hidden">Tap In</button><button id="repNext" class="primary">Next Shot</button></div>
       <div id="repOutcome"></div>
       <div id="repVis">
         <figure class="vis"><canvas id="repFace"></canvas><figcaption><span>Impact</span><b id="repFaceTxt"></b></figcaption></figure>
@@ -837,10 +873,14 @@
       </div>
       <nav class="menu-list">
         <button id="resumeBtn" class="menu-item hidden"><span><b>Back to the Game</b></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
-        <button id="startBtn" class="menu-play"><span><b>Play the Course</b><small>Three Holes · Par 12</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
+        <button id="startBtn" class="menu-play"><span><b>Play the Demo</b><small>Three Holes · Par 12</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
         <div class="menu-row">
           <button id="rangeBtn" class="menu-item"><span><b>Driving Range</b><small>Practice Any Club</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
           <button id="tutorialBtn" class="menu-item"><span><b>Tutorial</b><small>Learn the Swing</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
+        </div>
+        <div class="menu-row">
+          <button id="bestsBtn" class="menu-item"><span><b>Your Bests</b><small>Scores &amp; Records</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
+          <button id="coastBtn" class="menu-item menu-wip"><span><b>Coastal Nine</b><small>Work in Progress</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         </div>
       </nav>
     </div>
@@ -868,6 +908,15 @@
     </div>
   </div>
 
+  <div id="bests" class="overlay hidden">
+    <div class="sheet" role="dialog" aria-label="Your bests">
+      <h1>Your Bests</h1>
+      <p class="sub">Kept in this browser on this device.</p>
+      <div id="bestsBody"></div>
+      <div class="bests-actions"><button id="bestsClear">Clear</button><button id="bestsClose" class="primary">Done</button></div>
+    </div>
+  </div>
+
   <div id="holeDone" class="overlay hidden">
     <div class="sheet">
       <h1 id="doneTitle">Par</h1>
@@ -878,6 +927,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=my63x477"></script>
+  <script type="module" src="src/main.js?v=my6anmun"></script>
 </body>
 </html>

@@ -12,8 +12,9 @@ import {
   dist,
   smoothLine,
 } from './util.js';
+import { makeFrame, oceanLocal, watersLocal, worldAt, coastDist, waterNear } from './world.js';
 
-export const HOLES = [
+const ORIGINAL = [
   {
     name: 'The Opener',
     par: 4,
@@ -26,8 +27,8 @@ export const HOLES = [
     centerline: [[95, 400], [96, 330], [100, 260], [112, 190], [130, 125], [142, 72], [149, 46]],
     fairways: [
       {
-        line: [[96, 368], [98, 300], [104, 235], [118, 170], [133, 115], [140, 84]],
-        widths: [12, 17, 19, 18, 16, 12],
+        line: [[96, 368], [99, 300], [106, 235], [119, 170], [133, 115], [140, 84]],
+        widths: [12, 18, 21, 21, 17, 12],
       },
     ],
     green: { cx: 146, cy: 50, rx: 16, ry: 13, rot: 0.3, seed: 11 },
@@ -70,12 +71,12 @@ export const HOLES = [
     pin: { x: 84, y: 43 },
     clear: 31,
     centerline: [
-      [185, 537], [184, 460], [176, 385], [155, 310], [122, 245], [95, 180], [82, 115], [80, 62], [84, 43],
+      [185, 537], [183, 460], [171, 385], [150, 310], [120, 245], [95, 180], [82, 115], [80, 62], [84, 43],
     ],
     fairways: [
       {
-        line: [[184, 502], [180, 430], [168, 352], [143, 286], [113, 226], [92, 166], [83, 112], [81, 79]],
-        widths: [12, 18, 20, 19, 17, 18, 16, 11],
+        line: [[184, 502], [178, 430], [162, 352], [138, 286], [111, 226], [92, 166], [83, 112], [81, 79]],
+        widths: [12, 19, 22, 22, 19, 18, 16, 11],
       },
     ],
     green: { cx: 80, cy: 47, rx: 15, ry: 14, rot: 0.5, seed: 9 },
@@ -98,6 +99,225 @@ export const HOLES = [
     ],
   },
 ];
+
+// ── The nine: each placed on the property (see world.js). The original three keep their local designs and
+//    are set down with a place (the property spot of their tee and the bearing they play); the new six are
+//    drawn straight onto the property: a playing line from tee to pin, and everything else measured along it
+//    (s: yd from the tee, o: yd right (+) or left (−) of the line). ──
+const NINE = [
+  // (its pond goes: the creek crossing in front of the green takes its place)
+  { ...ORIGINAL[0], water: [], place: { at: [742, 772], heading: 66 }, teeHeight: 1.2 },
+  {
+    name: 'Spruce Hollow',
+    par: 4,
+    seed: 61,
+    line: [[1152, 722], [1150, 860], [1166, 990], [1200, 1075], [1232, 1124]],
+    fairways: [{ s: [205, 380], widths: [15, 19, 18, 13] }],
+    green: { rx: 15, ry: 12, rot: 0.25, slope: { x: 0.24, y: 0.22 } },
+    bunkers: [[238, -17, 7, 4, -0.3], [262, 18, 7.5, 4.2, 0.5], [398, -15, 6, 3.8, 1.1], [402, 16, 6.5, 3.6, -0.5], [425, 6, 5, 3, 0.2]],
+    clear: 30,
+    teeHeight: 1.5,
+  },
+  { ...ORIGINAL[1], place: { at: [1246, 1186], heading: 232 }, teeHeight: 3 },
+  {
+    name: 'The Ravine',
+    par: 5,
+    seed: 67,
+    line: [[1122, 1334], [1114, 1470], [1088, 1600], [1048, 1720], [1016, 1810], [1002, 1856]],
+    fairways: [
+      { s: [395, 518], widths: [18, 17, 14] },
+      { s: [200, 330], widths: [16, 20, 19, 15] },
+    ],
+    green: { rx: 15, ry: 13, rot: -0.35, slope: { x: -0.18, y: 0.3 } },
+    bunkers: [[250, 19, 7, 4.2, 0.4], [292, -19, 7.5, 4, -0.2], [430, -16, 6, 3.6, 0.6], [528, 15, 6.5, 3.8, -0.4], [552, -12, 5.5, 3.2, 0.3]],
+    clear: 30,
+    teeHeight: 1.5,
+  },
+  {
+    name: 'Cliff Walk',
+    par: 4,
+    seed: 71,
+    line: [[930, 1850], [820, 1840], [690, 1830], [575, 1822], [502, 1816]],
+    fairways: [{ s: [150, 410], widths: [14, 19, 18, 16, 12] }],
+    green: { rx: 14, ry: 13, rot: 0.2, slope: { x: -0.28, y: 0.14 } },
+    bunkers: [[225, 18, 7, 4, 0.5], [262, -15, 5.5, 3.6, -0.3], [418, -14, 5.5, 3.5, 0.9], [432, 14, 6.5, 3.8, -0.6]],
+    clear: 28,
+    teeHeight: 1.2,
+  },
+  {
+    name: 'The Inlet',
+    par: 3,
+    seed: 73,
+    line: [[458, 1746], [366, 1596]],
+    fairways: [{ s: [128, 156], widths: [9, 13] }],
+    green: { rx: 15, ry: 12, rot: -0.2, slope: { x: 0.22, y: -0.18 } },
+    bunkers: [[160, -15, 6, 3.6, 0.7], [186, 7, 6.5, 3.2, 0.1], [170, 16, 5, 3.4, -0.5]],
+    clear: 34,
+    teeHeight: 2.5,
+  },
+  {
+    name: 'The Lookout',
+    par: 4,
+    seed: 79,
+    line: [[374, 1544], [366, 1420], [370, 1300], [384, 1205], [396, 1146]],
+    fairways: [{ s: [195, 375], widths: [15, 20, 19, 14] }],
+    green: { rx: 15, ry: 12, rot: 0.3, slope: { x: -0.2, y: 0.24 } },
+    bunkers: [[232, 17, 7, 4.2, 0.4], [272, 19, 6, 3.6, -0.3], [388, 16, 6, 3.6, -0.6], [392, -14, 5.5, 3.4, 0.8]],
+    clear: 28,
+    teeHeight: 5,
+  },
+  {
+    name: 'Ridge Climb',
+    par: 4,
+    seed: 83,
+    line: [[442, 1122], [560, 1146], [680, 1200], [770, 1256], [818, 1288]],
+    fairways: [{ s: [190, 390], widths: [16, 20, 18, 13] }],
+    green: { rx: 14, ry: 13, rot: -0.2, slope: { x: 0.16, y: 0.32 } },
+    bunkers: [[236, -18, 7, 4, -0.4], [256, 17, 7, 4.2, 0.3], [330, 16, 6, 3.6, 0.6], [404, -14, 6, 3.6, 0.9], [412, 15, 5.5, 3.4, -0.4]],
+    clear: 30,
+    teeHeight: 1.5,
+  },
+  // (its river and pond come from the property now: the creek that crosses it)
+  { ...ORIGINAL[2], water: [], place: { at: [832, 1330], heading: 4.5 }, teeHeight: 2 },
+];
+
+/**
+ * The property's ground over a hole (and 40 yd round it), a yard a cell, worked out the first time it's
+ * asked for: the terrain, the painted shore and the 3D view all ask the same points many times over.
+ */
+function worldCache(def) {
+  const M = 40;
+  const { w, h } = def.bounds;
+  const W = Math.ceil(w) + M * 2 + 1;
+  const H = Math.ceil(h) + M * 2 + 1;
+  let A = null;
+  const fill = () => {
+    A = { h: new Float32Array(W * H), d: new Float32Array(W * H), cliff: new Float32Array(W * H), beach: new Float32Array(W * H), coastal: new Float32Array(W * H), bank: new Float32Array(W * H) };
+    for (let j = 0; j < H; j++) {
+      for (let i = 0; i < W; i++) {
+        const r = worldAt(...def.frame.toProp(i - M, j - M));
+        const k = j * W + i;
+        A.h[k] = r.h;
+        A.d[k] = r.d;
+        A.cliff[k] = r.cliff;
+        A.beach[k] = r.beach;
+        A.coastal[k] = r.coastal;
+        A.bank[k] = r.bank;
+      }
+    }
+  };
+  return (x, y) => {
+    const i = x + M;
+    const j = y + M;
+    if (Number.isInteger(i) && Number.isInteger(j) && i >= 0 && j >= 0 && i < W && j < H) {
+      if (!A) fill();
+      const k = j * W + i;
+      const d = A.d[k];
+      return { h: A.h[k], d, cliff: A.cliff[k], beach: A.beach[k], coastal: A.coastal[k], bank: A.bank[k], sea: d < 0 };
+    }
+    return worldAt(...def.frame.toProp(x, y));
+  };
+}
+
+/** A hole drawn on the property, turned into its local yards (tee at the bottom, playing up the screen). */
+function localize(def) {
+  if (def.place) {
+    const frame = makeFrame({ at: def.place.at, local: [def.tee.x, def.tee.y], heading: def.place.heading });
+    return { ...def, frame };
+  }
+  const P = def.line;
+  const [tx, ty] = P[0];
+  const [px, py] = P[P.length - 1];
+  const heading = (Math.atan2(px - tx, -(py - ty)) * 180) / Math.PI;
+  // first in yards round the tee (tee at 0,0, pin straight up), then moved so everything sits inside
+  const f0 = makeFrame({ at: [tx, ty], local: [0, 0], heading });
+  const line = P.map(([x, y]) => f0.toLocal(x, y));
+  const segs = [];
+  let tot = 0;
+  for (let i = 0; i < line.length - 1; i++) {
+    const [ax, ay] = line[i];
+    const [bx, by] = line[i + 1];
+    const l = Math.hypot(bx - ax, by - ay);
+    segs.push({ ax, ay, dx: (bx - ax) / l, dy: (by - ay) / l, s0: tot, l });
+    tot += l;
+  }
+  // the point s yd along the line, o yd to its right
+  const at = (sv, o = 0) => {
+    const g = segs.find((q) => sv <= q.s0 + q.l) || segs[segs.length - 1];
+    const t = sv - g.s0;
+    return [g.ax + g.dx * t - g.dy * o, g.ay + g.dy * t + g.dx * o];
+  };
+  const L = tot;
+  const g = def.green;
+  const [gx, gy] = at(L + 3);
+  const pin = at(L - 1, 0);
+  const fairways = def.fairways.map((fw) => {
+    const [a, b] = fw.s;
+    const n = Math.max(2, Math.round((b - a) / 32) + 1);
+    const pts = [];
+    const widths = [];
+    for (let i = 0; i < n; i++) {
+      const sv = a + ((b - a) * i) / (n - 1);
+      pts.push(at(sv));
+      const k = (i / (n - 1)) * (fw.widths.length - 1);
+      const j = Math.min(fw.widths.length - 2, Math.floor(k));
+      widths.push(fw.widths[j] + (fw.widths[j + 1] - fw.widths[j]) * (k - j));
+    }
+    return { line: pts, widths };
+  });
+  const bunkers = def.bunkers.map(([sv, o, rx, ry, rot], i) => {
+    const [cx, cy] = at(sv, o);
+    return { cx, cy, rx, ry, rot, seed: def.seed + 3 + i };
+  });
+  // sample the line every 20 yd for the hole's playing line
+  const centerline = [];
+  for (let sv = 0; sv < L; sv += 20) centerline.push(at(sv));
+  centerline.push([pin[0], pin[1]]);
+  // the hole's ground: the playing line and its features, with room either side
+  const xs = [...centerline.map((p) => p[0]), ...bunkers.map((b) => b.cx), gx];
+  const ys = [...centerline.map((p) => p[1]), ...bunkers.map((b) => b.cy), gy];
+  const side = (def.clear || 30) + 38;
+  const x0 = Math.min(...xs) - side;
+  const x1 = Math.max(...xs) + side;
+  const y0 = Math.min(...ys) - 34;
+  const y1 = Math.max(...ys) + 26;
+  const sh = (p) => [Math.round((p[0] - x0) * 10) / 10, Math.round((p[1] - y0) * 10) / 10];
+  const T = sh([0, 0]);
+  const hole = {
+    name: def.name,
+    par: def.par,
+    seed: def.seed,
+    bounds: { w: Math.round(x1 - x0), h: Math.round(y1 - y0) },
+    tee: { x: T[0], y: T[1], w: 14, h: 9 },
+    teeHeight: def.teeHeight ?? 1.5,
+    pin: { x: sh(pin)[0], y: sh(pin)[1] },
+    clear: def.clear || 30,
+    centerline: centerline.map(sh),
+    fairways: fairways.map((fw) => ({ line: fw.line.map(sh), widths: fw.widths })),
+    green: { cx: sh([gx, gy])[0], cy: sh([gx, gy])[1], rx: g.rx, ry: g.ry, rot: g.rot, seed: def.seed },
+    slope: g.slope,
+    bunkers: bunkers.map((b) => ({ ...b, cx: sh([b.cx, b.cy])[0], cy: sh([b.cx, b.cy])[1] })),
+    water: [],
+  };
+  hole.frame = makeFrame({ at: [tx, ty], local: [T[0], T[1]], heading });
+  return hole;
+}
+
+/**
+ * The courses: the three-hole demo (the original holes, each on its own ground) and the coastal nine
+ * (work in progress, all on the one property). HOLES is whichever is being played.
+ */
+export const COURSES = {
+  demo: { name: '3-Hole Demo', holes: ORIGINAL },
+  coast: { name: 'Coastal Nine', holes: NINE.map(localize) },
+};
+export let HOLES = COURSES.demo.holes;
+let courseKey = 'demo';
+export const currentCourse = () => courseKey;
+export function useCourse(key) {
+  courseKey = key;
+  HOLES = COURSES[key].holes;
+}
 
 /** Practice ground: one wide mown field with target greens every 50 yards. */
 export const RANGE = {
@@ -138,12 +358,30 @@ export const RANGE = {
 const hitCtx = document.createElement('canvas').getContext('2d');
 const cache = new Map();
 
-export const buildHole = (index) => build(HOLES[index], index);
+export const buildHole = (index) => build(HOLES[index], index, courseKey + index);
 export const buildRange = () => build(RANGE, 'range');
 
-function build(def, index) {
-  if (cache.has(index)) return cache.get(index);
+function build(def, index, key = index) {
+  if (cache.has(key)) return cache.get(key);
   const hole = { ...def, index };
+  if (def.frame) {
+    // the property's rivers and creeks that pass this way, and its sea
+    const { w, h } = def.bounds;
+    hole.water = [...def.water, ...watersLocal(def.frame, [0, 0, w, h])];
+    const sea = oceanLocal(def.frame);
+    hole.oceanPath = new Path2D();
+    sea.forEach(([x, y], i) => (i ? hole.oceanPath.lineTo(x, y) : hole.oceanPath.moveTo(x, y)));
+    hole.oceanPath.closePath();
+    hole.oceanPts = sea;
+    // the property spot of a local one, and what the land is like there
+    hole.prop = (x, y) => def.frame.toProp(x, y);
+    hole.world = worldCache(def);
+    hole.coastDist = (x, y) => coastDist(...def.frame.toProp(x, y));
+    // the property's rivers and creeks: the water surface (yd above the sea) and how far from the nearest
+    hole.waterLevel = (x, y) => waterNear(...def.frame.toProp(x, y)).level;
+    hole.waterDist = (x, y) => waterNear(...def.frame.toProp(x, y)).d;
+    hole.length = 0;
+  }
   hole.greenPts = blobPoints({ ...def.green, wobble: 0.08, n: 10 });
   hole.greenPath = smoothClosedPath(hole.greenPts);
   // Fairways with natural, wandering edges; the main one runs on up into the front of the green as an
@@ -168,6 +406,21 @@ function build(def, index) {
       line.push([g.cx - ux * R * 0.6, g.cy - uy * R * 0.6]);
       widths.push(wg);
     }
+    if (hole.coastDist && !keepOffCliffs(line, widths, hole)) {
+      // all of it out over the edge (a par 3 across the water): instead, a bailout beside the green, short
+      // of it, on the side away from the sea
+      const g = def.green;
+      const t = def.tee;
+      const l = Math.hypot(g.cx - t.x, g.cy - t.y) || 1;
+      const ux = (g.cx - t.x) / l;
+      const uy = (g.cy - t.y) / l;
+      const R = Math.max(g.rx, g.ry);
+      const sd = hole.coastDist(g.cx - uy * 30, g.cy + ux * 30) > hole.coastDist(g.cx + uy * 30, g.cy - ux * 30) ? 1 : -1;
+      const side = (k, f) => [g.cx - ux * f - uy * sd * k, g.cy - uy * f + ux * sd * k];
+      line.splice(0, line.length, side(R + 8, R * 0.9), side(R + 9, -R * 0.2));
+      widths.splice(0, widths.length, 8, 9);
+      keepOffCliffs(line, widths, hole);
+    }
     return smoothClosedPath(fairwayPoints(line, widths, def.seed * 13 + i, { wander: def.range ? 0.08 : 0.24 }));
   });
   // Extra target greens (range): each with its own flag.
@@ -175,7 +428,7 @@ function build(def, index) {
   hole.flags = [hole.pin, ...hole.targets.map((t) => t.pin)];
   // Ponds are blobs; a river is a winding band along its line (its ends out in the woods). A river
   // also carries its smooth centre line and half width, and a middle point and reach like a pond's.
-  hole.water = def.water.map((w) => {
+  hole.water = hole.water.map((w) => {
     if (!w.river) return w;
     const line = smoothLine(w.river, 4);
     const hw = Math.max(...w.width) / 2;
@@ -192,7 +445,43 @@ function build(def, index) {
   hitCtx.lineWidth = 6;
   const clearOf = (pts) =>
     pts.every(([x, y]) => !hitCtx.isPointInPath(hole.greenPath, x, y) && !hitCtx.isPointInStroke(hole.greenPath, x, y) && !hole.waterPaths.some((w) => hitCtx.isPointInPath(w, x, y) || hitCtx.isPointInStroke(w, x, y)));
-  hole.bunkerPaths = def.bunkers.map((b) => {
+  // never on the green or its fringe: one that would be is moved off it, away from the green's middle;
+  // and on the property, never out on a cliff top or down its face: moved back inland
+  hitCtx.lineWidth = 5;
+  const onGreen = (pts) => pts.some(([x, y]) => hitCtx.isPointInPath(hole.greenPath, x, y) || hitCtx.isPointInStroke(hole.greenPath, x, y));
+  hole.bunkers = def.bunkers.map((b0) => {
+    const b = { ...b0 };
+    const g = def.green;
+    for (let n = 0; n < 40 && onGreen(bunkerPoints(b, 1.1)); n++) {
+      const d = Math.hypot(b.cx - g.cx, b.cy - g.cy) || 1;
+      b.cx += ((b.cx - g.cx) / d) * 1;
+      b.cy += ((b.cy - g.cy) / d) * 1;
+    }
+    if (hole.coastDist) {
+      // inland until it's well back from the edge, and off the green (each move may undo the other, so
+      // round again); if there's no such spot, no bunker
+      const room = Math.max(b.rx, b.ry) * 1.5 + 14;
+      const nearEdge = () => hole.coastDist(b.cx, b.cy) < room || hole.world(b.cx, b.cy).cliff > 0.01;
+      for (let n = 0; n < 120 && (nearEdge() || onGreen(bunkerPoints(b, 1.1))); n++) {
+        if (onGreen(bunkerPoints(b, 1.1))) {
+          const d = Math.hypot(b.cx - g.cx, b.cy - g.cy) || 1;
+          b.cx += ((b.cx - g.cx) / d) * 1;
+          b.cy += ((b.cy - g.cy) / d) * 1;
+        } else {
+          const e = 2;
+          const gx = hole.coastDist(b.cx + e, b.cy) - hole.coastDist(b.cx - e, b.cy);
+          const gy = hole.coastDist(b.cx, b.cy + e) - hole.coastDist(b.cx, b.cy - e);
+          const l = Math.hypot(gx, gy) || 1;
+          b.cx += (gx / l) * 1.5;
+          b.cy += (gy / l) * 1.5;
+        }
+      }
+      if (nearEdge() || onGreen(bunkerPoints(b, 1.1))) return null;
+    }
+    return b;
+  }).filter(Boolean);
+  hitCtx.lineWidth = 6;
+  hole.bunkerPaths = hole.bunkers.map((b) => {
     let k = 1.4;
     while (k > 0.8 && !clearOf(bunkerPoints(b, k))) k -= 0.05;
     return smoothClosedPath(bunkerPoints(b, k));
@@ -206,14 +495,69 @@ function build(def, index) {
   const r = Math.max(g.rx, g.ry) + 8;
   hole.greenBox = { x: g.cx - r, y: g.cy - r, w: r * 2, h: r * 2 };
   hole.trees = generateTrees(hole);
-  cache.set(index, hole);
+  cache.set(key, hole);
   return hole;
+}
+
+/**
+ * On the property, a fairway stays well back from the cliffs and the sea: where an edge would come within
+ * 16 yd of the shore it's narrowed (to no less than 7 yd either side), then moved inland.
+ */
+function keepOffCliffs(line, widths, hole) {
+  const bad = (x, y) => hole.coastDist(x, y) < 16 || hole.world(x, y).cliff > 0.01;
+  // (every few yards along it, not just at its corners)
+  for (let i = 0; i < line.length - 1; i++) {
+    const l = dist(line[i][0], line[i][1], line[i + 1][0], line[i + 1][1]);
+    if (l > 7) {
+      line.splice(i + 1, 0, [(line[i][0] + line[i + 1][0]) / 2, (line[i][1] + line[i + 1][1]) / 2]);
+      widths.splice(i + 1, 0, (widths[i] + widths[i + 1]) / 2);
+      i--;
+    }
+  }
+  // where the middle itself is too near the edge, that part of the fairway goes (it's rough there)
+  const keep = line.map(([x, y], i) => !bad(x, y) && hole.coastDist(x, y) > widths[i] * 0.6 + 16);
+  let best = [0, -1];
+  for (let i = 0, st = -1; i <= line.length; i++) {
+    if (i < line.length && keep[i]) {
+      if (st < 0) st = i;
+    } else if (st >= 0) {
+      if (i - st > best[1] - best[0] + 1) best = [st, i - 1];
+      st = -1;
+    }
+  }
+  if (best[1] - best[0] < 1) return false;
+  line.splice(best[1] + 1);
+  widths.splice(best[1] + 1);
+  line.splice(0, best[0]);
+  widths.splice(0, best[0]);
+  // and where an edge would reach it, narrower (to no less than 7 yd either side), then a little inland
+  for (let i = 0; i < line.length; i++) {
+    const a = line[Math.max(0, i - 1)];
+    const b = line[Math.min(line.length - 1, i + 1)];
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const nx = -(b[1] - a[1]) / l;
+    const ny = (b[0] - a[0]) / l;
+    for (const sd of [-1, 1]) {
+      for (let n = 0; n < 24; n++) {
+        const w = widths[i] * 1.35 + 4;
+        if (!bad(line[i][0] + sd * nx * w, line[i][1] + sd * ny * w)) break;
+        if (widths[i] > 7) widths[i] -= 1;
+        else if (n < 18) {
+          line[i][0] -= sd * nx * 0.5;
+          line[i][1] -= sd * ny * 0.5;
+        }
+      }
+    }
+  }
+  return true;
 }
 
 // (the most a 3.4 yd stroke reaches past its path: half its width times the canvas's miter limit of 10)
 const FRINGE_PAD = 17;
 export function surfaceAt(hole, x, y) {
   const { w, h } = hole.bounds;
+  // (the sea is a hazard wherever it is, in bounds or out)
+  if (hole.oceanPath && hole.coastDist(x, y) < 8 && hitCtx.isPointInPath(hole.oceanPath, x, y)) return 'water';
   if (x < 0 || y < 0 || x > w || y > h) return 'ob';
   // (each shape's box is checked first: the same answers, but the physics asks this every step of a roll)
   const inP = (p) => nearBox(p, x, y) && hitCtx.isPointInPath(p, x, y);
@@ -307,7 +651,18 @@ function generateTrees(hole) {
     return true;
   };
 
+  // (on the property: not in the sea, on a cliff or a beach; few, and low, on the windswept bluffs; and
+  // nearly all firs, spruces and pines, with alders and maples along the water)
+  const shore = (x, y) => (hole.world ? hole.world(x, y) : null);
   const add = (x, y, r) => {
+    const W = shore(x, y);
+    if (W) {
+      if (W.sea || W.cliff > 0.05 || W.beach > 0.2 || W.d < 14) return;
+      if (rnd() < W.coastal * 0.55 + (W.d < 30 ? 0.3 : 0)) return;
+      const low = 1 - 0.5 * W.coastal;
+      trees.push({ x, y, r: r * (1 - 0.15 * W.coastal), h: (r * 2.3 + 4 + rnd() * 5) * low, v: Math.floor(rnd() * 8), rot: rnd() * Math.PI * 2, pine: rnd() < (W.bank > 0.3 ? 0.45 : 0.88) });
+      return;
+    }
     trees.push({ x, y, r, h: r * 2.3 + 4 + rnd() * 5, v: Math.floor(rnd() * 8), rot: rnd() * Math.PI * 2 });
   };
 
@@ -328,10 +683,49 @@ function generateTrees(hole) {
     const x = 4 + rnd() * (w - 8);
     const y = 4 + rnd() * (h - 8);
     const d = distToPolyline(x, y, hole.centerline);
-    const density = Math.min(1, Math.max(0.08, (d - hole.clear) / 45));
-    if (rnd() > density * 0.55) continue;
+    const density = Math.min(1, Math.max(0.12, (d - hole.clear) / 32));
+    if (rnd() > density * 0.68) continue;
     const r = 3.8 + rnd() * 4.2;
     if (fits(x, y, r, true)) add(x, y, r);
+  }
+  // Stands that frame the hole: clumps of three to seven trees just beyond the rough, every 30–55 yd down
+  // each side (now one side, now the other, now both), so the fairway is lined, not set in an empty field.
+  if (!hole.range) {
+    const line = hole.centerline;
+    const segs = [];
+    let L = 0;
+    for (let i = 1; i < line.length; i++) {
+      const l = dist(line[i - 1][0], line[i - 1][1], line[i][0], line[i][1]);
+      segs.push([line[i - 1], line[i], L, l]);
+      L += l;
+    }
+    const at = (s0) => {
+      const sg = segs.find((q) => s0 <= q[2] + q[3]) || segs[segs.length - 1];
+      const t = Math.min(1, (s0 - sg[2]) / (sg[3] || 1));
+      const [a, b] = sg;
+      const ux = (b[0] - a[0]) / (sg[3] || 1);
+      const uy = (b[1] - a[1]) / (sg[3] || 1);
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, -uy, ux];
+    };
+    for (let s0 = 30 + rnd() * 20; s0 < L - 25; s0 += 30 + rnd() * 25) {
+      for (const side of [-1, 1]) {
+        if (rnd() < 0.3) continue;
+        const [px, py, nx, ny] = at(s0);
+        const d0 = hole.clear + 4 + rnd() * 12;
+        const cx = px + nx * side * d0;
+        const cy = py + ny * side * d0;
+        const n = 3 + Math.floor(rnd() * 5);
+        for (let k = 0; k < n * 2 && k < 14; k++) {
+          const a = rnd() * Math.PI * 2;
+          const rr = 2 + rnd() * 9;
+          const x = cx + Math.cos(a) * rr + nx * side * rnd() * 4;
+          const y = cy + Math.sin(a) * rr + ny * side * rnd() * 4;
+          const r = 3.2 + rnd() * 3.6;
+          if (x < 2 || y < 2 || x > w - 2 || y > h - 2) continue;
+          if (fits(x, y, r, true)) add(x, y, r);
+        }
+      }
+    }
   }
   trees.sort((a, b) => a.y - b.y);
   return trees;

@@ -1,11 +1,12 @@
-import { HOLES, buildHole, buildRange, surfaceAt, lieAt, LIE_NAMES } from './course.js';
+import { HOLES, buildHole, buildRange, surfaceAt, lieAt, LIE_NAMES, useCourse, currentCourse } from './course.js';
+import { offerRecord, holeDone as bestHole, roundDone, bestsHTML, clearBests } from './bests.js';
 import { Renderer } from './render.js';
 import { SwingPad, shapeName, setDifficulty, TUNING } from './swing.js';
 import { CLUBS, flightName, createShot, advance, shotLanding, prepareClubs, expectedCarry, powerToCarry, powerToPutt, PUTT_MAX, elevationLoss } from './shot.js';
 import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { clamp, lerp, dist, fwd, right, headingTo, rad } from './util.js';
-import { ShotView, CUP_DEPTH, CUP_R } from './view3d.js';
+import { ShotView, CUP_DEPTH, CUP_R, TIMES } from './view3d.js';
 import { buildTerrain } from './terrain.js';
 import { PHYS, SURF, GRAV, YD } from './physics.js';
 import { Tutorial } from './tutorial.js';
@@ -111,6 +112,16 @@ pad.ticks = () =>
 // ───────────────────────────── Flow ─────────────────────────────
 
 /** Shared set-up for a hole or the range. */
+/** While the scorecard is up, lay out the next hole's ground (the slow part of starting it). */
+function prefetchHole(i) {
+  if (i >= HOLES.length) return;
+  setTimeout(() => {
+    const h = buildHole(i);
+    h.world?.(0, 0);
+    buildTerrain(h);
+  }, 700);
+}
+
 function loadHole(hole, maxWind) {
   G.hole = hole;
   G.after = null;
@@ -281,7 +292,7 @@ function takeShot(r) {
   shotView.impactFx({ x: G.ball.x, y: G.ball.y, aim: G.aim, lie: G.lie, club: G.club, label: r.contactLabel, path: r.path, power: r.power });
   if (G.shot.phase === 'flight') sfx.flight(G.shot.launch.ballMph, G.shot.T);
   if (G.mode === 'range' && G.quickFire && !G.club.putter) return quickShot(r);
-  G.shotStart = { x: G.ball.x, y: G.ball.y, aim: G.aim };
+  G.shotStart = { x: G.ball.x, y: G.ball.y, aim: G.aim, lie: G.lie };
   G.carry = null;
   G.state = 'moving';
   G.overview = false;
@@ -444,6 +455,7 @@ function onShotEvent(ev, now) {
       const name = hud.scoreName(G.strokes, G.hole.par);
       if (G.strokes <= G.hole.par - 1) setTimeout(sfx.chime, 250);
       hud.toast(name, G.strokes < G.hole.par ? 'good' : '', 2200);
+      noteRecords(true);
       hud.setMulligan(false);
       hud.showResult({
         banner: `In the Hole! · ${name}`,
@@ -454,7 +466,17 @@ function onShotEvent(ev, now) {
       G.after = () => {
         G.scores[G.holeIdx] = G.strokes;
         G.state = 'done';
+        bestHole(G.strokes, G.hole.par);
+        // a whole round played: onto your best rounds, if it's good enough
+        if (G.holeIdx === HOLES.length - 1 && HOLES.every((_, i) => G.scores[i] != null)) {
+          const score = G.scores.reduce((a, b) => a + b, 0);
+          const par = HOLES.reduce((a, h) => a + h.par, 0);
+          const place = roundDone(currentCourse(), score, par);
+          if (place === 1) setTimeout(() => hud.toast('New Best Round!', 'good', 3000), 600);
+          else if (place) setTimeout(() => hud.toast(`Your #${place} best round`, 'good', 2600), 600);
+        }
         hud.showHoleDone({ hole: G.hole, strokes: G.strokes, scores: G.scores, holes: HOLES, last: G.holeIdx === HOLES.length - 1 });
+        prefetchHole(G.holeIdx + 1);
       };
       break;
     }
@@ -465,6 +487,7 @@ function onShotEvent(ev, now) {
         rangeResult({});
         break;
       }
+      noteRecords(false);
       const toPin = distToPin();
       const onGreen = surf === 'green' || surf === 'fringe';
       hud.showResult({
@@ -477,6 +500,8 @@ function onShotEvent(ev, now) {
       G.state = 'settle';
       G.timer = 0.9;
       G.after = prepareShot;
+      // stopped inside two feet: tap it in straight from the card
+      $('repTap').classList.toggle('hidden', !(G.lie === 'green' && toPin < TAP_IN));
       break;
     }
   }
@@ -865,6 +890,16 @@ G.ballCam = pref('pureSwing.ballCam', 'variety', (v) => v in CAMS);
 G.replayCam = pref('pureSwing.replayCam', 'variety', (v) => v in CAMS);
 G.tracer = pref('pureSwing.tracer', 'yellow', (v) => v in TRACERS);
 G.quick = pref('pureSwing.quickNext', '0', (v) => v === '1') === '1';
+G.timeOfDay = pref('pureSwing.timeOfDay', 'midday', (v) => v in TIMES);
+$('optTime').innerHTML = Object.entries(TIMES)
+  .map(([k, v]) => `<option value="${k}">${v.label}</option>`)
+  .join('');
+shotView.setTime(G.timeOfDay);
+$('optTime').addEventListener('change', (e) => {
+  G.timeOfDay = e.target.value;
+  savePref('pureSwing.timeOfDay', G.timeOfDay);
+  shotView.setTime(G.timeOfDay);
+});
 for (const id of ['optCam', 'optReplayCam']) {
   $(id).innerHTML = Object.entries(CAMS)
     .map(([k, v]) => `<option value="${k}">${v}</option>`)
@@ -873,6 +908,7 @@ for (const id of ['optCam', 'optReplayCam']) {
 function applyPrefs() {
   $('optCam').value = G.ballCam;
   $('optReplayCam').value = G.replayCam;
+  $('optTime').value = G.timeOfDay;
   for (const b of $('optTracer').children) b.setAttribute('aria-pressed', String(b.dataset.v === G.tracer));
   shotView.setTracerColor(TRACERS[G.tracer]);
   renderer.trailColor = TRACERS[G.tracer];
@@ -939,6 +975,17 @@ function tapIn() {
   });
 }
 $('tapBtn').addEventListener('click', tapIn);
+// …and from the shot card: close it, line up, and knock it in
+$('repTap').addEventListener('click', () => {
+  $('repTap').classList.add('hidden');
+  hud.hideReport();
+  if (G.state === 'settle' && G.after) {
+    const fn = G.after;
+    G.after = null;
+    fn();
+  }
+  tapIn();
+});
 $('pad').addEventListener('pointerdown', () => setReading(false));
 /** Buttons that come and go: read the green (lining up a putt), replay (until the next swing). */
 function updateButtons() {
@@ -954,10 +1001,10 @@ function updateButtons() {
   $('reaimBtn').classList.toggle('hidden', !(G.state === 'aim' && !G.replay && !G.reading && turned));
   // the hole preview: only before the hole's first shot
   const preview = G.state === 'aim' && G.mode === 'course' && G.strokes === 0 && !G.replay && !G.reading && !G.flyby;
-  if (preview && G.hole && $('flyBtn').dataset.hole !== String(G.hole.index)) {
+  if (preview && G.hole && $('flyBtn').dataset.hole !== G.hole.index + G.hole.name) {
     const h = G.hole;
     const secs = Math.round(6 + h.length / 50);
-    $('flyBtn').dataset.hole = String(h.index);
+    $('flyBtn').dataset.hole = h.index + h.name;
     $('flyBtnHole').textContent = `Hole ${h.index + 1} · Par ${h.par}`;
     $('flyBtnTime').textContent = `0:${String(secs).padStart(2, '0')}`;
   }
@@ -1121,6 +1168,32 @@ $('optTracer').addEventListener('click', (e) => {
 applyPrefs();
 
 /** Distance tiles for the result card. */
+/** Your bests: a shot that's come to rest (or gone in) may be one. A new best gets a word. */
+function noteRecords(holed) {
+  if (G.mode === 'range' || G.replay || !G.shotStart || !G.hole) return;
+  const s = G.shotStart;
+  const p = G.hole.pin;
+  const info = { club: G.club.name, hole: G.hole.name, course: currentCourse() };
+  const news = [];
+  const offer = (kind, v, label) => {
+    if (offerRecord(kind, v, info) === 'new') news.push(label);
+  };
+  if (G.shot?.putt) {
+    const ft = dist(s.x, s.y, p.x, p.y) * 3;
+    if (holed && ft >= 3) offer('putt', ft, `Longest Putt Made · ${Math.round(ft)} ft`);
+  } else {
+    const total = dist(s.x, s.y, G.ball.x, G.ball.y);
+    if (s.lie === 'tee' && G.hole.par >= 4) offer('drive', total, `Longest Drive · ${Math.round(total)} y`);
+    if (G.carry != null) offer('carry', G.carry, `Longest Carry · ${Math.round(G.carry)} y`);
+    // (an approach from 100 yd or more that finishes on the green)
+    if (dist(s.x, s.y, p.x, p.y) >= 100 && (holed || G.lie === 'green')) {
+      const ft = holed ? 0 : dist(G.ball.x, G.ball.y, p.x, p.y) * 3;
+      offer('approach', ft, holed ? 'Closest Approach · Holed!' : `Closest Approach · ${ft < 10 ? ft.toFixed(1) : Math.round(ft)} ft`);
+    }
+  }
+  if (news.length) setTimeout(() => hud.toast(`New Best! ${news[0]}`, 'good', 2800), 1100);
+}
+
 function shotOutcome() {
   const total = dist(G.shotStart.x, G.shotStart.y, G.ball.x, G.ball.y);
   if (G.shot?.putt) return [['Rolled', Math.round(total * 3), 'ft']];
@@ -1249,7 +1322,7 @@ function greenRead() {
     if (surf === 'green') {
       const g = T.greenGrad(x, y);
       const m = Math.hypot(g.x, g.y);
-      help = -GK * (g.x * ux + g.y * uy) * (m > 0.08 ? 0.08 / m : 1);
+      help = -GK * (g.x * ux + g.y * uy) * (m > 0.05 ? 0.05 / m : 1);
     } else {
       const g = T.groundGrad(x, y);
       const m = Math.hypot(g.x, g.y);
@@ -1321,8 +1394,11 @@ function autoAim() {
       line.forEach((p, i) => {
         if (dist(p[0], p[1], ball.x, ball.y) < dist(line[closest][0], line[closest][1], ball.x, ball.y)) closest = i;
       });
+      // at the point on the line where the ball should finish (carry and some roll), so a straight shot
+      // stays on the fairway round a bend instead of running through it
+      const reach = Math.min(d - 8, carry + G.club.roll * 0.6);
       for (let i = closest; i < line.length; i++) {
-        if (dist(line[i][0], line[i][1], ball.x, ball.y) >= carry) {
+        if (dist(line[i][0], line[i][1], ball.x, ball.y) >= reach) {
           [tx, ty] = line[i];
           break;
         }
@@ -1898,6 +1974,26 @@ hud.setSpin(0);
 
 $('startBtn').addEventListener('click', () => {
   sfx.initAudio();
+  useCourse('demo');
+  G.scores = [];
+  startHole(0);
+});
+// your bests (this browser only)
+function showBests() {
+  $('bestsBody').innerHTML = bestsHTML();
+  $('bests').classList.remove('hidden');
+}
+$('bestsBtn').addEventListener('click', showBests);
+$('bestsClose').addEventListener('click', () => $('bests').classList.add('hidden'));
+$('bestsClear').addEventListener('click', () => {
+  if (!confirm('Clear all your bests in this browser?')) return;
+  clearBests();
+  showBests();
+});
+// the coastal nine: a work in progress, played the same way
+$('coastBtn').addEventListener('click', () => {
+  sfx.initAudio();
+  useCourse('coast');
   G.scores = [];
   startHole(0);
 });
@@ -1924,9 +2020,27 @@ $('rangeBtn').addEventListener('click', () => {
   startRange();
 });
 // Menu: back to the title screen to switch between the course and the range.
+// Go to Hole: jump straight to any hole of the course being played (to try a hole without playing the
+// ones before it). A round with holes skipped isn't counted among your best rounds.
+function fillHolePicker() {
+  const on = G.mode === 'course' && G.state !== 'title';
+  $('optHoleGroup').classList.toggle('hidden', !on);
+  if (!on) return;
+  $('optHole').innerHTML = HOLES.map((h, i) => `<option value="${i}">${i + 1} · ${h.name} · Par ${h.par}</option>`).join('');
+  $('optHole').value = String(G.holeIdx);
+}
+$('optHole').addEventListener('change', (e) => {
+  const i = +e.target.value;
+  setOptsMenu(false);
+  if (i === G.holeIdx && G.strokes === 0) return;
+  sfx.initAudio();
+  if (G.replay) endReplay();
+  startHole(i);
+});
 const setOptsMenu = (open) => {
   $('optsMenu').classList.toggle('hidden', !open);
   if (open) {
+    fillHolePicker();
     // beside the burger when the buttons stack, below it when they sit in a row
     const b = $('menuBtn');
     const row = getComputedStyle($('topRight')).flexDirection === 'row';
@@ -1955,7 +2069,7 @@ const goFullscreen = () => {
 // Full screen goes when the phone's Back is pressed: a button brings it back, and so does the
 // next tap on Next Shot or Next Hole.
 const fsOK = () => !!(document.fullscreenEnabled && document.documentElement.requestFullscreen) && matchMedia('(pointer: coarse)').matches;
-for (const id of ['startBtn', 'rangeBtn', 'resumeBtn', 'repNext', 'doneNext', 'fsBtn']) $(id).addEventListener('click', goFullscreen);
+for (const id of ['startBtn', 'coastBtn', 'rangeBtn', 'resumeBtn', 'repNext', 'doneNext', 'fsBtn']) $(id).addEventListener('click', goFullscreen);
 const syncFs = () => $('fsBtn').classList.toggle('hidden', !fsOK() || !!document.fullscreenElement);
 document.addEventListener('fullscreenchange', () => {
   syncFs();

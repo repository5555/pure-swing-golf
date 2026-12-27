@@ -8,13 +8,14 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Golfer } from './golfer.js';
 import { Effects } from './effects.js';
-import { paintGround } from './render.js';
+import { paintGround, coastLayers } from './render.js';
+import { CLUBHOUSE, STACKS, skylineAt } from './world.js';
 import { mulberry32, distToPolyline } from './util.js';
 import { dimpleBumpCanvas } from './ballart.js';
 import { FlagCloth, addTranslucency } from './cloth.js';
 
 const FLAG_SUN = { value: new THREE.Vector3(0, 1, 0) }; // the sun's direction as the camera sees it
-import { buildTerrain, WATER_LEVEL, fbm } from './terrain.js';
+import { buildTerrain, WATER_LEVEL, fbm, worldGround } from './terrain.js';
 import { shotLanding } from './shot.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SKIES } from './skies.js';
@@ -187,7 +188,7 @@ const slopeDotMat = new THREE.ShaderMaterial({
       vC = color;
       vF = fade;
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
-      gl_PointSize = clamp(uSize * uScale / -mv.z, 2.5, 26.0);
+      gl_PointSize = clamp(uSize * uScale / -mv.z, 2.0, 13.0);
       gl_Position = projectionMatrix * mv;
     }`,
   fragmentShader: `
@@ -213,9 +214,19 @@ function flagTexture(num, cloth = '#f3c531', ink = '#1d2a4a') {
   const g = c.getContext('2d');
   g.fillStyle = cloth;
   g.fillRect(0, 0, 256, 170);
-  for (let y = 0; y < 170; y += 2) {
-    g.fillStyle = y % 4 ? 'rgba(255,255,255,0.05)' : 'rgba(120,80,0,0.05)';
-    g.fillRect(0, y, 256, 1);
+  // nylon flag cloth: a fine plain weave (the threads catching a little light, the gaps a little dark)
+  // and faint fading and creasing
+  g.globalAlpha = 0.5;
+  g.drawImage(weaveCanvas(), 0, 0);
+  g.globalAlpha = 1;
+  for (let i = 0; i < 9; i++) {
+    const y = 10 + i * 18 + Math.sin(i * 2.3) * 5;
+    const gr = g.createLinearGradient(0, y - 6, 0, y + 6);
+    gr.addColorStop(0, 'rgba(0,0,0,0)');
+    gr.addColorStop(0.5, i % 2 ? 'rgba(255,255,255,0.05)' : 'rgba(90,60,0,0.06)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, y - 6, 256, 12);
   }
   g.fillStyle = 'rgba(150,100,0,0.35)'; // the sleeve against the pole and the hem
   g.fillRect(0, 0, 14, 170);
@@ -233,6 +244,39 @@ function flagTexture(num, cloth = '#f3c531', ink = '#1d2a4a') {
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
+}
+
+/** A plain weave, grey: over-under threads, each lit along its length (for the flag's colour and bumps). */
+let WEAVE = null;
+function weaveCanvas() {
+  if (WEAVE) return WEAVE;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 170;
+  const g = c.getContext('2d');
+  const im = g.createImageData(256, 170);
+  for (let y = 0; y < 170; y++) {
+    for (let x = 0; x < 256; x++) {
+      const over = ((x >> 1) + (y >> 1)) & 1;
+      const along = over ? (y % 2) : (x % 2);
+      let v = 150 + (along ? 40 : -10) + (over ? 12 : -12);
+      v += ((x * 7919 + y * 104729) % 23) - 11;
+      const o = (y * 256 + x) * 4;
+      im.data[o] = im.data[o + 1] = im.data[o + 2] = v;
+      im.data[o + 3] = 255;
+    }
+  }
+  g.putImageData(im, 0, 0);
+  WEAVE = c;
+  return c;
+}
+let WEAVE_BUMP = null;
+function weaveBump() {
+  if (!WEAVE_BUMP) {
+    WEAVE_BUMP = new THREE.CanvasTexture(weaveCanvas());
+    WEAVE_BUMP.anisotropy = 4;
+  }
+  return WEAVE_BUMP;
 }
 
 const SKY_TOP = new THREE.Color('#3d74bd');
@@ -485,7 +529,9 @@ function treeShade(plants, box, sun, hole) {
   g.fillRect(0, 0, c.width, c.height);
   g.globalCompositeOperation = 'lighten';
   const el = Math.max(0.2, Math.asin(Math.min(1, sun.y)));
-  const run = 1 / Math.tan(el); // shadow length per yard of height
+  // shadow length per yard of height (held to 2.6: with the sun low, far longer ones would only be faint
+  // smudges well away from their trees)
+  const run = Math.min(2.6, 1 / Math.tan(el));
   const ang = Math.atan2(-sun.z, -sun.x); // direction shadows fall, on the map
   const dx = Math.cos(ang);
   const dz = Math.sin(ang);
@@ -526,12 +572,23 @@ function treeShade(plants, box, sun, hole) {
     const mid = ((lo + hi) / 2) * run;
     const along = r + ((hi - lo) / 2) * run * (pine ? 0.8 : 0.9);
     const v = bush ? 185 : 235;
-    blob(p.x + dx * mid, p.z + dz * mid, along, r, v);
+    // the crown's shadow: one unbroken shape from where the crown starts to where it ends, as wide as the
+    // crown at each height (a pine's widest near its foot, a broad tree's in its middle), so however
+    // long it falls it stays joined to its tree
+    const a0 = lo * run;
+    const a1 = hi * run;
+    const n = Math.max(2, Math.ceil((a1 - a0) / Math.max(0.8, r * 0.7)));
+    for (let k = 0; k <= n; k++) {
+      const t = k / n;
+      const at = a0 + (a1 - a0) * t;
+      const w = pine ? r * (1 - 0.8 * t) + 0.3 : r * (0.25 + 0.75 * Math.sin(Math.PI * (0.1 + 0.8 * t)));
+      blob(p.x + dx * at, p.z + dz * at, Math.max(w, r * 0.6), w, v);
+    }
     // lumps, so it's a crown's shadow, not an oval
     for (let k = 0; k < 3; k++) {
       const a = rnd() * Math.PI * 2;
       const o = rnd() * 0.45;
-      blob(p.x + dx * mid + Math.cos(a) * along * o, p.z + dz * mid + Math.sin(a) * r * o, along * 0.55, r * 0.6, v - 25);
+      blob(p.x + dx * mid + Math.cos(a) * along * o, p.z + dz * mid + Math.sin(a) * r * o, along * 0.45, r * 0.6, v - 25);
     }
     if (!bush) {
       g.setTransform(S, 0, 0, S, -box.x * S, -box.y * S);
@@ -613,6 +670,11 @@ function surfaceTexture(hole, ground) {
   g.lineJoin = 'round';
   g.fillStyle = 'rgb(255,0,0)';
   g.fillRect(ground.x, ground.y, ground.w, ground.h);
+  if (hole.world) {
+    const L = coastLayers(hole, ground.x, ground.y, ground.w, ground.h);
+    g.imageSmoothingEnabled = false;
+    g.drawImage(L.bare, L.ox, L.oy, L.W, L.H);
+  }
   for (const fw of hole.fairwayPaths || []) {
     g.strokeStyle = 'rgb(150,0,0)';
     g.lineWidth = 5;
@@ -666,6 +728,123 @@ function gridSurface(x0, z0, w, h, nx, nz, pos) {
   };
 }
 
+/**
+ * Coastal rock, shaded on the GPU for any steep face: layered (bands of grey basalt and warmer sandstone,
+ * each a little different, warped so they're never ruler-straight, with a dark seam under each), grit and
+ * blotches projected three ways so a cliff face never smears, streaks weathered down it, thin cracks, moss
+ * on the ledges that face up, and dark, wet rock with a band of weed just above the sea. p: world position
+ * (yd, y up, the sea at 0), n: world normal, tex: a tiling noise texture.
+ */
+/**
+ * Rock-face detail from photos (Poly Haven, CC0; tools/prep-rocks.mjs): the light and shade of real
+ * strata and cracks, round a middle grey, laid over the rock colours below. Cliff (layered) on the
+ * sides, stone (cracked) facing up. uRockPh fades it in once both have loaded.
+ */
+const GREY = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+GREY.needsUpdate = true;
+const ROCK_PH = { uCliffPh: { value: GREY }, uStonePh: { value: GREY }, uRockPh: { value: 0 } };
+let rockPhAsked = false;
+function loadRockPhotos() {
+  if (rockPhAsked) return;
+  rockPhAsked = true;
+  const L = new THREE.TextureLoader();
+  let n = 0;
+  for (const [key, file] of [['uCliffPh', 'cliff'], ['uStonePh', 'stone']])
+    L.load(`assets/rocks/${file}.jpg`, (t) => {
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = 8;
+      t.colorSpace = THREE.NoColorSpace; // brightness to multiply by, not a colour
+      ROCK_PH[key].value = t;
+      if (++n === 2) ROCK_PH.uRockPh.value = 1;
+    });
+}
+
+/**
+ * Rock shapes from scans (Poly Haven's mossy boulders and two rocks, CC0), cut down by
+ * tools/prep-rocks.mjs: eight shapes, each a low version (~400 triangles) and a high one (~1,150).
+ * Each vertex carries how light the scan was there (its crevices) and how mossy. Loaded once.
+ */
+let rockShapes = null;
+let rockShapesP = null;
+function loadRockShapes() {
+  rockShapesP ??= Promise.all([fetch('assets/rocks/rocks.json').then((r) => r.json()), fetch('assets/rocks/rocks.bin').then((r) => r.arrayBuffer())])
+    .then(([meta, bin]) => {
+      const make = (lv) => {
+        const P = new Int16Array(bin, lv.pos, lv.verts * 3);
+        const pos = new Float32Array(lv.verts * 3);
+        for (let i = 0; i < pos.length; i++) pos[i] = (P[i] / 32767) * meta.scale;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('rockCol', new THREE.BufferAttribute(new Uint8Array(bin, lv.col, lv.verts * 2), 2, true));
+        geo.setIndex(new THREE.BufferAttribute(new Uint16Array(bin, lv.idx, lv.tris * 3), 1));
+        geo.computeVertexNormals();
+        geo.computeBoundingSphere();
+        return geo;
+      };
+      rockShapes = meta.rocks.map((r) => ({ lo: make(r.lo), hi: make(r.hi) }));
+      return rockShapes;
+    })
+    .catch(() => null);
+  return rockShapesP;
+}
+
+const ROCK_GLSL = `
+uniform sampler2D uCliffPh;
+uniform sampler2D uStonePh;
+uniform float uRockPh;
+vec3 rockTone(vec3 p, vec3 n, sampler2D tex) {
+  vec3 w = pow(abs(n), vec3(4.0));
+  w /= (w.x + w.y + w.z);
+  float big = texture2D(tex, p.zy * 0.045).r * w.x + texture2D(tex, p.xz * 0.045).r * w.y + texture2D(tex, p.xy * 0.045).r * w.z;
+  float mid = texture2D(tex, p.zy * 0.19 + 0.3).r * w.x + texture2D(tex, p.xz * 0.19 + 0.3).r * w.y + texture2D(tex, p.xy * 0.19 + 0.3).r * w.z;
+  float fine = texture2D(tex, p.zy * 0.8).r * w.x + texture2D(tex, p.xz * 0.8).r * w.y + texture2D(tex, p.xy * 0.8).r * w.z;
+  float streak = texture2D(tex, vec2((p.x + p.z) * 0.45, p.y * 0.11)).r;
+  float band = p.y * 0.6 + big * 5.0 + mid * 1.2;
+  float layer = floor(band);
+  float lt = fract(band);
+  float hue = fract(sin(layer * 91.7) * 4375.85);
+  vec3 c = mix(vec3(0.30, 0.29, 0.27), vec3(0.46, 0.40, 0.32), hue);
+  c = mix(c, vec3(0.55, 0.54, 0.50), smoothstep(0.62, 0.9, mid) * 0.45);
+  c *= 1.0 - 0.5 * smoothstep(0.8, 0.97, lt);
+  // (with the photos in, they carry the fine grain and the cracks; the made-up ones only hint)
+  c *= mix(0.7 + 0.6 * fine, 0.9 + 0.2 * fine, uRockPh);
+  c *= 0.88 + 0.22 * streak;
+  float cr = abs(texture2D(tex, vec2(p.x * 0.7 + p.z * 0.45, p.y * 0.22 - p.z * 0.2) * 0.4).r - 0.5);
+  c *= mix(mix(0.4, 1.0, smoothstep(0.012, 0.045, cr)), 1.0, uRockPh * 0.6);
+  if (uRockPh > 0.0) {
+    // the photos: strata about a yard deep on the sides, cracked stone facing up. Each direction is
+    // looked up only where a face turns that way, and the second, larger size (so the repeat doesn't
+    // show) only within 90 yd
+    vec2 sc = vec2(0.085, 0.12);
+    float far = smoothstep(60.0, 90.0, distance(p, cameraPosition));
+    float ph = 0.0;
+    if (w.x > 0.02) {
+      float v = texture2D(uCliffPh, p.zy * sc).r;
+      if (far < 1.0) v *= mix(0.6 + 0.8 * texture2D(uCliffPh, p.zy * sc * 0.31 + 0.43).r, 1.0, far);
+      ph += v * w.x;
+    }
+    if (w.z > 0.02) {
+      float v = texture2D(uCliffPh, p.xy * sc).r;
+      if (far < 1.0) v *= mix(0.6 + 0.8 * texture2D(uCliffPh, p.xy * sc * 0.31 + 0.43).r, 1.0, far);
+      ph += v * w.z;
+    }
+    if (w.y > 0.02) {
+      float v = texture2D(uStonePh, p.xz * 0.11).r;
+      if (far < 1.0) v *= mix(0.6 + 0.8 * texture2D(uStonePh, p.xz * 0.034 + 0.27).r, 1.0, far);
+      ph += v * w.y;
+    }
+    ph += 0.5 * ((w.x > 0.02 ? 0.0 : w.x) + (w.z > 0.02 ? 0.0 : w.z) + (w.y > 0.02 ? 0.0 : w.y)); // (the slivers skipped: neutral)
+    c *= mix(1.0, clamp(ph * 2.0, 0.25, 1.8), uRockPh);
+  }
+  float up = smoothstep(0.55, 0.88, n.y);
+  c = mix(c, vec3(0.24, 0.30, 0.15) * (0.75 + 0.5 * fine), up * smoothstep(0.3, 0.6, big) * 0.85);
+  float wet = 1.0 - smoothstep(0.2, 2.8, p.y);
+  c = mix(c, c * 0.4 + vec3(0.01, 0.025, 0.012) * (1.0 - smoothstep(0.4, 1.4, p.y)), wet);
+  return c;
+}
+`;
+const ROCK_ON = { value: 0 }; // 1 on the coastal holes
+
 const NO_CUT = { value: new THREE.Vector4(1e9, 1e9, -1e9, -1e9) };
 function groundMaterial(map, opts = {}, cut = NO_CUT) {
   DETAIL ??= detailTexture();
@@ -677,7 +856,8 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = { value: DETAIL };
     sh.uniforms.uCut = cut;
-    Object.assign(sh.uniforms, SURF, PHOTO);
+    sh.uniforms.uRockOn = ROCK_ON;
+    Object.assign(sh.uniforms, SURF, PHOTO, ROCK_PH);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nuniform vec4 uCut;')
       // under the middle of the detailed patch round the ball the coarse ground is sunk out of sight, so
@@ -685,7 +865,7 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
       // (moving vertices, not discarding pixels, keeps the GPU's early depth test working)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;\nif (vWPos.x > uCut.x && vWPos.x < uCut.z && vWPos.z > uCut.y && vWPos.z < uCut.w) transformed.y -= 0.6;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform vec2 uSat;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nuniform vec3 uContact;\nuniform sampler2D uLawn;\nuniform sampler2D uLawnN;\nuniform sampler2D uRough;\nuniform sampler2D uRoughN;\nuniform vec4 uPh2;\nuniform vec4 uPh3;\nuniform float uPhDark;\nvarying vec3 vWPos;\nvec2 gPl;\nvec2 gPr;\nvec2 gPl1;\nvec2 gPr1;\nfloat gW0;\nfloat gW1;\nfloat gRoughW;\nfloat gBump;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform vec2 uSat;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nuniform vec3 uContact;\nuniform sampler2D uLawn;\nuniform sampler2D uLawnN;\nuniform sampler2D uRough;\nuniform sampler2D uRoughN;\nuniform vec4 uPh2;\nuniform vec4 uPh3;\nuniform float uPhDark;\nuniform float uRockOn;\nvarying vec3 vWPos;\n' + ROCK_GLSL + '\nvec2 gPl;\nvec2 gPr;\nvec2 gPl1;\nvec2 gPr1;\nfloat gW0;\nfloat gW1;\nfloat gRoughW;\nfloat gBump;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -741,7 +921,12 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
             diffuseColor.rgb *= mix(k, vec3(1.0), sandW);
             gBump = uPh3.w * (1.0 - sandW) * (1.0 - greenW * 0.6);
             a = 0.5;
-            if (sandW > 0.01) a = mix(a, 0.5 + (texture2D(uSandPh, vWPos.xz * uPhTune.w).r - 0.5) * 2.2, sandW);
+            if (sandW > 0.01) {
+              a = mix(a, 0.5 + (texture2D(uSandPh, vWPos.xz * uPhTune.w).r - 0.5) * 2.2, sandW);
+              // raked: soft ridges that wander a little, seen up close
+              float rk = sin(dot(vWPos.xz, vec2(0.83, 0.55)) * 7.5 + c * 16.0 + b * 7.0);
+              a += rk * 0.22 * sandW * (1.0 - smoothstep(6.0, 40.0, camD));
+            }
           } else {
             a = texture2D(uDetail, vWPos.xz * mix(1.7, 0.55, len)).r;
           }
@@ -776,6 +961,14 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
+        if (uRockOn > 0.5) {
+          // on the coast, any steep face is bare rock (the painted ground would only smear down it)
+          vec3 wn = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
+          if (wn.y < 0.0) wn = -wn;
+          float rockW = 1.0 - smoothstep(0.42, 0.72, wn.y);
+          rockW = max(rockW, (1.0 - smoothstep(0.6, 2.2, vWPos.y)) * (1.0 - smoothstep(0.82, 0.95, wn.y)));
+          if (rockW > 0.01) diffuseColor.rgb = mix(diffuseColor.rgb, rockTone(vWPos, wn, uDetail), rockW);
+        }
         if (gBump > 0.001 && gW0 > 0.0) {
           // the photos' bumps, close up (further off they'd average out flat, so they're skipped there)
           vec3 n = vec3(0.0, 0.0, 1.0);
@@ -790,6 +983,126 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
       );
   };
   return m;
+}
+const vnoise3 = (x, y, z) => 0.5 + 0.25 * Math.sin(x * 1.7 + y * 2.3) * Math.cos(z * 1.9 - x * 0.7) + 0.25 * Math.sin(y * 3.1 + z * 2.7 + x * 0.4);
+
+const HILL = {
+  bed: new THREE.Color('#5f5a48'),
+  deep: new THREE.Color('#22303a'),
+  rock: new THREE.Color('#6b6457'),
+  sand: new THREE.Color('#c9b98d'),
+  grass: new THREE.Color('#7d8346'),
+  conifer: new THREE.Color('#1f3a25'),
+};
+
+/**
+ * The sea: long swells and wind chop (moving normals), the sky in it with a fresnel, a sun glitter, a
+ * dark blue-green body that goes clear and sandy in the shallows, and surf: a white line where it meets
+ * the rocks and sand, and lines of broken water running in towards the shore. vDepth: yd of water.
+ */
+function oceanMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: true,
+    uniforms: {
+      ...THREE.UniformsUtils.merge([
+        THREE.UniformsLib.fog,
+        {
+          uTime: { value: 0 },
+          uDeep: { value: new THREE.Color('#0a2430') },
+          uMid: { value: new THREE.Color('#123b46') },
+          uShallow: { value: new THREE.Color('#3c7f76') },
+          uWind: { value: 8 }, // mph: whitecaps out at sea when it blows
+        },
+      ]),
+      uTop: { value: SKY_TOP },
+      uHorizon: { value: SKY_HORIZON },
+      uSun: { value: SUN_DIR },
+      ...SKY,
+    },
+    vertexShader: `
+      attribute float depth;
+      varying vec3 vW;
+      varying float vDepth;
+      #include <fog_pars_vertex>
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vW = w.xyz;
+        vDepth = depth;
+        vec4 mvPosition = viewMatrix * w;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `
+      uniform float uTime; uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uMid; uniform vec3 uShallow; uniform float uSkyReady; uniform float uWind;
+      varying vec3 vW;
+      varying float vDepth;
+      ${SKY_LOOKUP}
+      #include <fog_pars_fragment>
+      ${GLSL_NOISE}
+      // a travelling swell: its slope along x and z
+      vec2 swell(vec2 p, vec2 dir, float len, float amp, float speed, float t) {
+        float k = 6.2832 / len;
+        float ph = dot(p, dir) * k - t * speed * k;
+        return dir * cos(ph) * amp * k;
+      }
+      void main() {
+        if (vDepth <= -0.02) discard;
+        vec2 p = vW.xz;
+        float t = uTime;
+        float camD = distance(cameraPosition, vW);
+        float far = smoothstep(60.0, 600.0, camD);
+        // long swells rolling in from the west, and chop on top
+        vec2 sl = swell(p, normalize(vec2(0.92, 0.38)), 34.0, 0.16, 3.2, t) + swell(p, normalize(vec2(0.8, -0.6)), 19.0, 0.09, 2.4, t)
+          + swell(p, normalize(vec2(0.98, 0.1)), 11.0, 0.05, 1.8, t);
+        float e = 0.25;
+        vec2 q = p * 0.55 + vec2(t * 0.5, t * 0.22);
+        float h0 = vnoise(q) + 0.5 * vnoise(q * 2.3 + 5.0);
+        float hx = vnoise(q + vec2(e, 0.0)) + 0.5 * vnoise((q + vec2(e, 0.0)) * 2.3 + 5.0);
+        float hz = vnoise(q + vec2(0.0, e)) + 0.5 * vnoise((q + vec2(0.0, e)) * 2.3 + 5.0);
+        vec2 chop = vec2(hx - h0, hz - h0) / e * mix(0.3, 0.07, far);
+        vec3 n = normalize(vec3(-(sl.x + chop.x), 1.0, -(sl.y + chop.y)));
+        vec3 v = normalize(cameraPosition - vW);
+        float fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        vec3 r = reflect(-v, n);
+        vec3 sky = mix(mix(uHorizon, uTop, 0.35), uTop, pow(smoothstep(0.0, 0.6, r.y), 0.65));
+        if (uSkyReady > 0.5) sky = pow(skyPhoto(vec3(r.x, max(r.y, 0.02), r.z)), vec3(1.1)) * 0.95;
+        float d = vDepth;
+        vec3 body = mix(uShallow, uMid, smoothstep(0.3, 4.0, d));
+        body = mix(body, uDeep, smoothstep(4.0, 18.0, d));
+        // light coming up through the face of the swells
+        body += vec3(0.02, 0.07, 0.07) * max(0.0, sl.x) * 2.0;
+        vec3 col = mix(body, sky, clamp(fres, 0.0, 0.9));
+        col += vec3(1.0, 0.95, 0.85) * pow(max(dot(r, uSun), 0.0), 220.0) * 2.6;
+        // the glitter path: a broad sheen towards the sun, broken into sparks by the chop
+        float sunR = max(dot(r, uSun), 0.0);
+        float spark = smoothstep(0.78, 0.95, vnoise(p * 3.1 + vec2(t * 1.3, -t * 0.9)) * 0.6 + vnoise(p * 7.3 - vec2(t * 2.1, 0.0)) * 0.4);
+        col += vec3(1.0, 0.93, 0.8) * pow(sunR, 18.0) * (0.12 + spark * 1.4) * (1.0 - far * 0.4);
+        // surf: the water surges up the rocks and sand as each swell arrives (bigger in the sets that come
+        // every so often), broken lines of foam run in, patches of it drift about
+        float fn = vnoise(p * 0.35 + vec2(t * 0.15, 0.0)) * 0.6 + vnoise(p * 1.3 - vec2(0.0, t * 0.3)) * 0.4;
+        vec2 sd = normalize(vec2(0.92, 0.38));
+        float surge = 0.5 + 0.5 * sin(dot(p, sd) * 0.185 - t * 0.6);
+        float sets = 0.55 + 0.45 * smoothstep(0.2, 0.9, 0.5 + 0.5 * sin(t * 0.07 + dot(p, sd) * 0.004));
+        float edge = 1.0 - smoothstep(0.0, (0.25 + 0.3 * fn) + surge * surge * 0.9 * sets, d);
+        float band = sin(d * 2.6 - t * 1.7 + fn * 4.0);
+        float lines = smoothstep(0.7, 0.97, band) * (1.0 - smoothstep(0.4, 1.4 + sets, d)) * smoothstep(0.35, 0.7, fn + 0.15);
+        float drift = smoothstep(0.66, 0.82, fn) * (1.0 - smoothstep(0.8, 2.6, d)) * 0.35;
+        // whitecaps out at sea, when the wind's up: few, short-lived, here and there
+        float wc = smoothstep(0.8, 0.9, vnoise(p * 0.11 + vec2(t * 0.09, t * 0.04)) * 0.55 + vnoise(p * 0.6 - vec2(t * 0.35, 0.0)) * 0.45);
+        wc *= smoothstep(8.0, 20.0, uWind) * smoothstep(3.0, 8.0, d) * 0.6;
+        float foam = clamp(edge + lines + drift + wc, 0.0, 1.0) * (1.0 - far * 0.7);
+        col = mix(col, vec3(0.93, 0.95, 0.94), foam * 0.85);
+        float a = smoothstep(-0.02, 0.12, d);
+        // clear in the shallows, so the sand and rock beneath show through
+        float clear = mix(0.45, 0.97, smoothstep(0.15, 4.5, d));
+        gl_FragColor = vec4(col, a * max(clear, foam * 0.9) * (1.0 - far * 0.0));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+  });
 }
 
 /** Ponds: sky reflections with a fresnel, wind ripples, a sun glint, and a soft edge where it's shallow. */
@@ -890,7 +1203,134 @@ function waterMaterial() {
   });
 }
 
-export const GROUND_TUNE = { PHOTO, SURF }; // the ground shader's settings (shared, so they can be tuned live)
+export const GROUND_TUNE = { PHOTO, SURF };
+
+/**
+ * Seabirds, now and then, on the coast: a small flock (or a lone gull) gliding across, well away from you,
+ * wings flapping a few beats then held in a glide. One small instanced mesh; nothing to do with play.
+ */
+class Seabirds {
+  constructor(parent) {
+    const geo = new THREE.BufferGeometry();
+    // a gull from below: body, and two swept, bent wings (x: span, z: nose forward)
+    // each wing: root (front, back), elbow raised a little (front, back), a swept-back pointed tip
+    const v = [];
+    const ix = [];
+    for (const sx of [1, -1]) {
+      const o = v.length / 3;
+      v.push(0.07 * sx, 0, 0.13, 0.07 * sx, 0, -0.13, 0.58 * sx, 0.09, 0.05, 0.54 * sx, 0.08, -0.14, 1.12 * sx, -0.03, -0.3);
+      ix.push(o, o + 2, o + 3, o, o + 3, o + 1, o + 2, o + 4, o + 3);
+    }
+    // the body, nose to tail
+    const b = v.length / 3;
+    v.push(0, 0, 0.42, 0.07, 0, 0.13, -0.07, 0, 0.13, 0, 0, -0.42, 0.07, 0, -0.13, -0.07, 0, -0.13);
+    ix.push(b, b + 1, b + 2, b + 1, b + 4, b + 2, b + 2, b + 4, b + 5, b + 4, b + 3, b + 5);
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+    geo.setIndex(ix);
+    this.n = 9;
+    const phase = new Float32Array(this.n);
+    for (let i = 0; i < this.n; i++) phase[i] = Math.random() * 6.28;
+    geo.setAttribute('phase', new THREE.InstancedBufferAttribute(phase, 1));
+    this.mat = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      fog: true,
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 }, uCol: { value: new THREE.Color('#9a9ea3') } }]),
+      vertexShader: `
+        attribute float phase;
+        uniform float uTime;
+        varying float vShade;
+        #include <fog_pars_vertex>
+        void main() {
+          vec3 p = position;
+          // a few beats, then a glide
+          float beat = sin(uTime * 9.0 + phase) * smoothstep(0.2, 0.6, sin(uTime * 0.7 + phase * 3.0));
+          p.y += beat * abs(p.x) * 0.55;
+          // grey from below, the wing tips darker (a gull against the sky)
+          vShade = 1.0 - 0.45 * smoothstep(0.7, 1.1, abs(p.x));
+          vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mvPosition;
+          #include <fog_vertex>
+        }`,
+      fragmentShader: `
+        uniform vec3 uCol;
+        varying float vShade;
+        #include <fog_pars_fragment>
+        void main() {
+          gl_FragColor = vec4(uCol * vShade, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          #include <fog_fragment>
+        }`,
+    });
+    this.mesh = new THREE.InstancedMesh(geo, this.mat, this.n);
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+    parent.add(this.mesh);
+    this.flock = null;
+    this.next = 8 + Math.random() * 20;
+    this.m = new THREE.Matrix4();
+    this.q = new THREE.Quaternion();
+    this.e = new THREE.Euler();
+    this.v = new THREE.Vector3();
+    this.sc = new THREE.Vector3();
+  }
+
+  /** cam: the camera's position, look: its direction, seaward: a direction out to sea (x, z) or null. */
+  update(dt, t, cam, look, seaward) {
+    this.mat.uniforms.uTime.value = t;
+    if (!this.flock) {
+      this.mesh.count = 0;
+      if (!seaward) return;
+      this.next -= dt;
+      if (this.next > 0) return;
+      this.next = 25 + Math.random() * 45;
+      // across the view, well off: along the shore, out over the sea or the cliffs
+      const lx = look.x;
+      const lz = look.z;
+      const l = Math.hypot(lx, lz) || 1;
+      const dist = 60 + Math.random() * 110;
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const cx = cam.x + (lx / l) * dist + seaward[0] * 40;
+      const cz = cam.z + (lz / l) * dist + seaward[1] * 40;
+      const dx = (-lz / l) * side;
+      const dz = (lx / l) * side;
+      const count = Math.random() < 0.3 ? 1 : 3 + Math.floor(Math.random() * 6);
+      const birds = [];
+      for (let i = 0; i < count; i++) birds.push({ ox: (Math.random() - 0.5) * 14 - i * dx * 3, oz: (Math.random() - 0.5) * 14 - i * dz * 3, oy: (Math.random() - 0.5) * 5 });
+      this.flock = { x: cx - dx * 160, z: cz - dz * 160, y: cam.y + 12 + Math.random() * 20, dx, dz, speed: 9 + Math.random() * 4, life: 34, birds, wob: Math.random() * 6 };
+    }
+    const f = this.flock;
+    f.life -= dt;
+    f.x += f.dx * f.speed * dt;
+    f.z += f.dz * f.speed * dt;
+    if (f.life <= 0) {
+      this.flock = null;
+      this.mesh.count = 0;
+      return;
+    }
+    const yaw = Math.atan2(f.dx, f.dz);
+    f.birds.forEach((b, i) => {
+      const bank = Math.sin(t * 0.5 + i + f.wob) * 0.25;
+      this.v.set(f.x + b.ox, f.y + b.oy + Math.sin(t * 0.8 + i) * 1.2, f.z + b.oz);
+      this.e.set(0, yaw, bank);
+      this.q.setFromEuler(this.e);
+      this.sc.setScalar(1.1);
+      this.mesh.setMatrixAt(i, this.m.compose(this.v, this.q, this.sc));
+    });
+    this.mesh.count = f.birds.length;
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
+/**
+ * Times of day: each its own photo sky (and so the sun's height), the colour and strength of the sunlight
+ * and of the light from the sky, the haze, and the sea's colour.
+ */
+export const TIMES = {
+  morning: { label: 'Morning', sky: 'morning', sun: 0xffe1b8, sunI: 2.6, hemi: [0xd4e5ff, 0x3a5228, 0.95], exposure: 1.08, fog: [110, 800], sea: ['#0b2934', '#16434e', '#3b7c75'] },
+  midday: { label: 'Midday', sky: 'midday', sun: 0xffeccc, sunI: 3.0, hemi: [0xd9e8ff, 0x3a5228, 1.02], exposure: 1.1, fog: [150, 950], sea: ['#0a2430', '#123b46', '#3c7f76'] },
+  dusk: { label: 'Dusk', sky: 'evening', sun: 0xffbd85, sunI: 3.8, hemi: [0xb9c3dc, 0x3a4a2c, 0.9], exposure: 1.12, fog: [110, 800], sea: ['#0d1f2c', '#1b3444', '#4a6a6a'] },
+};
 
 export class ShotView {
   constructor(canvas) {
@@ -935,7 +1375,9 @@ export class ShotView {
     this.scene.fog = new THREE.Fog(SKY_HORIZON.clone(), 150, 950);
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.05, 2500);
 
-    this.scene.add(new THREE.HemisphereLight(0xd9e8ff, 0x3a5228, 1.02));
+    this.hemi = new THREE.HemisphereLight(0xd9e8ff, 0x3a5228, 1.02);
+    this.scene.add(this.hemi);
+    this.timeKey = 'midday';
     const sun = new THREE.DirectionalLight(0xffeccc, 3.0);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
@@ -1162,9 +1604,10 @@ export class ShotView {
   }
 
   setHole(hole, ground, noise) {
+    ROCK_ON.value = hole.world ? 1 : 0;
     this.clearGhosts();
     this.hideBall = false;
-    useSky(hole.sky || 'midday', this.scene.fog);
+    this.applyTime(hole);
     this.hole = hole;
     this.noise = noise;
     const old = this.holeResources();
@@ -1175,7 +1618,7 @@ export class ShotView {
     this.fx.setGround(this.holeGroup, H);
 
     // Ground: the painted course draped over the terrain (with pond beds instead of the map's blue water).
-    const img = hole.water?.length ? paintGround(hole, ground.S, ground.x, ground.y, ground.w, ground.h, noise, { bed: true }) : ground.img;
+    const img = hole.water?.length || hole.world || hole.bunkers?.length ? paintGround(hole, ground.S, ground.x, ground.y, ground.w, ground.h, noise, { bed: true }) : ground.img;
     const tex = new THREE.CanvasTexture(img);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
@@ -1203,6 +1646,26 @@ export class ShotView {
     this.holeGroup.add(gm);
     this.buildHills(hole, ground);
     this.buildWater(hole);
+    this.buildOcean(hole, ground);
+    this.buildRocks(hole);
+    this.buildClubhouse(hole);
+    // which way the sea lies from the hole (for the seabirds)
+    this.seaward = null;
+    if (hole.world) {
+      const { w: bw, h: bh } = hole.bounds;
+      let sx = 0;
+      let sz = 0;
+      for (let a = 0; a < 16; a++) {
+        const x = bw / 2 + Math.cos((a / 16) * 6.283) * 300;
+        const z = bh / 2 + Math.sin((a / 16) * 6.283) * 300;
+        if (hole.coastDist(x, z) < 0) {
+          sx += Math.cos((a / 16) * 6.283);
+          sz += Math.sin((a / 16) * 6.283);
+        }
+      }
+      const l = Math.hypot(sx, sz);
+      if (l > 0.5) this.seaward = [sx / l, sz / l];
+    }
 
     // High-detail patch around the ball (repainted each shot).
     this.patchCanvas = null;
@@ -1269,7 +1732,8 @@ export class ShotView {
     const ext = 900;
     const W = w + ext * 2;
     const D = h + ext * 2;
-    const geo = new THREE.PlaneGeometry(W, D, Math.round(W / 16), Math.round(D / 16));
+    const step = hole.world ? 10 : 16;
+    const geo = new THREE.PlaneGeometry(W, D, Math.round(W / step), Math.round(D / step));
     geo.rotateX(-Math.PI / 2);
     geo.translate(w / 2, 0, h / 2);
     const pos = geo.attributes.position;
@@ -1286,17 +1750,345 @@ export class ShotView {
       const deepIn = x > ground.x + m && x < ground.x + ground.w - m && z > ground.y + m && z < ground.y + ground.h - m;
       // under the course it is never seen: keep it well down, since its 16 yd spans would otherwise
       // cut through the hollows of the course ground as dark patches
-      pos.setY(i, H(x, z) - (deepIn ? 12 : inside ? 0.6 : 0));
+      // (on the property, the land is looked up once for both its height and its colour)
+      const wd = hole.world ? hole.world(x, z) : null;
+      let gy;
+      if (wd && !inside) {
+        const n = worldGround(hole, x, z, wd);
+        gy = n.roll + n.broad;
+      } else gy = H(x, z);
+      pos.setY(i, gy - (deepIn ? 12 : inside ? 0.6 : 0));
       c.copy(a).lerp(b, fbm(x / 70, z / 70, s, 3) * 0.9);
+      if (wd) {
+        // the property: rock on the cliffs and stacks, sand in the cove, tawny grass on the bluffs,
+        // the dark of the conifer woods inland, sea bed under the water
+        if (wd.sea || wd.h < 0.2) c.copy(HILL.bed).lerp(HILL.deep, Math.min(1, -wd.h / 12));
+        else if (wd.cliff > 0.35) c.copy(HILL.rock).multiplyScalar(0.85 + 0.3 * fbm(x / 9, z / 9, 7, 2));
+        else if (wd.beach > 0.25) c.copy(HILL.sand);
+        else c.lerp(HILL.grass, Math.min(1, wd.coastal * 1.2)).lerp(HILL.conifer, 0.35 * (1 - wd.coastal));
+      }
       col[i * 3] = c.r;
       col[i * 3 + 1] = c.g;
       col[i * 3 + 2] = c.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    const hm = new THREE.MeshLambertMaterial({ vertexColors: true });
+    if (hole.world) {
+      // (the far cliffs: the same rock as the near ones, on the steep faces)
+      DETAIL ??= detailTexture();
+      loadRockPhotos();
+      hm.onBeforeCompile = (sh) => {
+        sh.uniforms.uDetail = { value: DETAIL };
+        Object.assign(sh.uniforms, ROCK_PH);
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;');
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nvarying vec3 vWPos;\n' + ROCK_GLSL)
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+            {
+              vec3 wn = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
+              if (wn.y < 0.0) wn = -wn;
+              float rockW = 1.0 - smoothstep(0.45, 0.75, wn.y);
+              if (rockW > 0.01) diffuseColor.rgb = mix(diffuseColor.rgb, rockTone(vWPos, wn, uDetail), rockW);
+            }`
+          );
+      };
+    }
+    const m = new THREE.Mesh(geo, hm);
     m.receiveShadow = false;
     this.holeGroup.add(m);
+  }
+
+  /**
+   * The sea, on the property: a fine surface (every 3 yd, with the depth of the water at each point, for the
+   * surf) over the water near the hole, and beyond it a coarse one out to the horizon.
+   */
+  buildOcean(hole, ground) {
+    this.ocean = null;
+    if (!hole.world) return;
+    const H = this.hAt;
+    const { w, h } = hole.bounds;
+    const mat = oceanMaterial();
+    if (this.seaColors) ["uDeep", "uMid", "uShallow"].forEach((k, i) => mat.uniforms[k].value.set(this.seaColors[i]));
+    // (is the sea near at all? if not, only the far surface: it shows from high ground)
+    const R = 280;
+    const x0 = -R;
+    const z0 = -R;
+    const x1 = w + R;
+    const z1 = h + R;
+    const stepF = 3;
+    const nx = Math.ceil((x1 - x0) / stepF) + 1;
+    const nz = Math.ceil((z1 - z0) / stepF) + 1;
+    const depthAt = new Float32Array(nx * nz);
+    let any = false;
+    for (let j = 0; j < nz; j++) {
+      for (let i = 0; i < nx; i++) {
+        const x = x0 + i * stepF;
+        const z = z0 + j * stepF;
+        // (cheap test first: well inland there's no sea to draw)
+        const cd = hole.coastDist(x, z);
+        const d = cd > 30 ? -5 : -H(x, z);
+        depthAt[j * nx + i] = d;
+        if (d > -0.5) any = true;
+      }
+    }
+    const pos = [];
+    const dep = [];
+    const idx = [];
+    const vid = new Int32Array(nx * nz).fill(-1);
+    const vert = (i, j) => {
+      const k = j * nx + i;
+      if (vid[k] < 0) {
+        vid[k] = pos.length / 3;
+        pos.push(x0 + i * stepF, 0, z0 + j * stepF);
+        dep.push(depthAt[k]);
+      }
+      return vid[k];
+    };
+    if (any) {
+      for (let j = 0; j < nz - 1; j++) {
+        for (let i = 0; i < nx - 1; i++) {
+          const k = j * nx + i;
+          // only squares with some water in them
+          if (Math.max(depthAt[k], depthAt[k + 1], depthAt[k + nx], depthAt[k + nx + 1]) < -0.4) continue;
+          const a = vert(i, j);
+          const b = vert(i + 1, j);
+          const c = vert(i, j + 1);
+          const d = vert(i + 1, j + 1);
+          idx.push(a, c, b, b, c, d);
+        }
+      }
+    }
+    // the far sea: a coarse grid out to the horizon, with a hole where the fine one is
+    const stepC = 60;
+    const E = 5000;
+    const cx0 = Math.floor((x0 - E) / stepC) * stepC;
+    const cz0 = Math.floor((z0 - E) / stepC) * stepC;
+    const cn = Math.ceil((x1 - x0 + E * 2) / stepC) + 1;
+    const cm = Math.ceil((z1 - z0 + E * 2) / stepC) + 1;
+    const base = pos.length / 3;
+    const cdep = [];
+    for (let j = 0; j < cm; j++) {
+      for (let i = 0; i < cn; i++) {
+        const x = cx0 + i * stepC;
+        const z = cz0 + j * stepC;
+        pos.push(x, 0, z);
+        // (far out it's deep; near land, as deep as the ground says, so it meets the hills' shore)
+        const inFine = x >= x0 && x <= x1 && z >= z0 && z <= z1;
+        cdep.push(inFine ? -5 : hole.coastDist(x, z) > 60 ? -5 : Math.min(20, -H(x, z)));
+      }
+    }
+    dep.push(...cdep);
+    for (let j = 0; j < cm - 1; j++) {
+      for (let i = 0; i < cn - 1; i++) {
+        const xa = cx0 + i * stepC;
+        const za = cz0 + j * stepC;
+        // skip the squares the fine sea covers
+        if (xa >= x0 - stepC && xa + stepC <= x1 + stepC && za >= z0 - stepC && za + stepC <= z1 + stepC && xa >= x0 && xa + stepC <= x1 && za >= z0 && za + stepC <= z1) continue;
+        const k = base + j * cn + i;
+        if (Math.max(cdep[j * cn + i], cdep[j * cn + i + 1], cdep[(j + 1) * cn + i], cdep[(j + 1) * cn + i + 1]) < -0.4) continue;
+        idx.push(k, k + cn, k + 1, k + 1, k + cn, k + cn + 1);
+      }
+    }
+    if (!idx.length) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('depth', new THREE.Float32BufferAttribute(dep, 1));
+    geo.setIndex(idx);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = 1;
+    mesh.frustumCulled = false;
+    this.ocean = mesh;
+    this.holeGroup.add(mesh);
+  }
+
+  /** Rocks: boulders at the foot of the cliffs and round the sea stacks, and a few out on the bluffs. */
+  buildRocks(hole) {
+    if (!hole.world) return;
+    const H = this.hAt;
+    const { w, h } = hole.bounds;
+    const rnd = mulberry32(hole.seed * 29 + 11);
+    const list = [];
+    const R = 260;
+    for (let i = 0; i < 9000 && list.length < 900; i++) {
+      const x = -R + rnd() * (w + R * 2);
+      const z = -R + rnd() * (h + R * 2);
+      const cd = hole.coastDist(x, z);
+      if (cd > 16 || cd < -22) continue;
+      const wd = hole.world(x, z);
+      if (wd.beach > 0.3) continue;
+      // thickest right at the waterline, a scatter up the face
+      const keep = Math.exp(-Math.abs(cd + 2) / 7);
+      if (rnd() > keep) continue;
+      const r = 0.8 + rnd() * rnd() * 5.5;
+      // not stuck to a steep face above the foot of the cliff, where half of it would hang in the air
+      const g0 = H(x, z);
+      if (g0 > 2.5) {
+        const e = Math.max(1, r * 0.7);
+        const sl = Math.hypot(H(x + e, z) - H(x - e, z), H(x, z + e) - H(x, z - e)) / (2 * e);
+        if (sl > 0.9) continue;
+      }
+      list.push({ x, z, r, rot: rnd() * 6.3, tilt: rnd() });
+    }
+    // the stacks: a cluster of big rocks round each, so they read as rock, not humps of ground
+    for (const [sx, sy, r, hgt] of STACKS) {
+      const [x, z] = hole.frame.toLocal(sx, sy);
+      if (x < -R - 60 || z < -R - 60 || x > w + R + 60 || z > h + R + 60) continue;
+      for (let k = 0; k < 7; k++) {
+        const a = rnd() * 6.3;
+        const d = rnd() * r * 0.6;
+        list.push({ x: x + Math.cos(a) * d, z: z + Math.sin(a) * d, r: r * (0.45 + rnd() * 0.35), up: hgt * (0.5 + rnd() * 0.5), rot: rnd() * 6.3, tilt: rnd() });
+      }
+    }
+    if (!list.length) return;
+    loadRockPhotos();
+    // the scanned rocks: wait for them (a moment, the first time), then build
+    if (!rockShapes) {
+      loadRockShapes().then((sh) => {
+        if (sh && this.hole === hole) this.buildRocks(hole);
+      });
+      return;
+    }
+    this.placeRocks(list);
+  }
+
+  /** Rocks from the scanned shapes: the big ones and the stacks in the finer version. */
+  placeRocks(list) {
+    const H = this.hAt;
+    DETAIL ??= detailTexture();
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uDetail = { value: DETAIL };
+      Object.assign(sh.uniforms, ROCK_PH);
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec2 rockCol;\nvarying vec2 vRC;\nvarying vec3 vRP;\nvarying vec3 vRN;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvRC = rockCol;\nvRP = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;\nvRN = normalize(mat3(modelMatrix * instanceMatrix) * normal);'
+        );
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nvarying vec2 vRC;\nvarying vec3 vRP;\nvarying vec3 vRN;\n' + ROCK_GLSL)
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          {
+            vec3 rn = normalize(vRN);
+            vec3 c = rockTone(vRP, rn, uDetail) * 1.15;
+            c *= mix(1.0, clamp(vRC.x * 2.0, 0.35, 1.45), 0.85); // the scan's own crevices
+            // and its moss, above the splash zone
+            float moss = vRC.y * smoothstep(1.5, 4.0, vRP.y) * (0.5 + 0.5 * smoothstep(-0.2, 0.6, rn.y));
+            c = mix(c, vec3(0.2, 0.27, 0.12) * clamp(vRC.x * 2.0, 0.5, 1.3), moss * 0.85);
+            diffuseColor.rgb *= c;
+          }`
+        );
+    };
+    const N = rockShapes.length;
+    const levels = ['lo', 'hi'];
+    const big = (r) => r.up != null || r.r > 2.6;
+    const per = levels.map((lv) => {
+      const n = new Array(N).fill(0);
+      list.forEach((r, i) => {
+        if (big(r) === (lv === 'hi')) n[i % N]++;
+      });
+      return n;
+    });
+    const ims = levels.map((lv, li) => rockShapes.map((g, v) => new THREE.InstancedMesh(g[lv], mat, Math.max(1, per[li][v]))));
+    const counts = levels.map(() => new Array(N).fill(0));
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const e = new THREE.Euler();
+    const p = new THREE.Vector3();
+    const sc = new THREE.Vector3();
+    const tint = new THREE.Color();
+    list.forEach((r, i) => {
+      const g = Math.max(H(r.x, r.z), -6);
+      const up = r.up ?? r.r * (0.55 + r.tilt * 0.45);
+      p.set(r.x, g + up * 0.3 - r.r * 0.15, r.z);
+      e.set((r.tilt - 0.5) * 0.6, r.rot, (r.tilt - 0.5) * 0.5);
+      q.setFromEuler(e);
+      sc.set(r.r, up, r.r * (0.75 + r.tilt * 0.5));
+      const v = i % N;
+      const li = big(r) ? 1 : 0;
+      const im = ims[li][v];
+      const k = counts[li][v]++;
+      im.setMatrixAt(k, m.compose(p, q, sc));
+      tint.setRGB(1, 1, 1).multiplyScalar(0.85 + ((i * 37) % 11) * 0.03);
+      im.setColorAt(k, tint);
+    });
+    ims.forEach((row, li) =>
+      row.forEach((im, v) => {
+        im.count = counts[li][v];
+        if (!im.count) return im.dispose();
+        im.instanceMatrix.needsUpdate = true;
+        if (im.instanceColor) im.instanceColor.needsUpdate = true;
+        im.castShadow = true;
+        this.holeGroup.add(im);
+      })
+    );
+  }
+
+  /**
+   * The clubhouse on its terrace above the cove: a long timber lodge with a stone base, deep eaves and a
+   * dark roof, windows lit warm. Built only for the holes it can be seen from.
+   */
+  buildClubhouse(hole) {
+    if (!hole.world) return;
+    const [x, z] = hole.frame.toLocal(CLUBHOUSE.x, CLUBHOUSE.y);
+    const { w, h } = hole.bounds;
+    if (x < -500 || z < -500 || x > w + 500 || z > h + 500) return;
+    const H = this.hAt;
+    const grp = new THREE.Group();
+    const L = 46;
+    const D = 18;
+    const wall = 5.5;
+    const ground = Math.min(H(x, z), H(x - L / 2, z), H(x + L / 2, z), H(x, z - D / 2), H(x, z + D / 2));
+    const stone = new THREE.MeshLambertMaterial({ color: 0x6f6b63 });
+    const timber = new THREE.MeshLambertMaterial({ color: 0x5b4434 });
+    const roofM = new THREE.MeshLambertMaterial({ color: 0x3a3f42 });
+    const glass = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
+    const add = (geo, mat, px, py, pz) => {
+      const mm = new THREE.Mesh(geo, mat);
+      mm.position.set(px, py, pz);
+      grp.add(mm);
+      return mm;
+    };
+    add(new THREE.BoxGeometry(L + 2, 3, D + 2), stone, 0, 1.5 - 2, 0); // the plinth, set into the slope
+    add(new THREE.BoxGeometry(L, wall, D), timber, 0, 1 + wall / 2, 0);
+    // a cross wing with a tall gable
+    add(new THREE.BoxGeometry(16, wall + 2, D + 10), timber, -6, 1 + (wall + 2) / 2, 0);
+    // roofs: long gables
+    const gable = (len, span, rise) => {
+      const sh = new THREE.Shape();
+      sh.moveTo(-span / 2 - 1.5, 0);
+      sh.lineTo(0, rise);
+      sh.lineTo(span / 2 + 1.5, 0);
+      sh.lineTo(-span / 2 - 1.5, 0);
+      const g = new THREE.ExtrudeGeometry(sh, { depth: len + 3, bevelEnabled: false });
+      g.translate(0, 0, -(len + 3) / 2);
+      return g;
+    };
+    const r1 = add(gable(L, D, 6), roofM, 0, 1 + wall, 0);
+    r1.rotation.y = Math.PI / 2;
+    add(gable(D + 10, 16, 7.5), roofM, -6, 1 + wall + 2, 0);
+    // windows: a lit band along each long side
+    for (const sd of [-1, 1]) {
+      for (let k = 0; k < 9; k++) {
+        if (Math.abs(-L / 2 + 3 + k * 5.2 + 6) < 8) continue;
+        add(new THREE.PlaneGeometry(2.6, 2.2), glass, -L / 2 + 3 + k * 5.2, 3.6, sd * (D / 2 + 0.05)).rotation.y = sd > 0 ? 0 : Math.PI;
+      }
+    }
+    // a chimney of stone
+    add(new THREE.BoxGeometry(2.4, 6, 2.4), stone, 14, 1 + wall + 3.5, -3);
+    grp.position.set(x, ground, z);
+    grp.rotation.y = -((CLUBHOUSE.heading - hole.frame.heading) * Math.PI) / 180;
+    grp.traverse((o) => {
+      if (o.isMesh) o.castShadow = o.receiveShadow = true;
+    });
+    this.holeGroup.add(grp);
   }
 
   /** Ponds: a rippling surface sitting in each hollow, fading out where the bank comes up through it. */
@@ -1363,8 +2155,9 @@ export class ShotView {
         const x = line[i][0] + nx * o;
         const y = line[i][1] + ny * o;
         const q = i * m + k;
-        pos.set([x, level, y], q * 3);
-        depth[q] = me && T.pondOut(me, x, y) > 0 ? -0.05 : level - H(x, y);
+        const lv = me?.world ? this.hole.waterLevel(x, y) + 0.04 : level;
+        pos.set([x, lv, y], q * 3);
+        depth[q] = me && T.pondOut(me, x, y) > 0 ? -0.05 : lv - H(x, y);
       }
     }
     const idx = [];
@@ -1462,6 +2255,37 @@ export class ShotView {
     }
     this.oldTrees = [];
     this.plantTrees();
+  }
+
+  /** Choose the time of day (a key of TIMES); it shows at once, the tree shadows recast for the new sun. */
+  setTime(key) {
+    this.timeKey = key in TIMES ? key : 'midday';
+    if (!this.hole) return;
+    this.applyTime(this.hole);
+    if (this.forest) {
+      if (SURF.uShade.value !== NO_SHADE) SURF.uShade.value.dispose();
+      SURF.uShade.value = treeShade(this.forest.plants, SURF.uSurfBox.value, SUN_DIR, this.hole);
+    }
+  }
+
+  applyTime(hole) {
+    const t = TIMES[this.timeKey] || TIMES.midday;
+    useSky(t.sky, this.scene.fog);
+    this.sun.color.setHex(t.sun);
+    this.sun.intensity = t.sunI;
+    this.hemi.color.setHex(t.hemi[0]);
+    this.hemi.groundColor.setHex(t.hemi[1]);
+    this.hemi.intensity = t.hemi[2];
+    this.renderer.toneMappingExposure = t.exposure;
+    this.scene.fog.near = t.fog[0];
+    this.scene.fog.far = t.fog[1];
+    this.seaColors = t.sea;
+    if (this.ocean) {
+      const u = this.ocean.material.uniforms;
+      u.uDeep.value.set(t.sea[0]);
+      u.uMid.value.set(t.sea[1]);
+      u.uShallow.value.set(t.sea[2]);
+    }
   }
 
   plantTrees() {
@@ -1578,8 +2402,8 @@ export class ShotView {
       const o = out(x, y);
       if (o < 1.5 || o > 60) continue;
       const r = 3 + rnd() * 3.5;
-      if (!free(x, y, r, 0.55) || this.inRiver?.(x, y, r)) continue;
-      const t = { x, y, r, h: r * 2.2 + 3 + rnd() * 6, v: Math.floor(rnd() * 8), rot: rnd() * Math.PI * 2, pine: rnd() < 0.35 };
+      if (!free(x, y, r, 0.55) || this.inRiver?.(x, y, r) || this.bareAt?.(x, y)) continue;
+      const t = { x, y, r, h: r * 2.2 + 3 + rnd() * 6, v: Math.floor(rnd() * 8), rot: rnd() * Math.PI * 2, pine: rnd() < (hole.world ? 0.86 : 0.35) };
       put(t);
       fill.push(t);
     }
@@ -1591,7 +2415,7 @@ export class ShotView {
       const o = out(x, y);
       if (o < 0.5 || o > 9) continue;
       const r = 1.6 + rnd() * 1.6;
-      if (this.inRiver?.(x, y, r)) continue;
+      if (this.inRiver?.(x, y, r) || this.bareAt?.(x, y)) continue;
       if (bushes.some((b) => Math.hypot(b.x - x, b.y - y) < (r + b.r) * 0.8)) continue;
       bushes.push({ x, y, r, h: r * 1.5 + rnd(), v: Math.floor(rnd() * 4), rot: rnd() * Math.PI * 2, bush: true });
     }
@@ -1676,7 +2500,16 @@ export class ShotView {
     const piney = [0x2f6238, 0x285a33, 0x3a6c3c].map((c) => new THREE.Color(c));
 
     // Trees round the hole, then woods on the hills beyond it.
-    const list = hole.trees.map((t) => ({ ...t, pine: t.v >= 6 }));
+    const list = hole.trees.map((t) => ({ ...t, pine: t.pine ?? t.v >= 6 }));
+    const pineShare = hole.world ? 0.86 : 0.35;
+    // (on the property: no trees in the sea, on the rocks or the sand, and few on the windswept bluffs)
+    const bare = hole.world
+      ? (x, y) => {
+          const wd = hole.world(x, y);
+          return wd.sea || wd.cliff > 0.05 || wd.beach > 0.2 || wd.d < 14 || rnd() < wd.coastal * 0.6 + (wd.d < 30 ? 0.3 : 0);
+        }
+      : () => false;
+    this.bareAt = bare;
     const { w, h } = hole.bounds;
     // (no tree stands in a river as it runs away through the woods)
     const rivers = (hole.water || []).filter((wd) => wd.line);
@@ -1690,8 +2523,8 @@ export class ShotView {
       if (out < 38 || out > 290) continue;
       if (rnd() > 0.85 - out / 600) continue;
       const r = 4.5 + rnd() * 5;
-      if (wet(x, y, r)) continue;
-      far.push({ x, y, r, h: r * 2.3 + 4 + rnd() * 6, v: Math.floor(rnd() * 8), rot: rnd() * Math.PI * 2, pine: rnd() < 0.35 });
+      if (wet(x, y, r) || bare(x, y)) continue;
+      far.push({ x, y, r, h: r * 2.3 + 4 + rnd() * 6, v: Math.floor(rnd() * 8), rot: rnd() * Math.PI * 2, pine: rnd() < pineShare });
     }
 
     this.treeData = [...list, ...this.woodsFill(hole, list, rnd), ...far];
@@ -1776,6 +2609,7 @@ export class ShotView {
       { r: 1050, lo: 95, hi: 230, haze: 0.5, col: 0x3a5a58 },
     ];
     for (const L of layers) {
+      if (hole.world && L.r < 900) continue; // (the property's own hills stand in for the nearer ridge)
       const seg = 220;
       const ph = [rnd() * 9, rnd() * 9, rnd() * 9];
       const v = [];
@@ -1786,9 +2620,13 @@ export class ShotView {
       for (let i = 0; i <= seg; i++) {
         const a = (i / seg) * Math.PI * 2;
         const n = 0.5 + 0.3 * Math.sin(a * 3 + ph[0]) + 0.15 * Math.sin(a * 7 + ph[1]) + 0.05 * Math.sin(a * 19 + ph[2]) + (rnd() - 0.5) * 0.04;
-        const y = L.lo + (L.hi - L.lo) * Math.max(0, Math.min(1, n));
+        let y = L.lo + (L.hi - L.lo) * Math.max(0, Math.min(1, n));
         const x = cx + Math.cos(a) * L.r;
         const z = cz + Math.sin(a) * L.r;
+        if (hole.world) {
+          const [px, py] = hole.frame.toProp(x, z);
+          y = skylineAt(px, py) * (L.r > 900 ? 1.25 : 0.7);
+        }
         v.push(x, -30, z, x, y, z);
         col.push(base.r, base.g, base.b, top.r, top.g, top.b);
         if (i < seg) {
@@ -1917,7 +2755,8 @@ export class ShotView {
     const ROWS = waving ? 12 : 8;
     const flagGeo = new THREE.PlaneGeometry(0.6, 0.4, COLS, ROWS);
     flagGeo.translate(0.3 + 0.011, -0.2, 0);
-    const flagMat = new THREE.MeshStandardMaterial({ map: flagTexture(label ?? (this.hole.index ?? 0) + 1, ...(colors || [])), roughness: 0.86, side: THREE.DoubleSide });
+    // cloth: matte (no shine at all, so Lambert), with the weave as a fine bump
+    const flagMat = new THREE.MeshLambertMaterial({ map: flagTexture(label ?? (this.hole.index ?? 0) + 1, ...(colors || [])), bumpMap: weaveBump(), bumpScale: 0.6, side: THREE.DoubleSide });
     if (waving) addTranslucency(flagMat, FLAG_SUN);
     const flag = new THREE.Mesh(flagGeo, flagMat);
     flag.position.set(x, gy + H - 0.025, y);
@@ -2668,6 +3507,14 @@ export class ShotView {
     this.sky.position.copy(this.camPos);
     this.sky.material.uniforms.uTime.value = now / 1000;
     for (const wm of this.waterMats || []) wm.uniforms.uTime.value = now / 1000;
+    if (this.ocean) {
+      this.ocean.material.uniforms.uTime.value = now / 1000;
+      this.ocean.material.uniforms.uWind.value = G.wind?.mph ?? 8;
+    }
+    if (this.hole?.world) {
+      this.birds ??= new Seabirds(this.scene);
+      this.birds.update(Math.min(0.1, dt || 0.016), now / 1000, this.camPos, this.camera.getWorldDirection(this.lookDir ??= new THREE.Vector3()), this.seaward);
+    } else if (this.birds) this.birds.mesh.count = 0;
     this.grass?.update(now / 1000, G.wind?.vx || 0, G.wind?.vy || 0);
     this.forest?.update(this.camPos, this.camera.getWorldDirection(this.lookDir ??= new THREE.Vector3()), now / 1000, G.wind?.vx || 0, G.wind?.vy || 0, SUN_DIR);
     // Zoom in a little as the ball flies away.
@@ -2706,7 +3553,7 @@ export class ShotView {
       sl.alpha += (want - sl.alpha) * Math.min(1, dt * 4);
       sl.mesh.visible = sl.alpha > 0.01;
       sl.mat.uniforms.uAlpha.value = sl.alpha;
-      const size = this.mode === 'read' ? 0.12 : 0.17;
+      const size = this.mode === 'read' ? 0.065 : 0.08;
       sl.mat.uniforms.uSize.value = size;
       sl.mat.uniforms.uScale.value = this.renderer.domElement.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
       if (sl.mesh.visible) this.flowSlope(dt, size * 0.5);

@@ -646,6 +646,7 @@ export function setQuickResults(on) {
 }
 
 export function showResult({ banner = '', bad = false, eyebrow, outcome = [], next = 'Next Shot', delay = 650 }) {
+  $('repTap').classList.add('hidden'); // (main shows it when the ball stops inside two feet)
   const b = $('repBanner');
   b.textContent = banner;
   b.classList.toggle('bad', bad);

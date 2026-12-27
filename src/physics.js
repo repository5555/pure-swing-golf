@@ -345,7 +345,7 @@ export function simulateShot(o) {
     if (!o.greenGrad) return slope;
     const gr = o.greenGrad(q[0] / YD, -q[1] / YD);
     const m = Math.hypot(gr.x, gr.y);
-    const k = m > 0.08 ? 0.08 / m : 1;
+    const k = m > 0.05 ? 0.05 / m : 1;
     return [-GK * gr.x * k, GK * gr.y * k];
   };
   // Off the green: the real slope of the ground. A rolling ball feels 5/7 of gravity along it.

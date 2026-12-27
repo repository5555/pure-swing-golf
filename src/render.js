@@ -175,6 +175,106 @@ function deepRough(hole) {
 }
 
 /** Paint the ground for a region of the hole at S device pixels per yard. */
+/**
+ * The property's shore round a hole, at a yard a pixel over the hole's ground (worked out once a hole):
+ * the sea (deep blue on the map; in 3D its bed, under the water surface), the rock of the cliffs and sea
+ * stacks, the cove's sand, and the windswept bunch grass along the bluffs. Also a mask of the bare
+ * ground (rock, sand, sea bed) for the 3D view, where no turf grows.
+ */
+const coastCache = new WeakMap();
+export function coastLayers(hole, ox, oy, wYd, hYd) {
+  const key = ox + ',' + oy + ',' + wYd + ',' + hYd;
+  const hit = coastCache.get(hole);
+  if (hit && hit.key === key) return hit;
+  const W = Math.ceil(wYd);
+  const H = Math.ceil(hYd);
+  const mk = () => {
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    return c;
+  };
+  const map = mk();
+  const bed = mk();
+  const bare = mk();
+  const im = [map, bed, bare].map((c) => c.getContext('2d').createImageData(W, H));
+  const rnd = mulberry32(hole.seed * 5 + 3);
+  const put = (img, o, r, g, b, a) => {
+    img.data[o] = r;
+    img.data[o + 1] = g;
+    img.data[o + 2] = b;
+    img.data[o + 3] = a;
+  };
+  for (let j = 0; j < H; j++) {
+    for (let i = 0; i < W; i++) {
+      const x = ox + i;
+      const y = oy + j;
+      const w = hole.world(x, y);
+      const o = (j * W + i) * 4;
+      const n = rnd() * 16 - 8;
+      if (w.sea || w.h < 0.15) {
+        // the sea: on the map, blue (lighter in the shallows and the surf); in 3D, its bed
+        const dpt = Math.max(0, -w.h);
+        const k = Math.min(1, dpt / 14);
+        put(im[0], o, 61 - 40 * k + n * 0.3, 143 - 70 * k + n * 0.3, 191 - 60 * k, 255);
+        const sandy = w.beach > 0.2 ? 1 : 0.35;
+        put(im[1], o, (96 + 40 * sandy) * (1 - 0.5 * k) + n, (92 + 34 * sandy) * (1 - 0.5 * k) + n, (74 + 20 * sandy) * (1 - 0.45 * k) + n, 255);
+        put(im[2], o, 30, 0, 0, 255);
+        if (w.cliff > 0.5 && w.h > -1.2) {
+          // rocks breaking the surface at the foot of the cliffs
+          put(im[0], o, 104 + n, 98 + n, 86 + n, 255);
+          put(im[1], o, 92 + n, 86 + n, 76 + n, 255);
+        }
+        continue;
+      }
+      if (w.cliff > 0.35) {
+        // bare rock: grey-brown, banded and mottled
+        const band = Math.sin(w.h * 1.7 + x * 0.05) * 10;
+        const r = 112 + band + n;
+        put(im[0], o, r, r - 6, r - 18, 255);
+        put(im[1], o, r, r - 6, r - 18, 255);
+        put(im[2], o, 30, 0, 0, 255);
+        continue;
+      }
+      if (w.beach > 0.25) {
+        put(im[0], o, 214 + n, 198 + n, 150 + n, 255);
+        put(im[1], o, 196 + n, 182 + n, 140 + n, 255);
+        put(im[2], o, 30, 0, 0, 255);
+        continue;
+      }
+      // the bluffs: coastal grass in drifts (green in the hollows, tawny and dry where the wind takes it),
+      // patches of sage, and a few pale flowers; fading into the plain rough inland
+      const a = Math.min(1, w.coastal * 1.1 + w.cliff * 1.5) * 0.8;
+      if (a > 0.02) {
+        const big = valueNoise(x / 24, y / 24, 401) * 0.65 + valueNoise(x / 9, y / 9, 403) * 0.35;
+        const dry = Math.min(1, Math.max(0, (big - 0.42) / 0.3)) * (0.5 + 0.5 * w.coastal);
+        const t = rnd();
+        let r = 96 + (150 - 96) * dry + 18 * t + n;
+        let g = 126 + (146 - 126) * dry + 12 * t + n;
+        let b = 58 + (80 - 58) * dry + n;
+        const shrub = valueNoise(x / 6, y / 6, 409) * 0.6 + valueNoise(x / 2.5, y / 2.5, 411) * 0.4;
+        // (patches of a cooler sage green, faint: dark patches here read as shadows with no trees)
+        if (shrub > 0.64 && w.cliff < 0.2) {
+          const k = Math.min(1, (shrub - 0.64) / 0.1) * 0.3;
+          r += (100 - r) * k;
+          g += (124 - g) * k;
+          b += (84 - b) * k;
+        } else if (t > 0.985 && dry < 0.6) {
+          r = 214;
+          g = 206;
+          b = 168;
+        }
+        put(im[0], o, r, g, b, a * 255);
+        put(im[1], o, r, g, b, a * 255);
+      }
+    }
+  }
+  [map, bed, bare].forEach((c, i) => c.getContext('2d').putImageData(im[i], 0, 0));
+  const out = { key, map, bed, bare, ox, oy, W, H };
+  coastCache.set(hole, out);
+  return out;
+}
+
 export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
   const c = document.createElement('canvas');
   c.width = Math.ceil(wYd * S);
@@ -220,6 +320,16 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
     g.filter = 'blur(' + Math.max(0.5, S * 0.8) + 'px)';
     g.drawImage(deepRough(hole), 0, 0, Math.ceil(w), Math.ceil(h));
     g.filter = 'none';
+    g.restore();
+  }
+
+  // The property's shore: the sea, the cliffs and the cove's sand (over the rough and the woods floor)
+  if (hole.world) {
+    const M = 40;
+    const L = coastLayers(hole, -M, -M, w + M * 2, h + M * 2);
+    g.save();
+    g.imageSmoothingEnabled = true;
+    g.drawImage(opts.bed ? L.bed : L.map, L.ox, L.oy, L.W, L.H);
     g.restore();
   }
 
@@ -338,6 +448,23 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
     g.strokeStyle = 'rgba(40,75,30,0.55)';
     g.lineWidth = 1.4;
     g.stroke(bp);
+    if (opts.bed) {
+      // 3D view: the sun does the shading, so even, bright sand (a touch darker and damper towards the
+      // middle, where it's been splashed out and settles), a cut sod edge, and sand flecked over the lip
+      const sg = g.createRadialGradient(b.cx, b.cy, 0, b.cx, b.cy, Math.max(b.rx, b.ry) * 1.3);
+      sg.addColorStop(0, '#ddcfa6');
+      sg.addColorStop(0.7, '#e9dcb4');
+      sg.addColorStop(1, '#efe3be');
+      g.fillStyle = sg;
+      g.fill(bp);
+      g.clip(bp);
+      g.strokeStyle = 'rgba(96,78,44,0.35)';
+      g.lineWidth = 1.2;
+      g.stroke(bp);
+      noiseFill(g, noise, S, bp);
+      g.restore();
+      return;
+    }
     const sg = g.createLinearGradient(b.cx - b.rx, b.cy - b.ry, b.cx + b.rx, b.cy + b.ry);
     sg.addColorStop(0, '#f3e6bb');
     sg.addColorStop(1, C.sandDark);
