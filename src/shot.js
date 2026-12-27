@@ -42,15 +42,18 @@ export const PUTT_MAX = 30; // yards of roll on the green for a full putting str
  *   scatter how unpredictable it comes out (degrees of random start line and curve)
  *   grab    deep grass wraps the hosel and shuts the face: pulls it left with a hook
  *   comp    trims the swing speed so the extra launch and lower spin don't win the distance back
+ *   flyer   the chance of a flyer: grass trapped between the face and the ball takes most of the spin
+ *           away, so it comes out hot, flies on and runs (spin retention from launch-monitor ranges:
+ *           first cut 75–95%, light rough 55–85%, flyer 30–65%, heavy rough 20–70%)
  */
 export const LIES = {
   tee: { carry: 1, spin: 1, launch: 0, scatter: 0 },
   fairway: { carry: 0.97, spin: 1, launch: 0, scatter: 0 },
   fringe: { carry: 0.96, spin: 0.95, launch: 0, scatter: 0.2 },
   green: { carry: 0.96, spin: 0.95, launch: 0, scatter: 0.2 },
-  firstcut: { carry: 0.95, spin: 0.92, launch: 0.5, scatter: 0.6, comp: 0.99 },
-  rough: { carry: 0.9, spin: 0.78, launch: 1, scatter: 1.4, comp: 0.98 },
-  deep: { carry: 0.8, spin: 0.62, launch: 2.5, scatter: 2.6, grab: 3, comp: 0.975 },
+  firstcut: { carry: 0.96, spin: 0.85, launch: 0.5, scatter: 0.6, comp: 0.99 },
+  rough: { carry: 0.94, spin: 0.66, launch: 1, scatter: 1.4, comp: 0.98, flyer: 0.25 },
+  deep: { carry: 0.84, spin: 0.42, launch: 2.5, scatter: 2.6, grab: 3, comp: 0.975, flyer: 0.08 },
   bunker: { carry: 0.62, spin: 0.7, launch: 0, scatter: 1.2 },
 };
 const SAND_SHOT = { carry: 0.86, spin: 0.85, launch: 0, scatter: 0.6 }; // sand wedge out of a bunker
@@ -73,8 +76,10 @@ export function expectedCarry(club, lie) {
 export const powerToCarry = (club, p) => club.carry * Math.pow(Math.max(0, p), 1.08);
 export const powerToPutt = (p) => PUTT_MAX * Math.pow(Math.max(0, p), 1.4);
 
-// Spin drops on part swings.
-const spinAt = (club, f) => club.spin * (0.45 + 0.55 * Math.min(f, 1.1));
+// Spin drops on part swings, and faster than the ball speed: a full wedge spins at 9–10,000 rpm, a 50
+// yard pitch at about 7,000, a 25 yard one at about 3,500 and a little chip at 2,000 (spin grows with how
+// hard the face squeezes the ball, so a soft, slow strike gets little of it).
+const spinAt = (club, f) => club.spin * (f < 1 ? Math.pow(Math.max(f, 0), 1.35) : Math.min(f, 1.1));
 
 /** Carry as a function of swing speed, per club: built once, then inverted to find speed. */
 const tables = new Map();
@@ -174,10 +179,85 @@ function treeTest(hole, ball) {
 }
 
 /**
+ * Launch conditions for a full (non-putter) swing: ball speed (m/s), launch angle, backspin, spin axis.
+ * Pure (no course needed) so the physics bench can run the game's own numbers.
+ * swing: the swing analysis; spin: −1 (back) … +1 (top) spin control; loft: degrees added at address;
+ * slope: the lie's slope; curveDeg: face-to-path curve after the lie's scatter; rand: the dice (flyers).
+ */
+export function fullLaunch({ club, lie, swing, spin = 0, loft = 0, slope = null, curveDeg = swing.curveDeg, rand = Math.random }) {
+  const le = lieEffect(club, lie);
+  const flyer = !!le.flyer && rand() < le.flyer;
+  const target = powerToCarry(club, swing.power) * le.carry * (le.comp ?? 1) * swing.paceMult;
+  let f = speedFracFor(club, target) * swing.contactMult * (swing.strikeMult ?? 1);
+  let launch = club.launch;
+  let spinRpm = spinAt(club, f);
+
+  switch (swing.contactLabel) {
+    case 'Thin':
+      launch = Math.max(3, launch - 4);
+      spinRpm *= 0.6;
+      break;
+    case 'Topped':
+      // struck with the bottom edge: it comes off low and slow and skips along the ground
+      launch = 1.5;
+      spinRpm *= 0.2;
+      f *= 0.55;
+      break;
+    case 'Heavy':
+      launch += 1;
+      spinRpm *= 1.1;
+      break;
+    case 'Chunked':
+      launch += 2;
+      spinRpm *= 1.15;
+      f *= 0.85;
+      break;
+    case 'Shank':
+      launch *= 0.65;
+      spinRpm *= 0.55;
+      break;
+    case 'Toe':
+    case 'Heel':
+      launch -= 1.5;
+      spinRpm *= 0.8;
+      break;
+  }
+  // Spin control: backspin flies a touch higher and stops, topspin flies lower and runs.
+  const top = Math.max(0, spin);
+  const back = Math.max(0, -spin);
+  spinRpm *= 1 + 0.4 * back - 0.55 * top;
+  launch += 1.5 * back - 2 * top;
+  spinRpm *= le.spin;
+  launch += le.launch;
+  if (flyer) {
+    spinRpm *= 0.55;
+    launch -= 0.5;
+    f *= 1.02;
+  }
+  // Loft at address: take it off for a low, running flight with less spin; add it for a high, soft one.
+  if (loft) {
+    launch = Math.max(2, launch + loft * 0.8);
+    spinRpm *= clamp(1 + loft * 0.035, 0.55, 1.5);
+    f *= clamp(1 - loft * 0.006, 0.88, 1.04);
+  }
+
+  // Uphill adds loft (higher and shorter); downhill takes it off (lower, and it runs).
+  if (slope) {
+    launch = Math.max(2, launch + slope.along * 0.75);
+    spinRpm *= clamp(1 + slope.along * 0.02, 0.75, 1.3);
+    f *= 1 - Math.max(0, slope.along) * 0.006 - Math.max(0, -slope.across) * 0.004;
+  }
+  // Face-to-path tilts the spin axis: that's what curves the ball.
+  const axisDeg = clamp(curveDeg * 2.2 * club.curveK, -45, 45);
+  const speed = speedTable(club).full * f;
+  return { speed, launchDeg: launch, spinRpm, axisDeg, h0: lie === 'tee' ? 0.03 : 0, flyer };
+}
+
+/**
  * Build a shot from the swing analysis: work out launch conditions, simulate, and
  * return a playback object for advance().
  */
-export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft = 0, slope = null, pinIn = true }) {
+export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft = 0, slope = null, pinIn = true, tapIn = false }) {
   const le = lieEffect(club, lie);
   let startDeg = swing.startDeg;
   let curveDeg = swing.curveDeg;
@@ -214,6 +294,12 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft
     ground: groundFrom(hole, ball),
   };
 
+  // a tap-in: straight in from inches, nothing on the green to turn it
+  if (tapIn) {
+    common.greenGrad = null;
+    common.slope = null;
+    common.heading = aim;
+  }
   let sim;
   if (club.putter) {
     // Roll distance from the stroke, then the speed that rolls that far on this surface.
@@ -221,73 +307,17 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft
     const decel = (SURF[lieSurface(lie)] || SURF.green).roll;
     sim = simulateShot({ ...common, speed: 0, launchDeg: 0, rollSpeed: Math.sqrt(2 * decel * d * YD) });
   } else {
-    const target = powerToCarry(club, swing.power) * le.carry * (le.comp ?? 1) * swing.paceMult;
-    let f = speedFracFor(club, target) * swing.contactMult * (swing.strikeMult ?? 1);
-    let launch = club.launch;
-    let spinRpm = spinAt(club, f);
-
-    switch (swing.contactLabel) {
-      case 'Thin':
-        launch = Math.max(3, launch - 4);
-        spinRpm *= 0.6;
-        break;
-      case 'Topped':
-        // struck with the bottom edge: it comes off low and slow and skips along the ground
-        launch = 1.5;
-        spinRpm *= 0.2;
-        f *= 0.55;
-        break;
-      case 'Heavy':
-        launch += 1;
-        spinRpm *= 1.1;
-        break;
-      case 'Chunked':
-        launch += 2;
-        spinRpm *= 1.15;
-        f *= 0.85;
-        break;
-      case 'Shank':
-        launch *= 0.65;
-        spinRpm *= 0.55;
-        break;
-      case 'Toe':
-      case 'Heel':
-        launch -= 1.5;
-        spinRpm *= 0.8;
-        break;
-    }
-    // Spin control: backspin flies a touch higher and stops, topspin flies lower and runs.
-    const top = Math.max(0, spin);
-    const back = Math.max(0, -spin);
-    spinRpm *= 1 + 0.4 * back - 0.55 * top;
-    launch += 1.5 * back - 2 * top;
-    spinRpm *= le.spin;
-    launch += le.launch;
-    // Loft at address: take it off for a low, running flight with less spin; add it for a high, soft one.
-    if (loft) {
-      launch = Math.max(2, launch + loft * 0.8);
-      spinRpm *= clamp(1 + loft * 0.035, 0.55, 1.5);
-      f *= clamp(1 - loft * 0.006, 0.88, 1.04);
-    }
-
-    // Uphill adds loft (higher and shorter); downhill takes it off (lower, and it runs).
-    if (slope) {
-      launch = Math.max(2, launch + slope.along * 0.75);
-      spinRpm *= clamp(1 + slope.along * 0.02, 0.75, 1.3);
-      f *= 1 - Math.max(0, slope.along) * 0.006 - Math.max(0, -slope.across) * 0.004;
-    }
-    // Face-to-path tilts the spin axis: that's what curves the ball.
-    const axisDeg = clamp(curveDeg * 2.2 * club.curveK, -45, 45);
-    const speed = speedTable(club).full * f;
+    const L = fullLaunch({ club, lie, swing, spin, loft, slope, curveDeg });
     sim = simulateShot({
       ...common,
-      h0: lie === 'tee' ? 0.03 : 0,
-      speed,
-      launchDeg: launch,
-      spinRpm,
-      axisDeg,
+      h0: L.h0,
+      speed: L.speed,
+      launchDeg: L.launchDeg,
+      spinRpm: L.spinRpm,
+      axisDeg: L.axisDeg,
       tree: treeTest(hole, ball),
     });
+    sim.flyer = L.flyer;
   }
 
   return {

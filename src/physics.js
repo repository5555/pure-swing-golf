@@ -18,11 +18,18 @@ const K = (0.5 * RHO * Math.PI * R * R) / MASS; // aero accel = K · C · v²
 const SPIN_DECAY = 1 / 24; // fraction of spin lost per second in flight
 
 export const PHYS = {
-  cdBase: 0.24,
-  cdSpin: 0.18,
-  clCoef: 0.44,
-  clExp: 0.4,
-  clMax: 0.32,
+  // (fitted to PGA Tour launch monitor averages, driver to wedge: ball speed, launch and spin in; carry,
+  // landing angle and peak height out: devtest/aerofit.mjs)
+  cdBase: 0.229,
+  cdSpin: 0.17,
+  // A dimpled ball's drag climbs again as it slows (below the speed where the dimples keep the air
+  // clinging to it): what steepens a ball's fall at the end of its flight.
+  cdRe: 0.22,
+  reHi: 27.5, // m/s: no extra drag above this
+  reLo: 23.25, // m/s: all of it below this
+  clCoef: 0.407,
+  clExp: 0.35,
+  clMax: 0.46,
   sampleDt: 1 / 60,
   cupR: 0.05398, // m — a regulation 4¼ in cup (as drawn)
   cupCaptureSpeed: 1.55, // m/s through the middle of the cup
@@ -31,6 +38,12 @@ export const PHYS = {
   // gentle roll: above skidSpeed the rolling resistance climbs with the square of the excess speed.
   skidSpeed: 8, // m/s
   skidDrag: 0.05,
+  // Landing: the first contact is brief and the ball is coming in steep and fast, so the turf only gets
+  // part of its grip on the spin and the ball hops on forward; it's the second, gentler contact and the
+  // skid after it where the backspin bites, checks it and, with enough left, draws it back.
+  firstGrip: 0.22, // share of the turf's grip in the first contact
+  firstKeep: 0.15, // the least forward speed (share) the first hop keeps
+  skidGrip: 1, // sliding grip in the skid, as a share of the surface's mu
 };
 
 /** How each surface treats a landing ball and a rolling ball. */
@@ -38,7 +51,7 @@ export const PHYS = {
 // soft = how much a steep landing digs in (per m/s of vertical speed),
 // bite = how much backspin grips (per m/s of spin at the ball's surface), roll = rolling resistance (m/s²).
 export const SURF = {
-  green: { e: 0.3, mu: 0.45, damp: 1.0, soft: 0.032, bite: 0.036, roll: 0.58 },
+  green: { e: 0.25, mu: 0.45, damp: 1.0, soft: 0.04, bite: 0.05, roll: 0.58 },
   fringe: { e: 0.3, mu: 0.42, damp: 0.95, soft: 0.03, bite: 0.025, roll: 1.2 },
   fairway: { e: 0.34, mu: 0.38, damp: 0.92, soft: 0.022, bite: 0.015, roll: 1.6 },
   tee: { e: 0.34, mu: 0.38, damp: 0.92, soft: 0.022, bite: 0.015, roll: 1.6 },
@@ -48,8 +61,9 @@ export const SURF = {
 
 const mphToMs = (v) => v * 0.44704;
 
-function aero(S) {
-  const cd = PHYS.cdBase + PHYS.cdSpin * S;
+function aero(S, sp) {
+  const re = PHYS.cdRe ? PHYS.cdRe * Math.min(1, Math.max(0, (PHYS.reHi - sp) / (PHYS.reHi - PHYS.reLo))) : 0;
+  const cd = PHYS.cdBase + PHYS.cdSpin * S + re;
   const cl = S <= 0 ? 0 : Math.min(PHYS.clMax, PHYS.clCoef * Math.pow(S, PHYS.clExp));
   return { cd, cl };
 }
@@ -225,7 +239,7 @@ export function simulateShot(o) {
     const ry = vv[1] - wind[1] * wf;
     const rz = vv[2];
     const sp = Math.hypot(rx, ry, rz) || 1e-6;
-    const { cd, cl } = aero((R * ww) / sp);
+    const { cd, cl } = aero((R * ww) / sp, sp);
     // lift direction = axis × v̂
     let lx = axis[1] * rz - axis[2] * ry;
     let ly = axis[2] * rx - axis[0] * rz;
@@ -353,6 +367,7 @@ export function simulateShot(o) {
   let airborne = p[2] > 0.001 || v[2] < 0;
   let rolling = !airborne && o.rollSpeed != null;
   let landed = false;
+  let impacts = 0;
   const gdt = 1 / 480;
   for (let guard = 0; guard < 480 * 40; guard++) {
     const surf = o.surface(p[0] / YD, -p[1] / YD);
@@ -393,13 +408,14 @@ export function simulateShot(o) {
         // Friction impulse at the contact patch: slip velocity = u + s·R (backspin adds slip).
         const backspin = Math.max(0, s * R); // m/s of backspin at the ball's surface
         const slip = u + s * R;
-        const J = Math.min(sf.mu * (1 + e) * vy, Math.abs(slip) / 3.5);
+        const first = impacts++ === 0;
+        const J = Math.min(sf.mu * (first ? PHYS.firstGrip : 1) * (1 + e) * vy, Math.abs(slip) / 3.5);
         const sg = Math.sign(slip);
         u -= J * sg;
         s -= ((2.5 * J) / R) * sg;
         // The turf gives under a steep landing and soaks up forward speed, and backspin
         // bites into it. Enough spin on a soft surface pulls the ball back (k < 0).
-        const k = Math.min(1, Math.max(-0.32, 1 - sf.soft * vy - sf.bite * backspin));
+        const k = first ? Math.min(1, Math.max(PHYS.firstKeep, 1 - sf.soft * vy)) : Math.min(1, Math.max(-0.32, 1 - sf.soft * vy - sf.bite * backspin));
         u *= sf.damp * k;
         if (k < 0) out.spunBack = true;
         v = [dx * u, dy * u, vy * e];
@@ -436,7 +452,7 @@ export function simulateShot(o) {
       else {
         const u0 = u0r;
         const slip = u0 + s * R;
-        const fr = sf.mu * GRAV * gdt * 0.6;
+        const fr = sf.mu * GRAV * gdt * PHYS.skidGrip;
         const J = Math.min(fr, Math.abs(slip) / 3.5);
         const sg = Math.sign(slip);
         const dx = u0 > 1e-6 ? v[0] / u0 : dirE;
@@ -445,6 +461,12 @@ export function simulateShot(o) {
         s -= ((2.5 * J) / R) * sg;
         v[0] = dx * u1;
         v[1] = dy * u1;
+        // Checked and drawn back: going the other way now, the backspin it still has is forward roll for
+        // the new direction (spin is measured against the way it's going), so it rolls back.
+        if (u1 < 0) {
+          s = -s;
+          out.spunBack = true;
+        }
       }
       const sp = Math.hypot(v[0], v[1]);
       const fast = Math.max(0, sp - PHYS.skidSpeed);

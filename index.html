@@ -20,27 +20,27 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./src/audio.js": "./src/audio.js?v=my62yvbg",
-        "./src/ballart.js": "./src/ballart.js?v=my62yvbg",
-        "./src/cloth.js": "./src/cloth.js?v=my62yvbg",
-        "./src/clubart.js": "./src/clubart.js?v=my62yvbg",
-        "./src/course.js": "./src/course.js?v=my62yvbg",
-        "./src/effects.js": "./src/effects.js?v=my62yvbg",
-        "./src/eztree.js": "./src/eztree.js?v=my62yvbg",
-        "./src/golfer.js": "./src/golfer.js?v=my62yvbg",
-        "./src/grass.js": "./src/grass.js?v=my62yvbg",
-        "./src/hud.js": "./src/hud.js?v=my62yvbg",
-        "./src/main.js": "./src/main.js?v=my62yvbg",
-        "./src/physics.js": "./src/physics.js?v=my62yvbg",
-        "./src/render.js": "./src/render.js?v=my62yvbg",
-        "./src/shot.js": "./src/shot.js?v=my62yvbg",
-        "./src/skies.js": "./src/skies.js?v=my62yvbg",
-        "./src/swing.js": "./src/swing.js?v=my62yvbg",
-        "./src/terrain.js": "./src/terrain.js?v=my62yvbg",
-        "./src/trees.js": "./src/trees.js?v=my62yvbg",
-        "./src/tutorial.js": "./src/tutorial.js?v=my62yvbg",
-        "./src/util.js": "./src/util.js?v=my62yvbg",
-        "./src/view3d.js": "./src/view3d.js?v=my62yvbg"
+        "./src/audio.js": "./src/audio.js?v=my63x477",
+        "./src/ballart.js": "./src/ballart.js?v=my63x477",
+        "./src/cloth.js": "./src/cloth.js?v=my63x477",
+        "./src/clubart.js": "./src/clubart.js?v=my63x477",
+        "./src/course.js": "./src/course.js?v=my63x477",
+        "./src/effects.js": "./src/effects.js?v=my63x477",
+        "./src/eztree.js": "./src/eztree.js?v=my63x477",
+        "./src/golfer.js": "./src/golfer.js?v=my63x477",
+        "./src/grass.js": "./src/grass.js?v=my63x477",
+        "./src/hud.js": "./src/hud.js?v=my63x477",
+        "./src/main.js": "./src/main.js?v=my63x477",
+        "./src/physics.js": "./src/physics.js?v=my63x477",
+        "./src/render.js": "./src/render.js?v=my63x477",
+        "./src/shot.js": "./src/shot.js?v=my63x477",
+        "./src/skies.js": "./src/skies.js?v=my63x477",
+        "./src/swing.js": "./src/swing.js?v=my63x477",
+        "./src/terrain.js": "./src/terrain.js?v=my63x477",
+        "./src/trees.js": "./src/trees.js?v=my63x477",
+        "./src/tutorial.js": "./src/tutorial.js?v=my63x477",
+        "./src/util.js": "./src/util.js?v=my63x477",
+        "./src/view3d.js": "./src/view3d.js?v=my63x477"
       }
     }
   </script>
@@ -295,6 +295,28 @@
     #quickBtn.on .qf-sw i { transform: translateX(16px); background: var(--ink); }
     #quickBtn .qf-state { font-size: 14px; font-weight: 700; min-width: 24px; color: rgba(244,241,234,0.75); text-transform: uppercase; }
     #quickBtn.on .qf-state { color: var(--flag); }
+    #quickBtn { overflow: hidden; }
+    #quickBtn .qf-charge { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; display: none; }
+    #quickBtn.on.charging .qf-charge { display: block; }
+    #quickBtn .qf-charge i { display: block; height: 100%; background: var(--flag); transform-origin: left; transform: scaleX(0); }
+    /* the quick-fire shot list */
+    #qfLog { left: calc(var(--safe-l) + 12px); top: calc(var(--safe-t) + 84px); padding: 8px 10px 6px; font-family: var(--cond); min-width: 220px; pointer-events: auto; }
+    body.compact #qfLog { top: calc(var(--safe-t) + 126px); left: calc(var(--safe-l) + 8px); min-width: 0; padding: 6px 8px 4px; }
+    #qfLog.hidden { display: none; }
+    #qfLog .qf-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+    #qfLog .qf-top button { background: none; border: 0; color: var(--muted); font: 700 11px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase; padding: 2px 0; cursor: pointer; }
+    #qfLog table { border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+    body.compact #qfLog table { font-size: 12px; }
+    #qfLog th { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); text-align: right; padding: 0 0 2px 10px; }
+    #qfLog th:first-child, #qfLog td:first-child { text-align: left; padding-left: 0; }
+    #qfLog td { text-align: right; padding: 1px 0 1px 10px; color: rgba(244,241,234,0.85); }
+    #qfLog td b { color: var(--cream); font-weight: 800; }
+    #qfLog td:last-child { text-align: left; font-weight: 600; }
+    #qfLog td.good { color: #8fd08a; }
+    #qfLog td.meh { color: #e8c46f; }
+    #qfLog td.bad { color: #e8896f; }
+    #qfLog tr.new td { animation: qfIn 0.5s ease-out; }
+    @keyframes qfIn { from { background: rgba(242,194,48,0.28); } to { background: transparent; } }
 
     /* Zooming the whole-hole map */
     #mapZoom { left: calc(var(--safe-l) + 12px); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 8px; }
@@ -331,6 +353,9 @@
     #pinBtn svg { width: 19px; height: 19px; }
     #pinBtn.on { background: var(--flag); color: var(--ink); border-color: var(--flag); }
     #pinBtn.hidden { display: none; }
+    #tapBtn { display: flex; align-items: center; justify-content: center; gap: 7px; align-self: flex-start; padding: 10px 16px; font: 700 15px/1 var(--cond); letter-spacing: 0.03em; background: var(--flag); color: var(--ink); border-color: var(--flag); }
+    #tapBtn svg { width: 19px; height: 19px; }
+    #tapBtn.hidden { display: none; }
     body.reading #spinCtl, body.reading #club, body.reading #lieToast { visibility: hidden; }
     @media (max-height: 720px) { #topRight { flex-direction: row; align-items: flex-start; } }
     #menuBtn[aria-expanded="true"] { background: var(--flag); border-color: var(--flag); }
@@ -705,9 +730,14 @@
     <span class="fb-time" id="flyBtnTime">0:12</span>
   </button>
 
-  <button id="quickBtn" class="hud hidden" aria-pressed="false" aria-label="Quick fire: tee up the next ball as soon as one lands">
+  <div id="qfLog" class="hud card hidden" aria-live="polite">
+    <div class="qf-top"><span id="qfHead">0 balls</span><button id="qfClear" type="button">Clear</button></div>
+    <table><thead><tr><th>Club</th><th>Carry</th><th>Total</th><th>Line</th><th>Strike</th></tr></thead><tbody id="qfRows"></tbody></table>
+  </div>
+  <button id="quickBtn" class="hud hidden" aria-pressed="false" aria-label="Quick fire: hit ball after ball without waiting for them to land">
     <span class="qf-txt"><small>Range</small><b>Quick Fire</b></span>
     <span class="qf-sw"><i></i></span><span id="quickState" class="qf-state">Off</span>
+    <span class="qf-charge"><i id="quickCharge"></i></span>
   </button>
 
   <div id="mapZoom" class="hud hidden">
@@ -739,6 +769,7 @@
 
   <div id="bottomLeft" class="hud">
     <div id="lieToast" class="card" aria-live="polite"><label>Lie</label><b id="lieToastName"></b><small id="lieToastCost"></small><small id="lieToastSlope"></small></div>
+    <button id="tapBtn" class="card hidden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="18" rx="7" ry="2.5"/><circle cx="12" cy="10" r="3"/><path d="M12 13v3"/></svg><span>Tap In</span></button>
     <button id="readBtn" class="card hidden" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Read Green</span></button>
     <button id="pinBtn" class="card hidden" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22V3"/><path d="M6 4h11l-3 3.5 3 3.5H6"/></svg><span>Pull Pin</span></button>
     <div id="spinCtl" class="card">
@@ -847,6 +878,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=my62yvbg"></script>
+  <script type="module" src="src/main.js?v=my63x477"></script>
 </body>
 </html>

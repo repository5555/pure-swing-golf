@@ -5,7 +5,7 @@ import * as THREE from 'three';
 
 const GRAV = 10.7; // yd/s²
 const MAXP = 900; // particles: droplets, sand grains, grass clippings, dirt, dust, mist
-const MAXC = 12; // tumbling pieces of turf
+const MAXC = 16; // tumbling pieces of turf (they stay where they land for a while)
 const MAXR = 12; // ripple rings on the water
 const MAXD = 40; // marks left on the ground
 
@@ -61,30 +61,103 @@ function markTexture(kind) {
     }
     g.closePath();
   };
-  if (kind === 'scar') {
-    // a divot scar: torn-out soil, darker in the middle, ragged turf at the edges
-    g.fillStyle = 'rgba(92,66,40,0.95)';
-    blob(64, 64, 58, 50, 28, 0.12);
-    g.fill();
-    g.fillStyle = 'rgba(64,44,26,0.95)';
-    blob(64, 64, 44, 34, 22, 0.15);
-    g.fill();
-    for (let i = 0; i < 220; i++) {
-      g.fillStyle = pick(['rgba(120,90,58,0.8)', 'rgba(48,33,20,0.8)', 'rgba(140,110,70,0.6)']);
-      const a = Math.random() * Math.PI * 2;
-      const r = Math.sqrt(Math.random()) * 44;
-      g.fillRect(64 + Math.cos(a) * r, 64 + Math.sin(a) * r * 0.8, rnd(1, 3), rnd(1, 3));
+  if (kind === 'scar' || kind === 'scrape') {
+    // A divot scar, seen from above, running up the texture (the way the club went): a long, round-ended
+    // cut with ragged turf at its edges. 'scar': cut clean down into the soil, shadowed along one side
+    // wall and deepest in the middle. 'scrape': a long iron's shallow brush, the soil showing through
+    // grass that's been torn but not taken.
+    const deep = kind === 'scar';
+    const W = 128, H = 128;
+    const outline = (inset) => {
+      g.beginPath();
+      const n = 40;
+      for (let i = 0; i <= n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        // a squared-off oval (straight sides, round ends), a little ragged
+        const cx = Math.cos(a), cy = Math.sin(a);
+        const k = Math.pow(Math.abs(cx) ** 3 + Math.abs(cy) ** 3, -1 / 3);
+        const j = 1 + rnd(-0.07, 0.07);
+        const x = W / 2 + cx * k * (W / 2 - 6 - inset) * j;
+        const y = H / 2 + cy * k * (H / 2 - 4 - inset) * j;
+        if (i === 0) g.moveTo(x, y);
+        else g.lineTo(x, y);
+      }
+      g.closePath();
+    };
+    if (deep) {
+      // the soil: brown, darker deep in the middle and in the shade of the left wall, lighter up the right
+      outline(0);
+      g.save();
+      g.clip();
+      const across = g.createLinearGradient(0, 0, W, 0);
+      across.addColorStop(0, '#2e2014');
+      across.addColorStop(0.22, '#4a3420');
+      across.addColorStop(0.7, '#5e4429');
+      across.addColorStop(1, '#7a5a37');
+      g.fillStyle = across;
+      g.fillRect(0, 0, W, H);
+      const along = g.createRadialGradient(W / 2, H / 2, 4, W / 2, H / 2, H * 0.6);
+      along.addColorStop(0, 'rgba(20,12,6,0.4)');
+      along.addColorStop(1, 'rgba(20,12,6,0)');
+      g.fillStyle = along;
+      g.fillRect(0, 0, W, H);
+      // crumbs, little clods and fine roots in the cut
+      for (let i = 0; i < 380; i++) {
+        g.fillStyle = pick(['rgba(140,108,70,0.7)', 'rgba(36,24,14,0.7)', 'rgba(110,82,52,0.7)', 'rgba(160,130,90,0.5)']);
+        const sz = Math.random() < 0.9 ? rnd(0.8, 2) : rnd(2.5, 4.5);
+        g.fillRect(rnd(4, W - 4), rnd(2, H - 2), sz, sz);
+      }
+      g.strokeStyle = 'rgba(205,185,150,0.55)';
+      g.lineWidth = 0.7;
+      for (let i = 0; i < 14; i++) {
+        const x = rnd(10, W - 10), y = rnd(8, H - 8);
+        g.beginPath();
+        g.moveTo(x, y);
+        g.quadraticCurveTo(x + rnd(-6, 6), y + rnd(-6, 6), x + rnd(-10, 10), y + rnd(-10, 10));
+        g.stroke();
+      }
+      // the club's track: faint lines along the cut
+      g.strokeStyle = 'rgba(25,16,8,0.25)';
+      g.lineWidth = 1;
+      for (let i = 0; i < 6; i++) {
+        const x = rnd(20, W - 20);
+        g.beginPath();
+        g.moveTo(x, rnd(6, 20));
+        g.lineTo(x + rnd(-3, 3), rnd(H - 20, H - 6));
+        g.stroke();
+      }
+      g.restore();
+    } else {
+      outline(8);
+      g.fillStyle = 'rgba(96,70,44,0.75)';
+      g.fill();
+      // torn grass lying along the way the club went, the soil between
+      for (let i = 0; i < 160; i++) {
+        g.strokeStyle = pick(['rgba(104,150,62,0.85)', 'rgba(78,118,46,0.85)', 'rgba(140,168,90,0.7)']);
+        g.lineWidth = rnd(1, 2);
+        const x = rnd(14, W - 14), y = rnd(10, H - 10);
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x + rnd(-2, 2), y + rnd(4, 14)); // (lying forward: the canvas runs back to front, top to bottom)
+        g.stroke();
+      }
+      for (let i = 0; i < 120; i++) {
+        g.fillStyle = pick(['rgba(70,50,30,0.7)', 'rgba(120,92,60,0.6)']);
+        g.fillRect(rnd(14, W - 14), rnd(10, H - 10), rnd(1, 2.5), rnd(1, 2.5));
+      }
     }
-    for (let i = 0; i < 70; i++) {
-      // flecks of torn grass round the rim
+    // the turf torn up round the edge: blades hanging in over the cut
+    for (let i = 0; i < 140; i++) {
       const a = Math.random() * Math.PI * 2;
-      g.strokeStyle = pick(['rgba(96,140,60,0.9)', 'rgba(70,110,45,0.9)']);
-      g.lineWidth = 1.5;
-      const x = 64 + Math.cos(a) * rnd(46, 60);
-      const y = 64 + Math.sin(a) * rnd(40, 52);
+      const cx = Math.cos(a), cy = Math.sin(a);
+      const k = Math.pow(Math.abs(cx) ** 3 + Math.abs(cy) ** 3, -1 / 3);
+      const x = W / 2 + cx * k * (W / 2 - 6) * rnd(0.95, 1.05);
+      const y = H / 2 + cy * k * (H / 2 - 4) * rnd(0.95, 1.05);
+      g.strokeStyle = pick(['rgba(92,140,56,0.95)', 'rgba(66,104,40,0.95)', 'rgba(124,160,78,0.9)', 'rgba(150,140,90,0.8)']);
+      g.lineWidth = rnd(1, 2.2);
       g.beginPath();
       g.moveTo(x, y);
-      g.lineTo(x + rnd(-4, 4), y + rnd(-4, 4));
+      g.lineTo(x - cx * rnd(3, 9) + rnd(-2, 2), y - cy * rnd(3, 9) + rnd(-2, 2));
       g.stroke();
     }
   } else {
@@ -107,6 +180,44 @@ function markTexture(kind) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
+}
+
+/**
+ * A piece of turf the club has cut out (unit size: 1 wide, 1 thick, 1 long; scaled per divot): an oval
+ * slab with round ends and ragged sides, thick in the middle and thin at its edges, curled up at the ends
+ * (as a cut divot does); grass on top, a band of thatch and roots under it, then soil.
+ */
+function divotGeometry() {
+  const geo = new THREE.BoxGeometry(1, 1, 1, 6, 2, 12);
+  const pos = geo.attributes.position;
+  const nrm = geo.attributes.normal;
+  const col = [];
+  const grass = ['#5f9440', '#6fa24a', '#4f8135', '#7aa955', '#58893a'].map((c) => new THREE.Color(c));
+  const thatch = new THREE.Color('#4b4a26');
+  const soil = [new THREE.Color('#5c4029'), new THREE.Color('#4a321f'), new THREE.Color('#6b4c31')];
+  const wob = (a, b) => Math.sin(a * 7.3 + b * 3.1) * 0.5 + Math.sin(a * 13.7 - b * 5.3) * 0.3;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const top = nrm.getY(i) > 0.5, bottom = nrm.getY(i) < -0.5;
+    const zz = Math.min(1, Math.abs(2 * z));
+    const w = Math.pow(Math.max(0.02, 1 - zz ** 3), 1 / 3); // round ends
+    x *= w * (1 + 0.12 * wob(z, 1.7));
+    z *= 1 + 0.05 * wob(x, 4.1);
+    // thick in the middle, thin at the edges; the top a little uneven (tufts)
+    const xx = Math.min(1, Math.abs(2 * x));
+    const thick = 0.45 + 0.55 * (1 - xx * xx) * (1 - zz ** 4);
+    y = y * thick + (top ? 0.08 * wob(x * 3, z * 3) : 0);
+    y += 1.4 * (2 * z) * (2 * z); // curled ends
+    pos.setXYZ(i, x, y, z);
+    let c;
+    if (top) c = grass[Math.floor(Math.random() * grass.length)].clone().multiplyScalar(0.85 + Math.random() * 0.3);
+    else if (bottom) c = soil[Math.floor(Math.random() * soil.length)].clone().multiplyScalar(0.8 + Math.random() * 0.3);
+    else c = pos.getY(i) - 1.4 * (2 * z) * (2 * z) > 0.15 ? thatch.clone() : soil[i % 3].clone(); // the side: thatch, then soil
+    col.push(c.r, c.g, c.b);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  return geo;
 }
 
 export class Effects {
@@ -149,17 +260,8 @@ export class Effects {
     this.next = 0;
     this.live = 0;
 
-    // tumbling turf: green on top, soil underneath
-    const box = new THREE.BoxGeometry(1, 1, 1);
-    const cols = [];
-    const turf = new THREE.Color('#5f8f3c');
-    const soil = new THREE.Color('#5a3f27');
-    for (let i = 0; i < box.attributes.position.count; i++) {
-      const c = i >= 8 && i < 12 ? turf : soil; // the +y face
-      cols.push(c.r, c.g, c.b);
-    }
-    box.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
-    this.chunks = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ vertexColors: true }), MAXC);
+    // tumbling turf: a divot as it comes out of the ground
+    this.chunks = new THREE.InstancedMesh(divotGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), MAXC);
     this.chunks.frustumCulled = false;
     this.chunks.castShadow = true;
     this.chunks.count = 0;
@@ -182,7 +284,7 @@ export class Effects {
     }
 
     // marks on the ground
-    this.markTex = { scar: markTexture('scar'), crater: markTexture('crater') };
+    this.markTex = { scar: markTexture('scar'), scrape: markTexture('scrape'), crater: markTexture('crater') };
     this.marks = [];
     this.group = null;
     this.hAt = () => 0;
@@ -310,39 +412,46 @@ export class Effects {
 
   /**
    * A divot: the club takes turf after the ball. kind: 'scrape' (a long/mid iron's shallow one),
-   * 'strip' (a short iron or wedge's long "bacon strip"), 'chunk' (hit fat: a big clod from behind the ball).
+   * 'strip' (a short iron or wedge's long "bacon strip"), 'chunk' (hit fat: a big clod from behind the ball),
+   * 'rough' (through long grass: a burst of torn grass and only a little soil).
+   * k: how big (a full swing 1; part swings take less turf); fwd: the way the club went (its path).
    */
-  divot(kind, at, fwd) {
+  divot(kind, at, fwd, k = 1) {
     const C = {
-      scrape: { len: 0.12, wid: 0.045, fwd: [3, 5], up: [1.6, 2.6], grass: 26, dirt: 10, dust: 0, at: 0.07 },
-      strip: { len: 0.18, wid: 0.055, fwd: [4.5, 7], up: [2.8, 4.2], grass: 36, dirt: 16, dust: 0, at: 0.1 },
-      chunk: { len: 0.22, wid: 0.08, fwd: [1.5, 3], up: [2.4, 3.8], grass: 30, dirt: 46, dust: 7, at: 0.02 },
+      scrape: { len: 0.13, wid: 0.05, thick: 0.014, fwd: [2.5, 4.5], up: [1.4, 2.4], grass: 30, dirt: 10, dust: 0, at: 0.07, scar: 'scrape' },
+      strip: { len: 0.19, wid: 0.06, thick: 0.02, fwd: [4, 6.5], up: [2.6, 4], grass: 34, dirt: 20, dust: 2, at: 0.1, scar: 'scar' },
+      chunk: { len: 0.24, wid: 0.085, thick: 0.028, fwd: [1.5, 3], up: [2.4, 3.8], grass: 30, dirt: 50, dust: 8, at: 0.02, scar: 'scar' },
+      rough: { len: 0.12, wid: 0.06, thick: 0.012, fwd: [2, 4], up: [1.6, 3], grass: 80, dirt: 6, dust: 0, at: 0.05, scar: 'scrape' },
     }[kind];
+    const sz = 0.55 + 0.45 * Math.min(1, k);
     const f = fwd.clone().setY(0).normalize();
     const r = new THREE.Vector3(-f.z, 0, f.x);
     const yaw = Math.atan2(f.x, f.z);
     const g = at.clone();
-    const start = g.clone().addScaledVector(f, C.at).add(new THREE.Vector3(0, 0.02, 0));
-    const vel = (fw, up, side) => f.clone().multiplyScalar(rnd(fw[0], fw[1])).addScaledVector(UP, rnd(up[0], up[1])).addScaledVector(r, rnd(-side, side));
-    this.chunk(start, vel(C.fwd, C.up, 0.5), yaw, new THREE.Vector3(C.wid, 0.016, C.len), rnd(9, 15) * (Math.random() < 0.5 ? -1 : 1));
-    if (kind === 'chunk') {
-      this.chunk(start.clone().addScaledVector(r, 0.03), vel([1, 2.2], [1.8, 3], 0.8), yaw + 0.5, new THREE.Vector3(C.wid * 0.6, 0.02, C.len * 0.45), rnd(10, 18));
+    const start = g.clone().addScaledVector(f, C.at * sz).add(new THREE.Vector3(0, 0.02, 0));
+    const vel = (fw, up, side) => f.clone().multiplyScalar(rnd(fw[0], fw[1]) * (0.6 + 0.4 * sz)).addScaledVector(UP, rnd(up[0], up[1]) * (0.7 + 0.3 * sz)).addScaledVector(r, rnd(-side, side));
+    // the turf: one piece (a fat one tears in two); a chip only brushes the grass
+    if (k > 0.3 && kind !== 'rough') {
+      this.chunk(start, vel(C.fwd, C.up, 0.5), yaw, new THREE.Vector3(C.wid * sz * rnd(0.9, 1.1), C.thick * sz, C.len * sz * rnd(0.85, 1.15)), rnd(9, 15) * (Math.random() < 0.5 ? -1 : 1));
+      if (kind === 'chunk') {
+        this.chunk(start.clone().addScaledVector(r, 0.03), vel([1, 2.2], [1.8, 3], 0.8), yaw + 0.5, new THREE.Vector3(C.wid * 0.6, C.thick * 0.8, C.len * 0.45), rnd(10, 18));
+      }
     }
-    const greens = [new THREE.Color('#5e9440'), new THREE.Color('#79a64b'), new THREE.Color('#4a7a31')];
+    const greens = [new THREE.Color('#5e9440'), new THREE.Color('#79a64b'), new THREE.Color('#4a7a31'), new THREE.Color('#8fb35e')];
     const soils = [new THREE.Color('#5b4128'), new THREE.Color('#74543a'), new THREE.Color('#3f2c1b')];
-    this.spray(C.grass, start, () => vel([1, 4.5], [1, 3.5], 1.3), {
-      life: [0.8, 1.5], size: [0.018, 0.032], tints: greens, drag: 1.6, grav: 0.55, floor: g.y, onFloor: 1, jitter: 0.03,
+    this.spray(Math.round(C.grass * sz), start, () => vel([1, 4.5], [1, 3.5], 1.3), {
+      life: [0.9, 1.7], size: [0.016, 0.03], tints: greens, drag: 1.8, grav: 0.5, floor: g.y, onFloor: 1, jitter: 0.03,
     });
-    this.spray(C.dirt, start, () => vel([1.5, 5], [1.5, 4], 1), {
-      life: [0.7, 1.3], size: [0.014, 0.03], tints: soils, drag: 0.5, grav: 1, floor: g.y, onFloor: 1, jitter: 0.03,
+    this.spray(Math.round(C.dirt * sz), start, () => vel([1.5, 5], [1.5, 4], 1), {
+      life: [0.7, 1.3], size: [0.012, 0.028], tints: soils, drag: 0.5, grav: 1, floor: g.y, onFloor: 1, jitter: 0.03,
     });
     if (C.dust)
       this.spray(C.dust, start, () => vel([0.3, 1.2], [0.3, 0.9], 0.5), {
         life: [1, 1.6], size: [0.12, 0.22], grow: [0.4, 0.6], alpha: [0.25, 0.4], soft: 1, puff: true, tints: [new THREE.Color('#8a6d4c')], drag: 2.5, grav: 0.05,
       });
-    // the scar it leaves: after the ball for a clean strike, starting behind it when hit fat
-    const scarAt = g.clone().addScaledVector(f, kind === 'chunk' ? 0.03 : C.len * 0.55);
-    this.mark('scar', scarAt, yaw, C.len * 1.5, C.wid * 1.8);
+    // the scar it leaves: just after the ball for a clean strike, starting behind it when hit fat
+    const scarAt = g.clone().addScaledVector(f, kind === 'chunk' ? 0.03 : C.len * 0.5 * sz);
+    this.mark(C.scar, scarAt, yaw, C.len * 1.35 * sz, C.wid * 1.5 * sz, kind === 'rough' ? 0.75 : 1);
   }
 
   /**
@@ -506,7 +615,7 @@ export class Effects {
         c.p.addScaledVector(c.v, dt);
         this._q.setFromAxisAngle(this._v.copy(c.w).normalize(), c.w.length() * dt);
         c.q.premultiply(this._q);
-        const floor = c.floor + c.s.y * 0.5;
+        const floor = this.hAt(c.p.x, c.p.z) + c.s.y * 0.5;
         if (c.p.y < floor) {
           c.p.y = floor;
           c.v.y = -c.v.y * 0.22;
@@ -514,9 +623,10 @@ export class Effects {
           c.v.z *= 0.45;
           c.w.multiplyScalar(0.4);
           if (Math.abs(c.v.y) < 0.6 && c.v.length() < 0.8) {
-            c.rest = true; // lies on the grass, mostly grass side up or down
+            c.rest = true; // lies on the grass, mostly grass side up or down, and stays there a while
             const e = new THREE.Euler().setFromQuaternion(c.q, 'YXZ');
             c.q.setFromEuler(new THREE.Euler(Math.round(e.x / Math.PI) * Math.PI, e.y, 0, 'YXZ'));
+            c.life = c.age + 120;
           }
         }
       }

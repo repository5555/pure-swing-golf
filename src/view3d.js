@@ -1040,6 +1040,7 @@ export class ShotView {
     this.camera.fov = this.baseFov;
     this.applyOffset();
     this.trailMat.resolution.set(w, h);
+    for (const g of this.ghosts || []) g.mat.resolution.set(w, h);
   }
 
   /** Title screen on/off: the camera drifts round the golfer and the picture shifts clear of the menu. */
@@ -1077,7 +1078,92 @@ export class ShotView {
     this.camera.updateProjectionMatrix();
   }
 
+  /**
+   * Range quick fire: a ball already hit flies, lands and rolls out by itself (with its own tracer) while
+   * the golfer tees up the next. The balls stay lying out on the range for a while; the tracers fade.
+   */
+  addGhost(shot) {
+    this.ghosts ??= [];
+    const sim = shot.sim;
+    const end = shotLanding(shot);
+    const x0 = sim.x[0], y0 = sim.y[0];
+    const lvl = this.terrain.waterLevelAt(end.x, end.y);
+    const h1 = lvl == null ? this.hAt(end.x, end.y) : Math.max(this.hAt(end.x, end.y), lvl);
+    const mat = new LineMaterial({ color: this.trailMat.color.getHex(), linewidth: 3, transparent: true, opacity: 0.9, worldUnits: false });
+    mat.resolution.copy(this.trailMat.resolution);
+    const line = new Line2(new LineGeometry(), mat);
+    line.frustumCulled = false;
+    line.visible = false;
+    const mesh = new THREE.Mesh(this.ball.geometry, this.ball.material);
+    mesh.renderOrder = 5;
+    this.scene.add(line, mesh);
+    this.ghosts.push({ sim, T: shot.T, t: 0, mesh, line, mat, pts: [], fb: { x0, y0, h0: this.hAt(x0, y0), h1, dx: end.x - x0, dy: end.y - y0 }, gone: sim.events.some((e) => e.type === 'water' || e.type === 'ob') });
+    // (no more than a dozen lying about: the oldest is picked up)
+    while (this.ghosts.length > 12) this.dropGhost(this.ghosts[0]);
+  }
+
+  dropGhost(g) {
+    g.mesh.removeFromParent();
+    g.line.removeFromParent();
+    g.line.geometry.dispose();
+    g.mat.dispose();
+    this.ghosts.splice(this.ghosts.indexOf(g), 1);
+  }
+
+  clearGhosts() {
+    for (const g of [...(this.ghosts || [])]) this.dropGhost(g);
+  }
+
+  updateGhosts(dt) {
+    if (!this.ghosts?.length) return;
+    for (const g of [...this.ghosts]) {
+      g.t += dt;
+      const { t: T, x, y, z } = g.sim;
+      const n = T.length - 1;
+      let i = g.i || 0;
+      while (i < n - 1 && T[i + 1] <= g.t) i++;
+      g.i = i;
+      const j = Math.min(i + 1, n);
+      const u = T[j] > T[i] ? Math.min(1, Math.max(0, (g.t - T[i]) / (T[j] - T[i]))) : 1;
+      const bx = x[i] + (x[j] - x[i]) * u;
+      const by = y[i] + (y[j] - y[i]) * u;
+      const bz = Math.max(0, z[i] + (z[j] - z[i]) * u);
+      const ground = this.surfaceAt(bx, by);
+      let yy;
+      if (g.t < g.T) {
+        const f = g.fb;
+        const L2 = f.dx * f.dx + f.dy * f.dy;
+        const k = L2 > 1e-6 ? clamp01(((bx - f.x0) * f.dx + (by - f.y0) * f.dy) / L2) : 1;
+        yy = Math.max(ground, f.h0 + (f.h1 - f.h0) * k + bz) + BALL_R;
+      } else yy = ground + bz + BALL_R;
+      g.mesh.position.set(bx, yy, by);
+      // into the water or out of bounds: gone once it's there
+      g.mesh.visible = !(g.gone && g.t >= T[n]);
+      // the tracer: drawn through the flight, then fading once it's down
+      const last = g.pts[g.pts.length - 1];
+      if (g.t < g.T + 0.4 && (!last || last.distanceTo(g.mesh.position) > 0.3)) {
+        g.pts.push(g.mesh.position.clone());
+        if (g.pts.length > 1) {
+          const arr = [];
+          for (const v of g.pts) arr.push(v.x, v.y, v.z);
+          const geo = new LineGeometry();
+          geo.setPositions(arr);
+          g.line.geometry.dispose();
+          g.line.geometry = geo;
+          g.line.computeLineDistances();
+        }
+      }
+      const fade = Math.min(1, Math.max(0, (g.t - g.T - 0.3) / 2.6));
+      g.mat.opacity = 0.9 * (1 - fade) * (1 - fade);
+      g.line.visible = g.pts.length > 1 && g.mat.opacity > 0.01;
+      // picked up a minute after it stops
+      if (g.t > T[n] + 60) this.dropGhost(g);
+    }
+  }
+
   setHole(hole, ground, noise) {
+    this.clearGhosts();
+    this.hideBall = false;
     useSky(hole.sky || 'midday', this.scene.fog);
     this.hole = hole;
     this.noise = noise;
@@ -2215,18 +2301,28 @@ export class ShotView {
     return { pos, look };
   }
 
-  /** At the strike: a divot from the fairway with an iron (not topped or thin), sand out of a bunker. */
-  impactFx({ x, y, aim, lie, club, label, replay = false }) {
+  /**
+   * At the strike: a divot with an iron or wedge off the turf (not topped or thin), a little one off the
+   * tee box, torn grass out of the rough, sand out of a bunker. The divot points the way the club was
+   * swinging (path, degrees: + is out to the right) and is as big as the swing (power).
+   */
+  impactFx({ x, y, aim, lie, club, label, path = 0, power = 1, replay = false }) {
     if (club.putter) return;
     this.fx.noMarks = replay;
     const at = new THREE.Vector3(x, this.hAt(x, y), y);
-    const f = fwd3(aim);
+    const f = fwd3(aim + (Math.max(-12, Math.min(12, path)) * Math.PI) / 180);
+    const iron = club.id !== 'DR' && club.id !== '3W';
+    const clean = label !== 'Topped' && label !== 'Thin';
     const fat = label === 'Heavy' || label === 'Chunked';
     if (lie === 'bunker') {
       const wedge = club.id === 'PW' || club.id === 'SW';
       this.fx.sand(fat ? 'fat' : label === 'Thin' || label === 'Topped' || !wedge ? 'picked' : 'blast', at, f);
-    } else if (lie === 'fairway' && club.id !== 'DR' && club.id !== '3W' && label !== 'Topped' && label !== 'Thin') {
-      this.fx.divot(fat ? 'chunk' : ['9I', 'PW', 'SW'].includes(club.id) ? 'strip' : 'scrape', at, f);
+    } else if (iron && clean && (lie === 'fairway' || lie === 'firstcut' || lie === 'fringe')) {
+      this.fx.divot(fat ? 'chunk' : ['9I', 'PW', 'SW'].includes(club.id) ? 'strip' : 'scrape', at, f, power);
+    } else if (iron && clean && lie === 'tee') {
+      this.fx.divot('scrape', at, f, power * 0.6); // (an iron off a tee peg still clips the turf)
+    } else if (clean && (lie === 'rough' || lie === 'deep')) {
+      this.fx.divot('rough', at, f, power * (lie === 'deep' ? 1.3 : 1));
     }
     this.fx.noMarks = false;
   }
@@ -2588,7 +2684,8 @@ export class ShotView {
     // (darker turf round the golfer's feet, in the ground and grass shaders: none while they're away)
     SURF.uContact.value.set(this.golfer.root.position.x, this.golfer.root.position.z, this.golfer.root.visible ? 0.4 : 0);
     // from inside the ball you don't see the ball
-    this.ball.visible = !(this.mode === 'pov' && G.state === 'moving');
+    this.ball.visible = !(this.mode === 'pov' && G.state === 'moving') && !this.hideBall;
+    this.updateGhosts(dt);
     // Landing camera: wide while the ball drops in, then zoom in on it once it's down.
     if (this.mode === 'land') targetFov = G.state === 'moving' && G.shot?.phase === 'flight' ? this.baseFov : this.baseFov * 0.6;
     if (this.snapCamera === false && this.mode === 'land' && this.landT < 0.05) this.camera.fov = targetFov;

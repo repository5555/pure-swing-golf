@@ -148,6 +148,8 @@ shotView.onForest = () => {
 };
 
 function startHole(i) {
+  G.rechargeAt = 0;
+  G.qfPending = [];
   G.mode = 'course';
   G.holeIdx = i;
   const hole = buildHole(i);
@@ -166,6 +168,9 @@ function startRange() {
   G.rangeFresh = true;
   G.lastCarry = null;
   G.best = {};
+  G.qfLog = [];
+  G.qfPending = [];
+  G.rechargeAt = 0;
   hud.setRange();
   prepareShot();
   G.cam = { ...G.camTarget };
@@ -271,10 +276,11 @@ function takeShot(r) {
     r.shape = shapeName(r);
   }
   updateSlope();
-  G.shot = createShot({ ball: G.ball, aim: G.aim, club: G.club, lie: G.lie, spin: G.club.putter ? 0 : G.spin, wind: G.wind, swing: r, hole: G.hole, loft, slope: G.lie === 'tee' ? null : G.slope, pinIn: !G.pinOut });
+  G.shot = createShot({ ball: G.ball, aim: G.aim, club: G.club, lie: G.lie, spin: G.club.putter ? 0 : G.spin, wind: G.wind, swing: r, hole: G.hole, loft, slope: G.lie === 'tee' ? null : G.slope, pinIn: !G.pinOut, tapIn: !!r.tapIn });
   sfx.impact(r.contact, G.club, G.shot.launch.ballMph, { lie: G.lie, label: r.contactLabel, rollMph: G.shot.launch.rollMph });
-  shotView.impactFx({ x: G.ball.x, y: G.ball.y, aim: G.aim, lie: G.lie, club: G.club, label: r.contactLabel });
+  shotView.impactFx({ x: G.ball.x, y: G.ball.y, aim: G.aim, lie: G.lie, club: G.club, label: r.contactLabel, path: r.path, power: r.power });
   if (G.shot.phase === 'flight') sfx.flight(G.shot.launch.ballMph, G.shot.T);
+  if (G.mode === 'range' && G.quickFire && !G.club.putter) return quickShot(r);
   G.shotStart = { x: G.ball.x, y: G.ball.y, aim: G.aim };
   G.carry = null;
   G.state = 'moving';
@@ -308,6 +314,8 @@ function takeShot(r) {
     clubIdx: G.clubIdx,
     contact: r.contact,
     label: r.contactLabel,
+    path: r.path,
+    power: r.power,
     topB: pad.lastTopB,
     tD: pad.lastResult?.tD,
   };
@@ -661,7 +669,7 @@ function updateReplay(dt) {
   if (!R.struck) {
     R.struck = true;
     sfx.impact(d.contact, d.club, d.shot.launch.ballMph, { lie: d.lie, label: d.label, rollMph: d.shot.launch.rollMph });
-    shotView.impactFx({ x: d.ball.x, y: d.ball.y, aim: d.aim, lie: d.lie, club: d.club, label: d.label, replay: true });
+    shotView.impactFx({ x: d.ball.x, y: d.ball.y, aim: d.aim, lie: d.lie, club: d.club, label: d.label, path: d.path, power: d.power, replay: true });
     if (R.shot.phase === 'flight') sfx.flight(d.shot.launch.ballMph, d.shot.T);
   }
   const s = R.shot;
@@ -761,9 +769,97 @@ $('quickBtn').addEventListener('click', () => {
   G.quickFire = !G.quickFire;
   savePref(QUICK_KEY, G.quickFire ? '1' : '0');
   showQuickFire();
-  hud.toast(G.quickFire ? 'Quick fire: next ball as soon as it lands' : 'Quick fire off', '', 1800);
-  // (turned on while a ball is still rolling out: move straight on)
-  if (G.quickFire && G.state === 'moving' && G.carry != null) quickFinish();
+  hud.toast(G.quickFire ? 'Quick Fire on: swing again as soon as you\'re ready' : 'Quick Fire off', '', 1800);
+  if (!G.quickFire && G.rechargeAt) endRecharge();
+  renderQfLog();
+});
+
+// ── Range quick fire: stay behind the golfer and hit ball after ball ──
+// The ball flies on by itself (with its tracer) while the next is teed up; after a short breather you
+// can swing again. Each shot goes into a list: carry, total, how far off line, and the strike.
+const QF_RECHARGE = 1.5; // seconds
+G.qfLog = [];
+G.qfPending = [];
+function quickShot(r) {
+  const sh = G.shot;
+  G.shot = null;
+  const sim = sh.sim;
+  const s0 = { x: G.ball.x, y: G.ball.y };
+  const h = G.aim;
+  const n = sim.x.length - 1;
+  const end = { x: sim.x[n], y: sim.y[n] };
+  const land = sh.landX != null ? { x: sh.landX, y: sh.landY } : end;
+  const bad = sim.events.find((e) => e.type === 'water' || e.type === 'ob');
+  const row = {
+    n: G.strokes,
+    club: G.club.id,
+    carry: dist(s0.x, s0.y, land.x, land.y),
+    total: dist(s0.x, s0.y, end.x, end.y),
+    off: (end.x - s0.x) * Math.cos(h) + (end.y - s0.y) * Math.sin(h),
+    strike: r.contactLabel,
+    shape: r.shape,
+    mph: sh.launch.ballMph,
+    bad: bad ? (bad.type === 'water' ? 'Water' : 'OB') : '',
+    flyer: !!sim.flyer,
+  };
+  // its numbers go up when it comes down
+  G.qfPending.push({ at: G.now + sh.T * 1000, row });
+  G.qfPending.sort((a, b) => a.at - b.at);
+  shotView.addGhost(sh);
+  G.rechargeAt = G.now + QF_RECHARGE * 1000;
+  shotView.hideBall = true;
+  pad.setEnabled(false);
+  $('quickBtn').classList.add('charging');
+  updateStatus();
+}
+
+function endRecharge() {
+  G.rechargeAt = 0;
+  shotView.hideBall = false;
+  $('quickBtn').classList.remove('charging');
+  if (G.state === 'aim' && !G.replay) {
+    pad.trace = null;
+    pad.setEnabled(true);
+  }
+}
+
+function quickFireTick(now) {
+  while (G.qfPending.length && G.qfPending[0].at <= now) addQfRow(G.qfPending.shift().row);
+  if (G.rechargeAt && now >= G.rechargeAt) endRecharge();
+  const bar = $('quickCharge');
+  if (bar) bar.style.transform = `scaleX(${G.rechargeAt ? 1 - Math.max(0, G.rechargeAt - now) / (QF_RECHARGE * 1000) : 1})`;
+}
+
+function addQfRow(row) {
+  G.lastCarry = row.carry;
+  if (!row.bad) G.best[row.club] = Math.max(G.best[row.club] || 0, row.carry);
+  G.qfLog.unshift(row);
+  if (G.qfLog.length > 60) G.qfLog.pop();
+  renderQfLog();
+  updateStatus();
+}
+
+const STRIKE_CLASS = { Pure: 'good', Solid: 'good' };
+function renderQfLog() {
+  const box = $('qfLog');
+  const on = G.mode === 'range' && G.quickFire && G.qfLog.length > 0;
+  box.classList.toggle('hidden', !on);
+  if (!on) return;
+  // the session so far: balls hit, and the average carry with the club in hand
+  const mine = G.qfLog.filter((r) => r.club === G.club.id && !r.bad);
+  const avg = mine.length ? Math.round(mine.reduce((a, r) => a + r.carry, 0) / mine.length) : null;
+  $('qfHead').textContent = `${G.qfLog.length} ball${G.qfLog.length === 1 ? '' : 's'}${avg != null ? ` · ${G.club.id} avg ${avg} y` : ''}`;
+  const rows = G.qfLog.slice(0, 8).map((r, i) => {
+    const off = Math.abs(r.off) < 0.5 ? '—' : `${Math.round(Math.abs(r.off))}${r.off > 0 ? 'R' : 'L'}`;
+    const strike = r.bad || (r.flyer ? 'Flyer' : r.strike);
+    const cls = r.bad ? 'bad' : STRIKE_CLASS[r.strike] ? 'good' : r.strike === 'Shank' || r.strike === 'Topped' ? 'bad' : 'meh';
+    return `<tr class="${i === 0 ? 'new' : ''}"><td>${r.club}</td><td><b>${Math.round(r.carry)}</b></td><td>${Math.round(r.total)}</td><td>${off}</td><td class="${cls}">${strike}</td></tr>`;
+  });
+  $('qfRows').innerHTML = rows.join('');
+}
+$('qfClear').addEventListener('click', () => {
+  G.qfLog = [];
+  renderQfLog();
 });
 G.ballCam = pref('pureSwing.ballCam', 'variety', (v) => v in CAMS);
 G.replayCam = pref('pureSwing.replayCam', 'variety', (v) => v in CAMS);
@@ -821,6 +917,28 @@ function setPin(out) {
   $('pinBtn').querySelector('span').textContent = out ? 'Replace Pin' : 'Pull Pin';
 }
 $('pinBtn').addEventListener('click', () => setPin(!G.pinOut));
+
+// ── Tap in: inside two feet on the green, knock it in with one touch ──
+const TAP_IN = 2 / 3; // yards
+function canTapIn() {
+  return G.state === 'aim' && G.mode !== 'range' && !G.replay && !G.flyby && G.hole && G.lie === 'green' && dist(G.ball.x, G.ball.y, G.hole.pin.x, G.hole.pin.y) < TAP_IN;
+}
+function tapIn() {
+  if (!canTapIn()) return;
+  const p = G.hole.pin;
+  const b = G.ball;
+  if (!G.club.putter) setClub(CLUBS.findIndex((c) => c.putter));
+  G.aim = headingTo(b.x, b.y, p.x, p.y);
+  // a firm little stroke straight at the middle of the cup (a foot past, so nothing turns it away)
+  const d = dist(b.x, b.y, p.x, p.y) + 0.3;
+  const power = Math.pow(d / PUTT_MAX, 1 / 1.4);
+  takeShot({
+    tapIn: true, putter: true, power, rawPower: power, overswing: 0, tB: 0.3, tD: 0.15, pause: 0, tempo: 2, idealTempo: 2, tempoScore: 1, paceLn: 0, paceScore: 1,
+    straightErr: 0, straightScore: 1, fingerAngle: 0, path: 0, face: 0, startDeg: 0, curveDeg: 0, contact: 1, contactLabel: 'Pure', contactMult: 1, paceMult: 1,
+    strikePx: 0, strikeOff: 0, strikeSide: 'Toe', strikeMult: 1, shank: false, shape: 'Straight', tip: 'Tapped in',
+  });
+}
+$('tapBtn').addEventListener('click', tapIn);
 $('pad').addEventListener('pointerdown', () => setReading(false));
 /** Buttons that come and go: read the green (lining up a putt), replay (until the next swing). */
 function updateButtons() {
@@ -828,6 +946,7 @@ function updateButtons() {
   $('readBtn').classList.toggle('hidden', !putting);
   const nearPin = G.state === 'aim' && G.mode !== 'range' && !G.replay && G.view === '3d' && G.hole && (G.club?.putter || dist(G.ball.x, G.ball.y, G.hole.pin.x, G.hole.pin.y) < 25);
   $('pinBtn').classList.toggle('hidden', !nearPin);
+  $('tapBtn').classList.toggle('hidden', !canTapIn());
   if (!putting && G.reading) setReading(false);
   $('replayTop').classList.toggle('hidden', !(G.replayData && !G.replay && (G.state === 'aim' || G.state === 'settle')));
   // face the target again: shown once you've turned away from where the game lined you up
@@ -844,6 +963,7 @@ function updateButtons() {
   }
   $('flyBtn').classList.toggle('hidden', !preview);
   $('quickBtn').classList.toggle('hidden', !(G.mode === 'range' && !G.replay && !G.flyby && ['aim', 'moving', 'settle'].includes(G.state)));
+  $('qfLog').classList.toggle('hidden', !(G.mode === 'range' && G.quickFire && G.qfLog?.length && !G.replay));
   // zooming the whole-hole map
   const zoomable = G.overview && G.view === 'map' && G.state === 'aim' && !G.replay;
   $('mapZoom').classList.toggle('hidden', !zoomable);
@@ -1012,16 +1132,6 @@ function shotOutcome() {
 }
 
 /** Range quick fire: skip the roll-out (where the ball stops is already worked out) and score it. */
-function quickFinish() {
-  const sim = G.shot.sim;
-  const n = sim.x.length - 1;
-  G.ball = { x: sim.x[n], y: sim.y[n], z: 0 };
-  const bad = sim.events.find((e) => e.type === 'water' || e.type === 'ob');
-  const holed = sim.events.some((e) => e.type === 'holed');
-  sfx.rolling(0);
-  rangeResult(bad ? { banner: bad.type === 'water' ? 'Water Hazard' : 'Out of Bounds', bad: true } : holed ? { banner: 'Holed It!' } : {});
-}
-
 /** Range: record the shot, show the card, then tee up another ball. */
 function rangeResult({ banner = '', bad = false }) {
   G.state = 'settle';
@@ -1037,15 +1147,6 @@ function rangeResult({ banner = '', bad = false }) {
   const off = (G.ball.x - G.shotStart.x) * Math.cos(h) + (G.ball.y - G.shotStart.y) * Math.sin(h);
   const outcome = [...shotOutcome()];
   if (!G.shot?.putt) outcome.push(['Offline', Math.abs(off) < 0.5 ? '0' : `${Math.round(Math.abs(off))}`, Math.abs(off) < 0.5 ? 'y' : `y ${off > 0 ? 'R' : 'L'}`]);
-  if (G.quickFire) {
-    // the numbers in a line, and straight on to the next ball
-    const txt = [banner, ...outcome.map(([k, v, u]) => `${k} ${v}${u ? ' ' + u : ''}`)].filter(Boolean).join(' · ');
-    hud.toast(txt, bad ? 'bad' : '', 2600);
-    G.timer = 0;
-    G.after = nextBall;
-    updateStatus();
-    return;
-  }
   if (G.best[G.club.id]) outcome.push(['Best', Math.round(G.best[G.club.id]), 'y']);
   hud.showResult({ banner, bad, outcome, next: 'Next Ball' });
   G.after = nextBall;
@@ -1350,7 +1451,9 @@ function updateCamera(dt) {
 // ───────────────────────────── Loop ─────────────────────────────
 
 function update(dt, now) {
+  G.now = now;
   updateButtons();
+  if (G.mode === 'range') quickFireTick(now);
   if (G.flyby) return updateFlyby(dt);
   if (G.replay) {
     updateReplay(dt);
@@ -1378,7 +1481,6 @@ function update(dt, now) {
     sfx.rolling(groundSpeed * 0.9144, surfaceAt(G.hole, G.ball.x, G.ball.y));
     if (ev) onShotEvent(ev, now);
     // quick fire: a moment to see it land, then on to the next ball
-    if (G.state === 'moving' && G.mode === 'range' && G.quickFire && G.carry != null && G.landMark && now - G.landMark.t > 1100) quickFinish();
     if (G.state !== 'moving') {
       sfx.rolling(0);
       setFast(false);
