@@ -11,6 +11,8 @@ from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+import golf_outfit as wear
 SRC = os.path.join(ROOT, 'models', 'mixamo')
 OUT = os.path.join(ROOT, 'models')
 EXP = os.path.join(ROOT, 'assets', 'raw', 'unreal', 'GolferLab', 'Lab', 'out', 'export')
@@ -21,8 +23,9 @@ P = 'mixamorig:'
 HAIR = (0.050, 0.026, 0.014)
 BROW = (0.045, 0.026, 0.016)
 STUBBLE = (0.075, 0.048, 0.032)
-SHIRT = (0.035, 0.085, 0.20)
-SHORTS = (0.50, 0.42, 0.29)
+# what he wears to start with; the game can recolour each piece (see OUTFIT in src/golfer.js)
+WEAR = {'shirt': (0.045, 0.21, 0.52), 'slacks': (0.012, 0.018, 0.042), 'cap': (0.86, 0.86, 0.86), 'shoes': (0.86, 0.86, 0.86),
+        'glove': (0.88, 0.88, 0.87), 'belt': (0.012, 0.011, 0.010), 'trim': (0.012, 0.018, 0.042), 'soles': (0.62, 0.62, 0.62)}
 CLOTH_KEEP = 0.34  # fraction of the clothes' triangles to keep
 
 
@@ -404,16 +407,28 @@ enc = lambda c: np.where(np.asarray(c) <= 0.0031308, np.asarray(c) * 12.92, 1.05
 dec = lambda c: np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4).astype(np.float32)
 
 
-def material(o, name, color, normal=None, rough=0.7, alpha=False, strength=1.0):
+def material(o, name, color, normal=None, rough=0.7, alpha=False, strength=1.0, tint=None, metal=0.0):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     t = m.node_tree
     b = next(n for n in t.nodes if n.type == 'BSDF_PRINCIPLED')
     b.inputs['Roughness'].default_value = rough
-    b.inputs['Metallic'].default_value = 0
-    c = t.nodes.new('ShaderNodeTexImage')
-    c.image = color
-    t.links.new(c.outputs['Color'], b.inputs['Base Color'])
+    b.inputs['Metallic'].default_value = metal
+    if color is None:
+        b.inputs['Base Color'].default_value = (*tint, 1)
+    else:
+        c = t.nodes.new('ShaderNodeTexImage')
+        c.image = color
+        if tint:  # grey texture × colour: exported as the material's colour, which the game can change
+            x = t.nodes.new('ShaderNodeMix')
+            x.data_type, x.blend_type = 'RGBA', 'MULTIPLY'
+            x.inputs['Factor'].default_value = 1
+            a_in = [i for i in x.inputs if i.type == 'RGBA']
+            t.links.new(c.outputs['Color'], a_in[0])
+            a_in[1].default_value = (*tint, 1)
+            t.links.new(next(q for q in x.outputs if q.type == 'RGBA'), b.inputs['Base Color'])
+        else:
+            t.links.new(c.outputs['Color'], b.inputs['Base Color'])
     if alpha:
         t.links.new(c.outputs['Alpha'], b.inputs['Alpha'])
         m.surface_render_method = 'DITHERED'
@@ -596,7 +611,7 @@ def preview(out, rng):
     shots = [('front', (0, -5.2, 1.0), None, 85, f) for f in (f0, f0 + 13, f0 + 26, f0 + 33, f0 + 54)]
     shots += [('side', (-5.2, 0, 1.0), None, 85, f) for f in (f0, f0 + 13, f0 + 26, f0 + 33, f0 + 54)]
     shots += [('face', (0.35, -1.0, 0), 'Head', 85, None), ('faceside', (1.0, -0.25, 0), 'Head', 85, None), ('faceback', (-0.6, 0.8, 0.2), 'Head', 85, None),
-              ('hand', (0.5, -0.5, 0.1), 'LeftHand', 70, None), ('rest', (1.6, -4.8, 1.0), None, 50, None)]
+              ('hand', (0.5, -0.5, 0.1), 'LeftHand', 70, None), ('cloth', (0.9, -2.2, 0.15), 'Spine', 70, None), ('clothback', (-0.9, 2.2, 0.15), 'Spine', 70, None), ('feet', (0.9, -1.1, 0.5), 'LeftToeBase', 60, None), ('chest', (0.25, -1.1, 0.12), 'Neck', 70, None), ('rest', (1.6, -4.8, 1.0), None, 50, None)]
     for name, pos, at, lens, f in shots:
         if f is None:
             rig.data.pose_position = 'REST'
@@ -646,23 +661,80 @@ for o in (eyes, helmet, cards):
     set_weights(o, [{'Head': 1.0}] * len(o.data.vertices))
 
 shirt, shorts = split_clothes(cloth)
-for o in (shirt, shorts):
-    decimate(o, CLOTH_KEEP)
-    transfer_weights(o, full, W)
-for o in (body, head, eyes, shirt, shorts):
+bpy.data.objects.remove(shorts, do_unlink=True)
+decimate(shirt, CLOTH_KEEP)
+for o in (body, head, eyes, shirt):
     smooth(o)
 
-bpy.data.objects.remove(full, do_unlink=True)
+cap_fbx, objs = import_capture('golf_drive.fbx')
+rig = build_rig(mh, cap_fbx, body)
+J = {b.name[len(P):]: b.head_local.copy() for b in rig.data.bones}
 
-cap, objs = import_capture('golf_drive.fbx')
-rig = build_rig(mh, cap, body)
-shoulders = [rig.data.bones[P + S + 'Arm'].head_local for S in ('Left', 'Right')]
-hide_covered(body, [shirt, shorts], lambda c: 0.028 if c.z > 1.15 else 0.06, lambda c: min((c - s).length for s in shoulders) < 0.105)
-hide_covered(head, [shirt, shorts])
-hem = min(v.co.z for v in shirt.data.vertices)
-hide_covered(shorts, [shirt], lambda c: 0.0, never=lambda c: c.z < hem + 0.055)
+# ── Dress him ──
 for v in shirt.data.vertices:  # a little room between the shirt and what's under it
     v.co = v.co + v.normal * 0.003
+uppers, soles, laces, frames = [], [], [], []
+for S in ('Left', 'Right'):
+    u, so, la, fr = wear.shoe(full, S, J[S + 'Foot'], J[S + 'ToeBase'])
+    uppers.append(u); soles.append(so); laces.append(la); frames.append(fr)
+slacks, slacks_high = wear.slacks(full, J, uppers)
+belt, buckle, loops = wear.belt(slacks)
+wear.tuck(shirt, slacks)
+# plain spots in the shirt's texture, for the collar (untouched cloth) and the buttons (slightly darker)
+col, placket, buttons = wear.collar(shirt, head, body, J['Neck'], (0.30, 0.28), (0.30, 0.28))
+glove, g_ax, g_cut = wear.glove(full, W, J['LeftHand'], J['LeftForeArm'], J['LeftHandMiddle1'])
+eye_z = sum(v.co.z for v in eyes.data.vertices) / len(eyes.data.vertices)
+brow_z = eye_z + 0.020
+hat, emblem, cap_c = wear.cap(head, brow_z, J['Head'] + Vector((0, 0.005, 0)))
+for o in (helmet, cards):
+    wear.under_cap(o, hat, brow_z, cap_c)
+shoe_up = wear.join(uppers, 'Shoes')
+shoe_so = wear.join(soles, 'Soles')
+shoe_la = wear.join(laces, 'Laces')
+
+
+def by_waist(o, lo, hi, up):
+    """Trousers, belt and shirt all bend the same way at the waist, so they never part or poke through."""
+    out = []
+    for v, d in zip(o.data.vertices, get_weights(o)):
+        t = wear.sm((v.co.z - lo) / (hi - lo))
+        t = t if up else 1 - t
+        s = wear.sm((v.co.z - 0.97) / 0.15)
+        e = {n: x * (1 - t) for n, x in d.items()}
+        e['Hips'] = e.get('Hips', 0) + t * (1 - s)
+        e['Spine'] = e.get('Spine', 0) + t * s
+        out.append(e)
+    set_weights(o, out)
+
+
+for o, k in ((shirt, 4), (slacks, 6), (belt, 0), (buckle, 0), (loops, 0), (shoe_up, 3), (shoe_so, 3), (shoe_la, 1), (glove, 1)):
+    transfer_weights(o, full, W, k)
+for o in (col, placket, buttons):  # these ride on the shirt
+    transfer_weights(o, shirt, get_weights(shirt), 0)
+by_waist(shirt, 1.06, 1.13, False)
+by_waist(slacks, 0.90, 0.97, True)
+for o in (belt, buckle, loops):
+    by_waist(o, 0.5, 0.6, True)
+for o in (shoe_up, shoe_so, shoe_la):  # a shoe only bends at the ball of the foot
+    out = []
+    for v, d in zip(o.data.vertices, get_weights(o)):
+        S = 'Left' if v.co.x > 0 else 'Right'
+        fr = frames[0 if S == 'Left' else 1]
+        u = (v.co.dot(fr['d']) - fr['heel']) / fr['L']
+        t = wear.sm((u - 0.60) / 0.16)
+        out.append({S + 'Foot': 1 - t, S + 'ToeBase': t})
+    set_weights(o, out)
+for o in (hat, emblem):
+    set_weights(o, [{'Head': 1.0}] * len(o.data.vertices))
+wrist, g_k = J['LeftHand'], J['LeftHandMiddle1']
+bpy.data.objects.remove(full, do_unlink=True)
+
+shoulders = [J[S + 'Arm'] for S in ('Left', 'Right')]
+legs = lambda c: c.z < 1.06 and abs(c.x) < 0.31
+gloved = lambda c: c.x > 0.35 and (c - wrist).dot(g_ax) > g_cut + 0.010
+hide_covered(body, [shirt], lambda c: 0.028, lambda c: min((c - s).length for s in shoulders) < 0.105 or legs(c) or gloved(c))
+hide_covered(head, [shirt])
+shirt = wear.join([shirt, col, placket, buttons], 'Shirt')
 
 # textures
 A = os.path.join(EXP, 'actor1')
@@ -678,23 +750,55 @@ material(head, 'face', image('face', face), image('face_n', nrm(os.path.join(A, 
 material(body, 'skin', image('skin', pixels(os.path.join(A, 'MID_MI_Skin_Body_MHC_Editable_0_Body_BaseColor.png'), 1024)[..., :3]),
          image('skin_n', nrm(os.path.join(A, 'MID_MI_Skin_Body_MHC_Editable_0_Body_Normal.png'), 512), data=True), 0.6)
 material(eyes, 'eyes', image('eyes', pixels(os.path.join(A, 'MID_MI_Eye_Left_MHC_Editable_0_Face_BaseColor.png'), 256)[..., :3]), None, 0.15)
-for o, n, c, r in ((shirt, 'Shirt', SHIRT, 0.85), (shorts, 'Short', SHORTS, 0.9)):
-    ao = pixels(os.path.join(EXP, f'tex_{n}_AO.png'), 512, True)[..., 0]
-    wear = pixels(os.path.join(EXP, f'tex_{n}_Mask.png'), 512, True)[..., 0]
-    shade = (0.45 + 0.55 * ao) * np.clip(1 + (wear - np.median(wear)) * 1.2, 0.6, 1.4)
-    nm = nrm(os.path.join(EXP, f'tex_{n}_Normal.png'), 1024)
-    material(o, n.lower(), image(n.lower(), enc(np.array(c, np.float32) * shade[..., None])), image(n.lower() + '_n', nm, data=True), r)
-at = pixels(os.path.join(EXP, 'tex_Hair_S_Casual_CardsAtlas_Attribute.png'), 1024, True)
-seed = pixels(os.path.join(EXP, 'tex_Hair_S_Casual_RootUVSeedCoverage.png'), 512, True)
-hair_rgb = lambda k: enc(np.array(HAIR, np.float32) * k[..., None])
-material(cards, 'hair', image('hair', np.concatenate([hair_rgb(0.7 + 0.8 * at[..., 1]), np.clip(at[..., :1] * 3.0, 0, 1)], 2), True), None, 0.7, True)
-material(helmet, 'haircap', image('haircap', np.concatenate([hair_rgb(0.35 + 1.1 * seed[..., 2]), seed[..., 3:4]], 2), True), None, 0.8, True)
+grey = lambda k: enc(np.clip(k, 0, 1)[..., None] * np.ones(3, np.float32))
+ao = pixels(os.path.join(EXP, 'tex_Shirt_AO.png'), 1024, True)[..., 0]
+rub = pixels(os.path.join(EXP, 'tex_Shirt_Mask.png'), 1024, True)[..., 0]
+shade = (0.45 + 0.55 * ao) * np.clip(1 + (rub - np.median(rub)) * 1.2, 0.6, 1.0)
+material(shirt, 'shirt', image('shirt', grey(shade)), image('shirt_n', nrm(os.path.join(EXP, 'tex_Shirt_Normal.png'), 1024), data=True), 0.82, tint=WEAR['shirt'])
 
-meshes = [body, head, eyes, shirt, shorts, helmet, cards]
+wear.unwrap(slacks)
+n_map = wear.bake(slacks, slacks_high, 1024, 'NORMAL', 0.010)
+dark = wear.bake(slacks, slacks_high, 512, 'AO', 0.010)[..., 0]
+dark = np.kron(dark, np.ones((2, 2), np.float32))
+pos, hit = wear.position_map(slacks, 1024)
+shade = (0.45 + 0.55 * np.clip(dark * 1.15, 0, 1)) * wear.slacks_shade(pos, J)
+shade[~hit] = 1
+# a clean spot of cloth for the belt loops to share
+flat = hit & (shade > 0.93) & (np.abs(n_map - np.array((0.5, 0.5, 1.0))).max(-1) < 0.06)
+yy, xx = np.argwhere(flat)[len(np.argwhere(flat)) // 2] if flat.any() else (512, 512)
+loops.data.uv_layers.new(name='UVMap')
+for l in loops.data.uv_layers.active.data:
+    l.uv = ((xx + 0.5) / 1024, (yy + 0.5) / 1024)
+bpy.data.objects.remove(slacks_high, do_unlink=True)
+slacks = wear.join([slacks, loops], 'Slacks')
+material(slacks, 'slacks', image('slacks', grey(shade)), image('slacks_n', n_map, data=True), 0.78, tint=WEAR['slacks'])
+
+for o, n, r, size, fn in ((shoe_up, 'shoes', 0.42, 1024, lambda p: wear.shoe_shade(p, frames)), (hat, 'cap', 0.8, 1024, lambda p: wear.cap_shade(p, cap_c)),
+                          (glove, 'glove', 0.6, 512, lambda p: wear.glove_shade(p, wrist, g_k, J['LeftHandPinky1'] - J['LeftHandIndex1']))):
+    wear.unwrap(o)
+    pos, hit = wear.position_map(o, size)
+    k = fn(pos)
+    k[~hit] = 1
+    material(o, n, image(n, grey(k)), None, r, tint=WEAR[n])
+material(shoe_so, 'soles', None, None, 0.7, tint=WEAR['soles'])
+material(shoe_la, 'laces', None, None, 0.8, tint=WEAR['shoes'])
+material(belt, 'belt', None, None, 0.45, tint=WEAR['belt'])
+material(buckle, 'buckle', None, None, 0.3, tint=(0.62, 0.62, 0.64), metal=1.0)
+material(emblem, 'trim', None, None, 0.7, tint=WEAR['trim'])
+at = pixels(os.path.join(EXP, 'tex_Hair_S_Casual_CardsAtlas_Attribute.png'), 512, True)  # mostly under the cap
+seed = pixels(os.path.join(EXP, 'tex_Hair_S_Casual_RootUVSeedCoverage.png'), 256, True)
+hair_rgb = lambda k: enc(np.array(HAIR, np.float32) * k[..., None])
+hair_im = image('hair', np.concatenate([hair_rgb(0.7 + 0.8 * at[..., 1]), np.clip(at[..., :1] * 3.0, 0, 1)], 2), True)
+under_im = image('haircap', np.concatenate([hair_rgb(0.35 + 1.1 * seed[..., 2]), seed[..., 3:4]], 2), True)
+material(cards, 'hair', hair_im, None, 0.7, True)
+material(helmet, 'haircap', under_im, None, 0.8, True)
+
+meshes = [body, head, eyes, shirt, slacks, belt, buckle, shoe_up, shoe_so, shoe_la, glove, hat, emblem, helmet, cards]
 for o in meshes:
     bind(o, rig)
 remove([mh, mh_head, mh_full])
-drive, rng = retarget(rig, cap, 'drive')
+bpy.context.scene.frame_end = 200
+drive, rng = retarget(rig, cap_fbx, 'drive')
 remove(objs)
 tot = 0
 for o in meshes:

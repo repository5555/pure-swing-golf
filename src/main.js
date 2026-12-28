@@ -7,7 +7,7 @@ import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { clamp, lerp, dist, fwd, right, headingTo, rad } from './util.js';
 import { ShotView, CUP_DEPTH, CUP_R, TIMES } from './view3d.js';
-import { golferKind } from './golfer.js';
+import { golferKind, OUTFIT, outfit } from './golfer.js';
 import { SETTINGS, LEVELS } from './quality.js';
 import { buildTerrain } from './terrain.js';
 import { PHYS, SURF, GRAV, YD } from './physics.js';
@@ -70,8 +70,14 @@ function swingState(now) {
   const R = G.replay;
   if (R) {
     const topB = R.data.topB ?? 1;
-    if (R.t < -0.4) return { stage: 'back', b: topB * Math.min(1, (R.t + 1.25) / 0.75) };
-    if (R.t < 0) return { stage: 'down', topB, d: (R.t + 0.4) / 0.4 };
+    // a good player's rhythm: back in about two and a half times the time it takes to come down
+    const back = R.data.club.putter ? 0.8 : 0.85;
+    const down = R.data.club.putter ? 0.4 : 0.34;
+    if (R.t < -down) {
+      const x = clamp((R.t + down + back) / back, 0, 1);
+      return { stage: 'back', b: topB * (x * x * (3 - 2 * x)) };
+    }
+    if (R.t < 0) return { stage: 'down', topB, d: (R.t + down) / down, real: true };
     return { stage: 'through', t: R.t, topB, tD: R.data.tD };
   }
   const g = pad.geo;
@@ -655,7 +661,7 @@ function startReplay() {
     saved: { ball: { ...G.ball }, state: G.state, lie: G.lie, shot: G.shot, club: G.club, followBall: G.followBall, cupDrop: G.cupDrop, sink: G.sink, camPlan: G.camPlan },
     pass: 1,
     twoPass: camPlan(d.shot, G.replayCam, true).length > 0,
-    t: -1.25,
+    t: -2, // time for the camera to get back to him before he starts
     after: 0,
   };
   document.body.classList.add('replaying');
@@ -2021,12 +2027,36 @@ const showReal = () => {
   const on = golferKind() === 'real';
   $('realBtn').setAttribute('aria-checked', String(on));
   $('realState').textContent = on ? 'On' : 'Off';
+  $('outfitBtn').classList.toggle('hidden', !on); // only he has clothes to change
 };
 $('realBtn').addEventListener('click', () => {
   shotView.golfer.setKind(golferKind() === 'real' ? 'classic' : 'real');
   showReal();
 });
 showReal();
+// what he wears: a row of colours for each piece, tried on straight away
+const showOutfit = () => {
+  const on = outfit();
+  $('outfitRows').innerHTML = OUTFIT.map((p) => `<div class="fit-row" role="radiogroup" aria-label="${p.name}"><span><b>${p.name}</b><small>${on[p.id]}</small></span><div>${Object.entries(p.colors)
+    .map(([n, c]) => `<button role="radio" aria-checked="${n === on[p.id]}" aria-label="${n}" data-piece="${p.id}" data-color="${n}" style="--c:${c}"></button>`)
+    .join('')}</div></div>`).join('');
+};
+const setDressing = (on) => {
+  if (on) showOutfit();
+  $('outfit').classList.toggle('hidden', !on);
+  document.body.classList.toggle('dressing', on);
+  shotView.dressing = on;
+};
+$('outfitBtn').addEventListener('click', () => setDressing(true));
+$('outfitDone').addEventListener('click', () => setDressing(false));
+$('outfitRows').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-piece]');
+  if (!b) return;
+  shotView.golfer.wear(b.dataset.piece, b.dataset.color);
+  const row = b.closest('.fit-row');
+  for (const o of row.querySelectorAll('button')) o.setAttribute('aria-checked', String(o === b));
+  row.querySelector('small').textContent = b.dataset.color;
+});
 // Quick tutorial: shown the first time the game is opened, and from the title screen.
 const TUT_KEY = 'pureSwing.tutorialSeen';
 const tutorial = new Tutorial(() => {

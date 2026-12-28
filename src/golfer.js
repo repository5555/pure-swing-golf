@@ -10,6 +10,7 @@
 //   { stage: 'through', t, topB, tD }  seconds since impact, downswing time
 import * as THREE from 'three';
 import { clubHead3D } from './clubart.js';
+import { Tour } from './tour.js';
 
 const YD = 1.0936; // yards per metre
 
@@ -25,20 +26,29 @@ const clamp01 = (t) => Math.max(0, Math.min(1, t));
 // ── Hands on the grip ──
 // The capture's hands hang a little apart and open, so the club floated between them. Each frame both
 // arms are bent (two-bone IK) to put the hands where they'd hold the club, and the fingers close round it.
-const GRIP_R = 0.027; // shaft axis to the middle of the palm / fingers (yards, for an average hand)
-const THUMB_R = 0.02; // shaft axis to the thumb's bones
+const GRIP_R = 0.0247; // shaft axis to the middle of the palm / fingers (m, for an average hand)
+const THUMB_R = 0.0195; // shaft axis to the thumb's bones (m)
 // Each hand: how far down the grip (m), how far along the palm the shaft sits (0 = wrist, 1 = knuckles)
 // and how far the hand is turned to the strong side (radians).
 const GRIP_POSE = {
   L: { along: -0.03, seat: 0.82, strong: 0.2 },
-  R: { along: 0.045, seat: 0.92, strong: 0.25 },
+  R: { along: 0.036, seat: 0.92, strong: 0.25 },
 };
-const WRIST_DOWN = 0.42; // how far the wrists angle down towards the club at address (radians)
+const RAISE = 6; // how much more upright the shaft is at impact than at address, at most (degrees)
+const HINGE_MAX = 1.05; // how far the lead wrist bends at the top (radians)
+const WRIST_DOWN = 0.2; // how far the wrists angle down towards the club at address (radians)
+// How the arms hang at address: degrees out from straight down (longer clubs reach further), and how
+// much of the capture's hunch to take out (see POSTURE): he stands tallest to the driver.
+const SETUP = {
+  DR: { hang: 24, stand: 1.35 }, '3W': { hang: 21, stand: 1.25 }, '5I': { hang: 18, stand: 1.15 }, '7I': { hang: 16, stand: 1.1 },
+  '9I': { hang: 15, stand: 1.05 }, PW: { hang: 14, stand: 1 }, SW: { hang: 14, stand: 1 }, PT: { hang: 12, stand: 1 },
+};
 // How far each finger joint closes round the grip (degrees); thumb, index … little finger.
 const CURL = [[0, 0, 0], [48, 72, 42], [58, 80, 48], [62, 82, 50], [66, 84, 52]];
 const _v = [0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3());
 const _q = [0, 1, 2].map(() => new THREE.Quaternion());
 const _m4 = new THREE.Matrix4();
+const Z_AXIS = new THREE.Vector3(0, 0, 1); // out from the golfer towards the ball
 const Y_AXIS = new THREE.Vector3(0, 1, 0); // a bone's own long axis
 /** Turn a bone (in world space) so that direction 'from' points along 'to'. */
 function aimBone(bone, from, to) {
@@ -47,9 +57,23 @@ function aimBone(bone, from, to) {
   bone.quaternion.copy(bone.parent.getWorldQuaternion(_q[2]).invert().multiply(world));
   bone.updateMatrixWorld(true);
 }
-/** Bend upper arm and forearm so the hand reaches tPos, keeping the elbow on its current side; then set the hand's world rotation. */
-function reach(arm, tPos, tQuat) {
+/**
+ * Bend upper arm and forearm so the hand reaches tPos, then set the hand's world rotation. The elbow stays
+ * on its current side, or points along pole if given (own: how much of its current side to keep).
+ */
+function reach(arm, tPos, tQuat, pole = null, own = 0) {
   const pa = arm.up.getWorldPosition(_v[0]);
+  if (arm.clav) {
+    // a hand a little too far away: the shoulder goes with it, as a real one does, before the arm locks out
+    const len = arm.len * arm.up.matrixWorld.getMaxScaleOnAxis();
+    const over = pa.distanceTo(tPos) - len * 0.982;
+    if (over > 0) {
+      const c = arm.clav.getWorldPosition(_v[1]);
+      const to = _v[2].copy(tPos).sub(pa).normalize().multiplyScalar(Math.min(over, 0.06)).add(pa);
+      aimBone(arm.clav, pa.clone().sub(c), to.clone().sub(c));
+      arm.up.getWorldPosition(pa);
+    }
+  }
   const pb = arm.fore.getWorldPosition(_v[1]);
   const pc = arm.hand.getWorldPosition(_v[2]);
   const l1 = pa.distanceTo(pb);
@@ -59,6 +83,7 @@ function reach(arm, tPos, tQuat) {
   dir.normalize();
   const bend = _v[4].copy(pb).sub(pa);
   bend.addScaledVector(dir, -bend.dot(dir));
+  if (pole) bend.normalize().multiplyScalar(own).addScaledVector(pole, 1 - own).addScaledVector(dir, -(1 - own) * pole.dot(dir));
   if (bend.lengthSq() < 1e-10) bend.set(0, -1, 0).addScaledVector(dir, -dir.y);
   bend.normalize();
   const cosA = Math.max(-1, Math.min(1, (l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist)));
@@ -78,6 +103,29 @@ function reach(arm, tPos, tQuat) {
     arm.twist.quaternion.copy(arm.twistRest).multiply(_q[1].setFromAxisAngle(Y_AXIS, a * 0.6));
   }
   arm.hand.updateMatrixWorld(true);
+}
+
+/** Bend a leg so the ankle goes to tPos (world), knee staying on its own side, the foot turned to tQuat. */
+function plant(leg, tPos, tQuat) {
+  const pa = leg.up.getWorldPosition(_v[0]);
+  const pb = leg.knee.getWorldPosition(_v[1]);
+  const pc = leg.foot.getWorldPosition(_v[2]);
+  const l1 = pa.distanceTo(pb);
+  const l2 = pb.distanceTo(pc);
+  const dir = _v[3].copy(tPos).sub(pa);
+  const dist = Math.max(Math.abs(l1 - l2) + 1e-4, Math.min((l1 + l2) * 0.9995, dir.length()));
+  dir.normalize();
+  const bend = _v[4].copy(pb).sub(pa);
+  bend.addScaledVector(dir, -bend.dot(dir)).normalize();
+  const cosA = Math.max(-1, Math.min(1, (l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist)));
+  const knee = _v[5].copy(pa).addScaledVector(dir, cosA * l1).addScaledVector(bend, Math.sqrt(1 - cosA * cosA) * l1);
+  const goal = dir.multiplyScalar(dist).add(pa);
+  aimBone(leg.up, pb.sub(pa), pc.copy(knee).sub(pa));
+  leg.knee.getWorldPosition(pb);
+  leg.foot.getWorldPosition(pc);
+  aimBone(leg.knee, pc.sub(pb), goal.sub(pb));
+  leg.foot.quaternion.copy(leg.knee.getWorldQuaternion(_q[2]).invert().multiply(tQuat));
+  leg.foot.updateMatrixWorld(true);
 }
 
 // Real club specs: length (inches) and lie angle (degrees, shaft to the ground at address).
@@ -200,9 +248,53 @@ try {
   /* storage blocked: keep the default */
 }
 export const golferKind = () => KIND;
+// What the realistic golfer wears. Each piece is its own material (or two) in the model, a pale texture
+// of folds and stitching times one plain colour, so recolouring it is free: nothing is downloaded or redrawn.
+// Add a colour to a list, or a piece with the names of its materials, and it appears in the outfit picker.
+export const OUTFIT = [
+  { id: 'cap', name: 'Hat', mats: ['cap'], colors: { White: '#eeeeee', Navy: '#1d2740', Black: '#1b1b1d', Red: '#a81f25', Green: '#1d4a35', Sky: '#7fb0d6' } },
+  { id: 'shirt', name: 'Polo', mats: ['shirt'], colors: { Blue: '#2f7cc0', White: '#ececec', Navy: '#222f4f', Red: '#b3262b', Green: '#2c6a4b', Pink: '#dc9aa6', Black: '#222225' } },
+  { id: 'slacks', name: 'Slacks', mats: ['slacks'], colors: { Navy: '#222b40', Grey: '#74787e', Khaki: '#b8a585', White: '#dedcd6', Black: '#202022', Olive: '#565b45' } },
+  { id: 'belt', name: 'Belt', mats: ['belt'], colors: { Black: '#1c1b1a', Brown: '#5a3824', White: '#e4e4e2', Navy: '#1f2a44' } },
+  { id: 'shoes', name: 'Shoes', mats: ['shoes', 'laces'], colors: { White: '#eeeeee', Black: '#222224', Grey: '#8c9096', Brown: '#6b4630', Navy: '#26324d' } },
+  { id: 'glove', name: 'Glove', mats: ['glove'], colors: { White: '#efefed', Black: '#232325', Grey: '#8f9296', Navy: '#26324d' } },
+];
+const OUTFIT_KEY = 'pureSwing.outfit';
+const WEARING = Object.fromEntries(OUTFIT.map((p) => [p.id, Object.keys(p.colors)[0]]));
+try {
+  const saved = JSON.parse(localStorage.getItem(OUTFIT_KEY) || '{}');
+  for (const p of OUTFIT) if (Object.hasOwn(p.colors, saved[p.id])) WEARING[p.id] = saved[p.id];
+} catch {
+  /* nothing saved, or storage blocked: the usual outfit */
+}
+export const outfit = () => ({ ...WEARING });
+// small parts whose shadows would never be seen on their own
+const NO_SHADOW = new Set(['eyes', 'laces', 'buckle', 'trim', 'belt', 'hair', 'haircap', 'lids']);
+// the little untextured pieces: drawn together as one mesh, each keeping its own colour (see gather)
+const SMALL = ['belt', 'buckle', 'trim', 'laces', 'soles'];
+
+/**
+ * Light passes a little way into skin and comes out redder, so the edge of a shadow on a face or an arm is
+ * soft and warm rather than a hard grey line. A few sums per light on the skin alone; no extra pass or texture.
+ */
+function skinLight(mat) {
+  mat.onBeforeCompile = (sh) => {
+    const pars = THREE.ShaderChunk.lights_physical_pars_fragment
+      .replace('reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );', `
+      float skinNL = dot( geometryNormal, directLight.direction );
+      float skinSoft = max( 0.0, ( skinNL + 0.4 ) / 1.4 );
+      vec3 skinGlow = max( vec3( 0.0 ), skinSoft * skinSoft - dotNL ) * vec3( 1.0, 0.38, 0.22 ) * directLight.color;
+      reflectedLight.directDiffuse += ( irradiance + skinGlow ) * BRDF_Lambert( material.diffuseColor );`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <lights_physical_pars_fragment>', pars);
+  };
+  mat.customProgramCacheKey = () => 'skin';
+}
 const CLIPS = {
-  drive: { addr: 0, top: 26 / 30, fin: 54 / 30, relax: 1.25, stand: 1 },
-  putt: { addr: 9 / 30, top: 24 / 30, fin: 51 / 30, relax: 99, stand: 0.6 },
+  // ext: how straight the lead arm is (1 = locked) at address, the top and impact.
+  // deep: how far the arms and club are swung back behind him at the top (radians; the capture is upright).
+  // The capture's lead arm is bent all the way through; 'fold' is when it's let go, to fold up into the finish as captured.
+  drive: { addr: 0, top: 26 / 30, fin: 54 / 30, relax: 1.25, stand: 1, ext: [0.975, 0.94, 0.99], hit: 1.2, fold: 1.3, deep: 0.26 },
+  putt: { addr: 9 / 30, top: 24 / 30, fin: 51 / 30, relax: 99, stand: 0.6, ext: [0.95, 0.95, 0.95], hit: 1.1, fold: 99, deep: 0 },
 };
 // Posture: the capture is quite hunched over the ball, so the spine is eased back towards upright
 // (radians, about each bone's side-to-side axis) and the neck tips forward again to keep his eyes on the ball.
@@ -222,6 +314,9 @@ const atFrac = (tab, f) => {
 export class Golfer {
   constructor() {
     this.root = new THREE.Group();
+    this.ballUp = 0; // how far the ball sits above (or below) the feet on a sloping lie (m)
+    this.clock = 0;
+    this.life = { on: 0, breath: 0, sway: 0, look: 0, waggle: 0 };
     this.isModel = false;
     this.club = null;
     this.buildStandIn();
@@ -475,6 +570,95 @@ export class Golfer {
     this.loadModel();
   }
 
+  /** Put on a colour: piece 'shirt', colour 'Navy' (see OUTFIT). Remembered for next time. */
+  wear(piece, color) {
+    const p = OUTFIT.find((q) => q.id === piece);
+    if (!p || !p.colors[color]) return;
+    WEARING[piece] = color;
+    try {
+      localStorage.setItem(OUTFIT_KEY, JSON.stringify(WEARING));
+    } catch {
+      /* not saved; still worn for now */
+    }
+    this.dress();
+  }
+
+  /** Colour each piece of the model's clothes. The badge on the hat stays readable on light and dark. */
+  dress() {
+    const mats = this.m?.mats;
+    if (!mats) return;
+    for (const p of OUTFIT) for (const n of p.mats) mats[n]?.color.set(p.colors[WEARING[p.id]]);
+    if (mats.trim && mats.cap) {
+      const { r, g, b } = mats.cap.color;
+      mats.trim.color.set(0.21 * r + 0.72 * g + 0.07 * b > 0.25 ? '#1f2a44' : '#eeeeee');
+    }
+    const bits = this.m.bits;
+    if (!bits) return;
+    const at = bits.geometry.attributes.color;
+    for (const { name, from, to } of bits.userData.parts) {
+      const { r, g, b } = mats[name].color;
+      for (let i = from; i < to; i++) at.setXYZ(i, r, g, b);
+    }
+    at.needsUpdate = true;
+  }
+
+  /** Join the small untextured pieces into one mesh, so they're one thing to draw instead of five. */
+  gather(scene, mats, merge) {
+    const from = [];
+    scene.traverse((o) => o.isSkinnedMesh && SMALL.includes(o.material.name) && from.push(o));
+    if (from.length < 2 || from.some((o) => o.skeleton !== from[0].skeleton || !o.geometry.index)) return null;
+    let n = 0;
+    const parts = from.map((o) => {
+      const count = o.geometry.attributes.position.count;
+      o.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+      n += count;
+      return { name: o.material.name, from: n - count, to: n };
+    });
+    const geo = merge(from.map((o) => o.geometry));
+    if (!geo) return null;
+    const mat = new THREE.MeshStandardMaterial({ name: 'bits', vertexColors: true, roughness: 0.6 });
+    const bits = new THREE.SkinnedMesh(geo, mat);
+    bits.name = 'Bits';
+    bits.userData.parts = parts;
+    from[0].parent.add(bits);
+    bits.position.copy(from[0].position);
+    bits.quaternion.copy(from[0].quaternion);
+    bits.scale.copy(from[0].scale);
+    bits.bind(from[0].skeleton, from[0].bindMatrix);
+    for (const o of from) {
+      mats[o.material.name] = { color: o.material.color.clone() }; // still there to be recoloured (see dress)
+      o.removeFromParent();
+      o.geometry.dispose();
+      o.material.dispose();
+    }
+    mats.bits = mat;
+    return bits;
+  }
+
+  /** Eyelids: a skin-coloured shell over each eye, there only for the instant of a blink. */
+  addLids(scene, mats) {
+    let eyes = null;
+    scene.traverse((o) => o.isSkinnedMesh && o.material.name === 'eyes' && (eyes = o));
+    const head = scene.getObjectByName('mixamorigHead');
+    const i = eyes?.skeleton.bones.indexOf(head) ?? -1;
+    if (i < 0) return null;
+    const p = eyes.geometry.attributes.position;
+    const box = [new THREE.Box3(), new THREE.Box3()];
+    for (let k = 0; k < p.count; k++) box[p.getX(k) > 0 ? 0 : 1].expandByPoint(_v[0].fromBufferAttribute(p, k));
+    const mat = new THREE.MeshStandardMaterial({ name: 'lids', color: 0x8a5a43, roughness: 0.7 });
+    const lids = new THREE.Group();
+    for (const b of box) {
+      const r = (b.max.y - b.min.y) / 2;
+      const lid = new THREE.Mesh(new THREE.SphereGeometry(r * 1.035, 14, 10), mat);
+      b.getCenter(lid.position).applyMatrix4(eyes.skeleton.boneInverses[i]);
+      lids.add(lid);
+    }
+    lids.visible = false;
+    head.add(lids);
+    mats.lids = mat;
+    return lids;
+  }
+
   /** Take the current model out (its club, mixer and GPU resources) before another goes in. */
   dropModel() {
     const m = this.m;
@@ -498,7 +682,7 @@ export class Golfer {
     const seq = (this.loadSeq = (this.loadSeq || 0) + 1);
     const files = MODELS[KIND];
     try {
-      const [{ GLTFLoader }, { DRACOLoader }] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/DRACOLoader.js')]);
+      const [{ GLTFLoader }, { DRACOLoader }, { mergeGeometries }] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/DRACOLoader.js'), import('three/addons/utils/BufferGeometryUtils.js')]);
       const draco = new DRACOLoader().setDecoderPath(DRACO);
       const loader = new GLTFLoader().setDRACOLoader(draco);
       const url = (f) => new URL(f + (VER ? `?v=${VER}` : ''), MODEL_DIR).href;
@@ -506,23 +690,35 @@ export class Golfer {
       draco.dispose();
       if (seq !== this.loadSeq) return; // a newer switch is already loading
       this.dropModel();
-      this.useModel(main.scene, { drive: main.animations[0], putt: putt.animations[0] });
+      this.useModel(main.scene, { drive: main.animations[0], putt: putt.animations[0] }, mergeGeometries);
     } catch (e) {
       console.warn('Golfer model not loaded; using the stand-in.', e);
       this.showStandIn();
     }
   }
 
-  useModel(scene, clips) {
+  useModel(scene, clips, merge) {
     const body = new THREE.Group(); // body space in metres, like the stand-in's
     body.scale.setScalar(YD);
     const holder = new THREE.Group();
     holder.rotation.y = Math.PI / 2; // the capture faces -x with the target at +z; turn it to face +z, target +x
     holder.add(scene);
     body.add(holder);
+    const mats = {};
+    let lift = 0;
+    scene.traverse((o) => {
+      if (!o.isMesh || o.material.name !== 'soles') return;
+      // he stands on his shoes, not on his bare feet inside them
+      o.geometry.computeBoundingBox();
+      lift = -o.geometry.boundingBox.min.y;
+    });
+    const bits = this.gather(scene, mats, merge);
+    const lids = this.addLids(scene, mats);
     scene.traverse((o) => {
       if (!o.isMesh) return;
-      o.castShadow = true;
+      mats[o.material.name] = o.material;
+      if (o.material.name === 'face' || o.material.name === 'skin') skinLight(o.material);
+      o.castShadow = !NO_SHADOW.has(o.material.name);
       o.frustumCulled = false; // the skinned mesh moves well outside its rest-pose bounds
       for (const m of [].concat(o.material)) {
         if (m.transparent) {
@@ -554,7 +750,7 @@ export class Golfer {
       });
     }
     this.m = {
-      body, holder, mixer, acts, k: 'drive', keys: {},
+      body, holder, mixer, acts, mats, bits, lids, lift, k: 'drive', keys: {},
       lh: bone('LeftHand'), rh: bone('RightHand'), lg: bone('LeftHandMiddle1'), rg: bone('RightHandMiddle1'),
       post: POSTURE.map(([n, a]) => ({ bone: bone(n), a })).filter((b) => b.bone),
       qx: new THREE.Quaternion(),
@@ -562,7 +758,7 @@ export class Golfer {
     };
     // arms and fingers for holding the club (see gripHands)
     const side = (S) => ({
-      up: bone(S + 'Arm'), fore: bone(S + 'ForeArm'), hand: bone(S + 'Hand'),
+      clav: bone(S + 'Shoulder') || null, up: bone(S + 'Arm'), fore: bone(S + 'ForeArm'), hand: bone(S + 'Hand'),
       fingers: ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'].map((n) => [1, 2, 3, 4].map((i) => bone(S + 'Hand' + n + i))),
     });
     this.m.arms = { L: side('Left'), R: side('Right') };
@@ -572,21 +768,38 @@ export class Golfer {
       a.twistRest = a.twist.quaternion.clone();
       a.handRest = a.hand.quaternion.clone();
     }
+    this.dress();
     this.m.touched = [];
     for (const a of Object.values(this.m.arms)) {
-      for (const b of [a.up, a.fore, a.hand, ...a.fingers.flatMap((c) => c.slice(0, 3))]) if (b) this.m.touched.push({ bone: b, base: null });
+      a.len = a.fore.position.length() + a.hand.position.length(); // shoulder to wrist, in the bones' own units
+      for (const b of [a.clav, a.up, a.fore, a.hand, ...a.fingers.flatMap((c) => c.slice(0, 3))]) if (b) this.m.touched.push({ bone: b, base: null });
     }
+    // hips, spine and legs, for the tour-pro layer (see tour.js) and for standing on slopes
+    this.m.hips = bone('Hips');
+    this.m.spine = ['Spine', 'Spine1', 'Spine2'].map(bone);
+    this.m.neck = ['Neck', 'Head'].map(bone);
+    this.m.legs = ['Left', 'Right'].map((S) => ({ up: bone(S + 'UpLeg'), knee: bone(S + 'Leg'), foot: bone(S + 'Foot'), toe: bone(S + 'ToeBase'), at: new THREE.Vector3(), q: new THREE.Quaternion(), toe0: null }));
+    for (const b of [this.m.hips, ...this.m.legs.flatMap((l) => [l.up, l.knee, l.foot])]) this.m.touched.push({ bone: b, base: null });
+    this.m.cache = {}; // per club: what doesn't change with the ground (see tourSwing)
+    this.m.ground = null;
+    this.m.addr = null; // the club at address, kept still while he breathes
+    this.m.corr = { pelvis: 0, chest: 0, hip: 0, head: 0, out: 0 };
+    this.m.trial = null;
+    this.m.tuck = 0.2;
+    this.m.bodyM3 = new THREE.Matrix3();
+    this.m.arm = { dir: new THREE.Vector3(), quat: new THREE.Quaternion() };
     this.m.grip = null;
     this.root.add(body);
     this.body.visible = false;
     clearTimeout(this.fallback);
     this.isModel = true;
+    this.modelNo = (this.modelNo || 0) + 1;
     if (this.clubDef) this.calibrateModel();
     else this.mPose('drive', 0);
   }
 
   /** Pose the model at time t of clip k, optionally blended with time t2 of the same clip (weight w2). */
-  mPose(k, t, t2 = 0, w2 = 0) {
+  mPose(k, t, t2 = 0, w2 = 0, fixW = 0) {
     const m = this.m;
     for (const [name, pair] of Object.entries(m.acts)) {
       pair[0].enabled = pair[1].enabled = name === k;
@@ -600,79 +813,256 @@ export class Golfer {
     // The mixer only writes a bone when its value changes, so put back the uncorrected pose first.
     for (const p of m.post) if (p.base) p.bone.quaternion.copy(p.base);
     for (const p of m.touched) if (p.base) p.bone.quaternion.copy(p.base);
+    if (m.hips0) m.hips.position.copy(m.hips0);
     m.mixer.update(0);
     for (const p of m.touched) p.base = (p.base || new THREE.Quaternion()).copy(p.bone.quaternion);
+    m.hips0 = (m.hips0 || new THREE.Vector3()).copy(m.hips.position);
     // stand him up a little (see POSTURE)
     const C = CLIPS[k];
-    const w = C.stand * (1 - smooth(clamp01((t - C.relax) / 0.35)));
+    // he keeps his body angle down into the ball (standHit; the captured golfer rises 5-10 cm)
+    const stay = (T) => (m.setup?.stand ?? 1) + ((m.standHit ?? 1) - (m.setup?.stand ?? 1)) * smooth(clamp01((T - C.top) / (C.hit - C.top)));
+    const w = C.stand * (stay(t) + (stay(t2) - stay(t)) * w2) * (1 - smooth(clamp01((t - C.relax) / 0.35)));
     for (const p of m.post) {
       p.base = (p.base || new THREE.Quaternion()).copy(p.bone.quaternion);
-      if (w > 0) p.bone.quaternion.multiply(m.qx.setFromAxisAngle(m.xAxis, POSTURE_SIGN * p.a * w));
+      if (w !== 0) p.bone.quaternion.multiply(m.qx.setFromAxisAngle(m.xAxis, POSTURE_SIGN * p.a * w));
     }
+    if (m.trial) Object.assign(m.corr, m.trial);
+    else if (m.tour?.body) m.tour.corr(t, t2, w2, m.corr);
+    else m.corr.pelvis = m.corr.chest = m.corr.hip = m.corr.head = m.corr.out = 0;
+    const L = this.life;
+    if (L.on > 0.002 && !m.trial && m.addr) {
+      m.corr.hip += 0.006 * L.sway;
+      m.corr.pelvis += 0.012 * L.sway;
+      m.corr.chest += 0.006 * L.sway + 0.05 * L.look;
+      m.corr.look = L.look;
+      m.corr.breath = L.breath;
+    } else m.corr.look = m.corr.breath = 0;
+    this.steerBody(m.corr);
+    if (m.tour?.club && m.grip) {
+      m.tour.sample(t, t2, w2, m.arm);
+      this.holdClub(m.arm);
+      return;
+    }
+    // how straight the lead arm is and how far out it hangs at this moment (see gripHands)
+    const at = (T) => ({
+      ext: T <= C.top ? C.ext[0] + (C.ext[1] - C.ext[0]) * smooth(clamp01((T - C.addr) / (C.top - C.addr))) : C.ext[1] + (C.ext[2] - C.ext[1]) * smooth(clamp01((T - C.top) / (C.hit - C.top))),
+      hold: 1 - smooth(clamp01((T - C.fold) / 0.35)),
+      deep: C.deep * (T <= C.top ? smooth(clamp01(((T - C.addr) / (C.top - C.addr) - 0.3) / 0.7)) : 1 - smooth(clamp01((T - C.top) / (C.hit - C.top) / 0.7))),
+      out: T <= C.top ? m.outAddr || 0 : m.outHit || 0,
+    });
+    const p = at(t);
+    if (w2 > 0) {
+      const q = at(t2);
+      for (const n of ['ext', 'hold', 'out', 'deep']) p[n] += (q[n] - p[n]) * w2;
+    }
+    p.fixW = fixW;
+    m.now = p;
     this.gripHands();
   }
 
-  /** Put both hands on the club and close the fingers round it (after the capture has posed the body). */
+  /**
+   * Turn and shift the captured body (radians, metres; body space), keeping both feet where they stand:
+   * the pelvis turns about the vertical, the chest about the spine, the head stays facing where it did,
+   * and the whole spine leans a touch to hold the head in place.
+   */
+  steerBody(c) {
+    const m = this.m;
+    const g = m.ground;
+    const moved = c.pelvis || c.chest || c.hip || c.head || c.out || c.look || c.breath || g;
+    if (!moved && !m.legs[0].toe0) return;
+    m.hips.updateWorldMatrix(true, false);
+    for (const l of m.legs) {
+      l.up.updateMatrixWorld(true);
+      l.foot.getWorldPosition(l.at);
+      l.foot.getWorldQuaternion(l.q);
+      if (l.toe0) {
+        // planted: the capture's feet creep about a little, so take that out (they may still lift and pivot)
+        const toe = m.body.worldToLocal(l.toe.getWorldPosition(_v[0]));
+        const off = _v[1].set(l.toe0.x - toe.x, 0, l.toe0.z - toe.z).multiplyScalar(l.hold ?? 1);
+        l.at.add(off.applyMatrix3(m.bodyM3.setFromMatrix4(m.body.matrixWorld)));
+      }
+    }
+    if (g) {
+      // his body leans, but his feet are where they'd be on the level, moved to the ground under each
+      const rq = this.root.getWorldQuaternion(_q[2]);
+      m.legs.forEach((l, i) => {
+        // (tilted about the ball of the foot, set down at the height of the ground there)
+        const foot = _v[0].copy(l.toe0).setY(0);
+        m.body.worldToLocal(l.at).sub(foot).applyQuaternion(g[i].q).add(foot);
+        l.at.y += g[i].y;
+        l.at.multiplyScalar(YD);
+        l.q.premultiply(m.body.getWorldQuaternion(_q[0]).invert());
+        l.q.premultiply(g[i].q).premultiply(rq);
+        this.root.localToWorld(l.at);
+      });
+    }
+    if (moved) {
+      const P = m.hipsUp; // body axes → the hips' parent
+      const up = _q[0].setFromAxisAngle(Y_AXIS, c.pelvis);
+      m.hips.quaternion.premultiply(_q[1].copy(P).invert().multiply(up).multiply(P));
+      m.hips.position.addScaledVector(m.hipsX, c.hip);
+      const twist = c.chest - c.pelvis;
+      if (c.head || c.out) {
+        const H = _q[1].copy(P).multiply(m.hips.quaternion);
+        const lean = _q[0].setFromAxisAngle(_v[0].set(c.out, 0, -c.head).normalize(), Math.hypot(c.head, c.out) / m.spineLen);
+        m.spine[0].quaternion.premultiply(_q[2].copy(H).invert().multiply(lean).multiply(H));
+      }
+      for (const b of m.spine) b.quaternion.multiply(_q[0].setFromAxisAngle(Y_AXIS, twist / 3));
+      for (const b of m.neck) b.quaternion.multiply(_q[0].setFromAxisAngle(Y_AXIS, -(twist + c.pelvis) / 2 + (c.look || 0) * 0.55));
+      if (c.look) m.neck[1].quaternion.multiply(_q[0].setFromAxisAngle(m.xAxis, -0.28 * c.look)); // chin up a little
+      if (c.breath) {
+        m.spine[1].quaternion.multiply(_q[0].setFromAxisAngle(m.xAxis, -0.006 * c.breath));
+        m.spine[2].quaternion.multiply(_q[0].setFromAxisAngle(m.xAxis, -0.005 * c.breath));
+        m.neck[0].quaternion.multiply(_q[0].setFromAxisAngle(m.xAxis, 0.009 * c.breath));
+      }
+    }
+    m.hips.updateMatrixWorld(true);
+    for (const l of m.legs) plant(l, l.at, l.q);
+  }
+
+  /** At address the club rests behind the ball while he breathes and shifts about; now and then it waggles. */
+  steady(club) {
+    const m = this.m;
+    if (!m.still || !m.addr || m.trial) return;
+    club.position.copy(m.addr.pos);
+    club.quaternion.copy(m.addr.quat);
+    const w = this.life.waggle;
+    if (w > 0) {
+      const n = _v[0].copy(this.ballPos).sub(m.addr.pos).cross(m.xAxis).normalize(); // square to the club's plane
+      club.quaternion.premultiply(_q[0].setFromAxisAngle(n, -0.3 * w));
+      club.position.x -= 0.025 * w;
+      club.position.y += 0.012 * w;
+    }
+  }
+
+  /** The full swing: put the lead arm and club where the tour layer says, and both hands on the grip. */
+  holdClub(A) {
+    const m = this.m;
+    const { club, arms, grip: G } = m;
+    m.body.updateMatrixWorld(true);
+    const S = this.bodyPos(arms.L.up);
+    const wrist = S.clone().addScaledVector(A.dir, A.ext * m.armLen);
+    club.quaternion.copy(A.quat);
+    if (A.free > 0) {
+      // round into the finish the arms fold up as captured
+      const cap = this.bodyPos(arms.L.hand);
+      const d0 = wrist.sub(S);
+      const d1 = cap.sub(S);
+      const l0 = d0.length();
+      const l1 = d1.length();
+      const turn = _q[0].setFromUnitVectors(d0.divideScalar(l0), d1.divideScalar(l1));
+      const part = _q[1].identity().slerp(turn, A.free);
+      wrist.copy(d0.applyQuaternion(part)).multiplyScalar(l0 + (l1 - l0) * A.free).add(S);
+      club.quaternion.slerp(this.bodyQuat(arms.L.hand).multiply(m.q0), A.free);
+    }
+    club.position.copy(wrist).sub(G.L.pos.clone().applyQuaternion(club.quaternion));
+    if (m.slide.lengthSq() > 0) club.position.addScaledVector(m.slide, m.now?.fixW || 0);
+    this.steady(club);
+    club.updateMatrixWorld(true);
+    if (!m.trial && !m.still && m.addr) {
+      // the clubhead brushes the grass on its way past; it never goes under it
+      const head = (club.userData.headAt ||= club.worldToLocal(club.userData.head.getWorldPosition(new THREE.Vector3())));
+      const under = this.ballPos.y - 0.003 - _v[0].copy(head).applyQuaternion(club.quaternion).add(club.position).y;
+      if (under > 0) {
+        club.position.y += Math.min(under, 0.06);
+        club.updateMatrixWorld(true);
+      }
+    }
+    const cq = club.getWorldQuaternion(new THREE.Quaternion());
+    // the trail elbow points down at the hip, tucked in front of his side, till the arms fold into the finish
+    const down = this.bodyPos(m.spine[0]).sub(this.bodyPos(m.neck[0])).normalize();
+    const out = this.bodyPos(arms.R.up).sub(this.bodyPos(arms.L.up)).normalize();
+    const fwd = down.clone().cross(out);
+    const pole = down.addScaledVector(out, 0.35).addScaledVector(fwd, m.tuck).normalize().applyMatrix3(m.bodyM3.setFromMatrix4(m.body.matrixWorld)).normalize();
+    reach(arms.L, G.L.pos.clone().applyMatrix4(club.matrixWorld), cq.clone().multiply(G.L.quat));
+    reach(arms.R, G.R.pos.clone().applyMatrix4(club.matrixWorld), cq.clone().multiply(G.R.quat), pole, A.free);
+    for (const c of G.curl) c.bone.quaternion.copy(c.q);
+  }
+
+  /** A bone's place or direction in the body's own space (metres; +x target, +z out to the ball). */
+  bodyPos(b) {
+    return this.m.body.worldToLocal(b.getWorldPosition(new THREE.Vector3()));
+  }
+  bodyQuat(b) {
+    return this.m.body.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(b.getWorldQuaternion(new THREE.Quaternion()));
+  }
+
+  /**
+   * Hold the club (after the capture has posed the body). The captured lead hand sets the club's angle
+   * and which way the lead arm points; the arm is then straightened as a golfer's is, the club put in
+   * that hand, and both arms bent to reach it with the fingers closed round the grip.
+   */
   gripHands() {
     const m = this.m;
     const G = m.grip;
     if (!G || !m.club) return;
-    const club = m.club;
-    // if nothing has set the club in the hand since last time, start again from where it was before the fix-up
-    const D = m.gripDone;
-    if (D && club.position.equals(D.p) && club.quaternion.equals(D.q)) {
-      club.position.copy(m.gripPre.p);
-      club.quaternion.copy(m.gripPre.q);
-    }
-    m.gripPre = { p: club.position.clone(), q: club.quaternion.clone() };
+    const { club, now, arms } = m;
     this.root.updateMatrixWorld(true);
-    const cw = _m4.copy(m.club.matrixWorld);
-    const cq = new THREE.Quaternion();
-    cw.decompose(new THREE.Vector3(), cq, new THREE.Vector3());
-    for (const k of ['L', 'R']) {
-      const h = G[k];
-      reach(m.arms[k], h.pos.clone().applyMatrix4(cw), cq.clone().multiply(h.quat));
+    const S = this.bodyPos(arms.L.up);
+    const W = this.bodyPos(arms.L.hand);
+    m.qCap = this.bodyQuat(arms.L.hand);
+    const dir = W.clone().sub(S);
+    const d = dir.length();
+    dir.divideScalar(d);
+    // the arms' hang only counts near the ball; by half way back the captured path takes over
+    const near = m.wrist0 ? 1 - smooth(clamp01(W.distanceTo(m.wrist0) / 0.55)) : 1;
+    dir.applyAxisAngle(m.xAxis, -now.out * near);
+    const deep = new THREE.Quaternion().setFromAxisAngle(Z_AXIS, now.deep);
+    dir.applyQuaternion(deep);
+    const wrist = S.addScaledVector(dir, d + (now.ext * m.armLen - d) * now.hold);
+    club.quaternion.copy(deep).multiply(m.qCap).multiply(m.qTmp.identity().slerp(m.fix, now.fixW)).multiply(m.q0);
+    // the lead wrist only bends so far; past that the club stops short rather than the wrist folding
+    const fd = G.fd.clone().applyQuaternion(club.quaternion);
+    const over = fd.angleTo(dir) - HINGE_MAX;
+    if (over > -0.2 && now.hold > 0) {
+      const ease = over > 0.2 ? over : (over + 0.2) ** 2 / 0.8; // comes in gently
+      club.quaternion.premultiply(_q[0].setFromAxisAngle(fd.clone().cross(dir).normalize(), ease * now.hold));
     }
-    // the club stays where the captured lead hand put it
-    m.club.matrix.copy(m.lh.matrixWorld).invert().multiply(cw);
-    m.club.matrix.decompose(m.club.position, m.club.quaternion, m.club.scale);
-    m.club.updateMatrixWorld(true);
-    m.gripDone = { p: club.position.clone(), q: club.quaternion.clone() };
+    club.position.copy(wrist).sub(G.L.pos.clone().applyQuaternion(club.quaternion)).addScaledVector(m.slide, now.fixW);
+    this.steady(club);
+    club.updateMatrixWorld(true);
+    const cq = club.getWorldQuaternion(new THREE.Quaternion());
+    for (const k of ['L', 'R']) reach(arms[k], G[k].pos.clone().applyMatrix4(club.matrixWorld), cq.clone().multiply(G[k].quat));
     for (const c of G.curl) c.bone.quaternion.copy(c.q); // the grip stays the same all through the swing
   }
 
   /**
-   * At address: build a proper golf grip. The palms face each other across the shaft (turned a touch to
-   * the "strong" side), the shaft runs diagonally across the fingers, the fingers wrap it and the thumbs
-   * lie down it. Kept as each hand's place in the club's space and each finger joint's local turn.
+   * At address: build a proper golf grip. The arms hang from the shoulders, the palms face each other
+   * across the shaft (turned a touch to the "strong" side), the shaft runs diagonally across the fingers,
+   * the fingers wrap it and the thumbs lie down it. Works out where the club goes as well, since that
+   * depends on where the hands hang. Kept as each hand's place in the club's space and each finger's turn.
    */
-  setupGrip() {
+  setupGrip(shaft, ballY) {
     const m = this.m;
-    const club = m.club;
-    this.root.updateMatrixWorld(true);
-    const inv = club.matrixWorld.clone().invert();
-    const iq = club.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const K = CLIPS[m.k];
     const V = () => new THREE.Vector3();
-    const wp = (b) => b.getWorldPosition(V());
-    const u = wp(club.userData.head).sub(club.getWorldPosition(V())).normalize(); // down the shaft
-    const T = new THREE.Vector3(1, 0, 0).transformDirection(m.body.matrixWorld); // towards the target
-    T.addScaledVector(u, -T.dot(u)).normalize();
-    const w = new THREE.Vector3(0, -1, 0); // square to the shaft, down and in towards the feet
-    w.addScaledVector(u, -w.dot(u)).normalize();
+    this.root.updateMatrixWorld(true);
+    const bw = m.body.getWorldQuaternion(new THREE.Quaternion());
+    const T = new THREE.Vector3(1, 0, 0);
+    const S = this.bodyPos(m.arms.L.up);
+    const dir = this.bodyPos(m.arms.L.hand).sub(S).normalize();
+    m.qCap = this.bodyQuat(m.arms.L.hand);
+    m.armLen = this.bodyPos(m.arms.L.up).distanceTo(this.bodyPos(m.arms.L.fore)) + this.bodyPos(m.arms.L.fore).distanceTo(this.bodyPos(m.arms.L.hand));
+    m.outAddr = m.outHit = (m.setup.hang * Math.PI) / 180 - Math.atan2(dir.z, -dir.y);
+    dir.applyAxisAngle(m.xAxis, -m.outAddr);
+    const wrist = S.clone().addScaledVector(dir, K.ext[0] * m.armLen);
     // a hand's own axes: fingers (f), out of the palm (n), knuckle line index → little finger (a)
+    const wp = (b) => this.bodyPos(b);
     const frame = (a, sg) => {
       const h = wp(a.hand);
-      const fd = wp(a.fingers[2][0]).sub(h).normalize();
+      const fd = wp(a.fingers[2][0]).sub(h);
+      const reachF = fd.length();
+      fd.normalize();
       const across = wp(a.fingers[4][0]).sub(wp(a.fingers[1][0]));
-      const n = across.clone().cross(fd).multiplyScalar(sg).normalize();
-      return { h, fd, n, reach: wp(a.fingers[2][0]).distanceTo(h) };
+      return { h, fd, n: across.clone().cross(fd).multiplyScalar(sg).normalize(), reach: reachF };
     };
     const basis = (fd, n) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(fd, n, fd.clone().cross(n)));
-    const G = {};
-    const o = club.getWorldPosition(V());
+    const o = wrist.clone().add(new THREE.Vector3(0, -0.07, 0.03));
+    const u = V();
+    const w = V();
+    const G = { L: null, R: null, curl: [] };
     const place = (k, sg) => {
       const a = m.arms[k];
-      if (!a.fingers[4][0]) return;
       const F = frame(a, sg);
       const P = GRIP_POSE[k];
       const n = T.clone().multiplyScalar(-sg * Math.cos(P.strong)).addScaledVector(w, sg * Math.sin(P.strong)).normalize();
@@ -680,26 +1070,44 @@ export class Golfer {
       // how diagonally the shaft lies across the fingers: enough that the wrist only bends down a little
       // from the forearm, within what still lets the fingers wrap it (a putter sits more in the palms)
       const r = F.h.clone().sub(wp(a.fore));
-      const across = Math.max(0.42, Math.min(0.8, Math.atan2(r.dot(fw), r.dot(u)) + WRIST_DOWN));
+      const across = Math.max(0.42, Math.min(0.85, Math.atan2(r.dot(fw), r.dot(u)) + WRIST_DOWN));
       const fd = u.clone().multiplyScalar(Math.cos(across)).addScaledVector(fw, Math.sin(across)).normalize();
-      const turn = basis(fd, n).multiply(basis(F.fd, F.n).invert());
-      const hq = turn.multiply(a.hand.getWorldQuaternion(new THREE.Quaternion()));
+      const quat = basis(fd, n).multiply(basis(F.fd, F.n).invert()).multiply(this.bodyQuat(a.hand));
       const scale = F.reach / 0.095; // a bigger hand holds it a little further from its bones
       // the shaft passes just off the palm, near the base of the fingers
-      const pos = o.clone().addScaledVector(u, P.along * YD).addScaledVector(n, -GRIP_R * scale).addScaledVector(fd, -F.reach * P.seat);
-      G[k] = { pos: pos.applyMatrix4(inv), quat: iq.clone().multiply(hq) };
+      const pos = u.clone().multiplyScalar(P.along).addScaledVector(n, -GRIP_R * scale).addScaledVector(fd, -F.reach * P.seat);
+      return { pos, quat };
     };
-    // twice: the first pass moves the arms, which changes the wrist angles a little
-    for (let pass = 0; pass < 2; pass++) {
-      place('L', 1);
-      place('R', -1);
-      if (!G.L || !G.R) return;
-      G.curl = [];
-      m.grip = G;
-      this.gripHands();
+    const put = (k) => reach(m.arms[k], m.body.localToWorld(G[k].pos.clone().add(o)), bw.clone().multiply(G[k].quat));
+    // a few passes: where the hands go sets the club's angle, which sets how the hands sit on it
+    for (let pass = 0; pass < 5; pass++) {
+      const dy = Math.min(o.y - ballY, shaft * 0.98);
+      u.set(0, -dy, Math.sqrt(shaft * shaft - dy * dy)).normalize(); // down the shaft
+      w.set(0, -1, 0).addScaledVector(u, u.y).normalize(); // square to the shaft, down and in towards the feet
+      G.L = place('L', 1);
+      o.copy(wrist).sub(G.L.pos);
+      put('L');
+      G.R = place('R', -1);
+      put('R');
     }
+    const FL = frame(m.arms.L, 1); // which way the lead hand points, its palm faces and its knuckles run, in the club's space
+    G.fd = FL.fd;
+    G.n = FL.n;
+    G.across = FL.fd.clone().cross(FL.n).normalize();
+    G.arm0 = dir;
+    m.grip = G;
+    this.closeFingers(G, o, u, w, frame);
+    return { o, u };
+  }
+
+  /** Straighten the captured fingers, then wrap them round the shaft (through o, along u). Body space. */
+  closeFingers(G, o, u, w, frame) {
+    const m = this.m;
+    const wp = (b) => this.bodyPos(b);
+    const bw = m.body.getWorldQuaternion(new THREE.Quaternion());
+    const aimBody = (b, from, to) => aimBone(b, from.applyQuaternion(bw), to.applyQuaternion(bw));
     const bend = (b, axis, ang) => {
-      const local = axis.clone().applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
+      const local = axis.clone().applyQuaternion(bw).applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
       b.quaternion.multiply(_q[0].setFromAxisAngle(local, ang));
       b.updateMatrixWorld(true);
     };
@@ -716,7 +1124,7 @@ export class Golfer {
           if (!b || !next) continue;
           const d = wp(next).sub(wp(b)).normalize();
           const fan = d.dot(axis) * 0.5; // keep half of the fingers' natural spread
-          aimBone(b, d, F.fd.clone().addScaledVector(axis, fan));
+          aimBody(b, d, F.fd.clone().addScaledVector(axis, fan));
         }
         for (let j = 0; j < 3; j++) if (Fg[i][j]) bend(Fg[i][j], axis, (CURL[i][j] * Math.PI) / 180);
       }
@@ -732,8 +1140,8 @@ export class Golfer {
         const axisPt = o.clone().addScaledVector(u, t + L * 0.9);
         const off = p.clone().sub(o).addScaledVector(u, -t);
         const side = off.clone().normalize().addScaledVector(w, -0.5).normalize(); // lean over the top of the grip
-        const aim = axisPt.addScaledVector(side, Math.max(THUMB_R * YD, off.length() * (0.75 - 0.25 * j)));
-        aimBone(b, q.sub(p), aim.sub(p));
+        const aim = axisPt.addScaledVector(side, Math.max(THUMB_R, off.length() * (0.75 - 0.25 * j)));
+        aimBody(b, q.sub(p), aim.sub(p));
       }
       for (const c of Fg) for (const b of c.slice(0, 3)) if (b) G.curl.push({ bone: b, q: b.quaternion.clone() });
     }
@@ -744,44 +1152,71 @@ export class Golfer {
     const m = this.m;
     const k = this.putter ? 'putt' : 'drive';
     const K = CLIPS[k];
-    m.k = k;
-    m.grip = m.gripDone = null;
-    if (m.club) freeClub(m.club);
-    m.holder.position.set(0, 0, 0);
-    this.mPose(k, K.addr);
-    const local = (o) => {
-      this.root.updateMatrixWorld(true);
-      return m.body.worldToLocal(o.getWorldPosition(new THREE.Vector3()));
-    };
-    const grip = () => local(m.lh).lerp(local(m.lg), 0.55).add(local(m.rh).lerp(local(m.rg), 0.55)).multiplyScalar(0.5);
-    let g = grip();
-    m.holder.position.x = -g.x; // hands (and so the ball) on the golfer's centre line
-    g = grip();
-    // the shaft runs from the hands down and out to the ball on the ground
-    const spec = CLUB_SPECS[this.clubDef?.id] || CLUB_SPECS['7I'];
+    const id = this.clubDef?.id;
+    const spec = CLUB_SPECS[id] || CLUB_SPECS['7I'];
     const shaft = spec.len * 0.0254 - GRIP;
-    const ballY = 0.02;
-    const dy = g.y - ballY;
-    const out = Math.sqrt(Math.max(0.01, shaft * shaft - dy * dy));
-    this.handsPos = g.clone();
-    this.ballPos = new THREE.Vector3(g.x, ballY, g.z + out);
-    this.ballZ = this.ballPos.z;
-    const club = this.makeClub(this.ballPos.clone().sub(g));
-    club.position.copy(g);
-    m.body.add(club);
+    const ballY = 0.02 + this.ballUp;
+    m.k = k;
+    m.addr = null;
+    m.body.rotation.z = 0;
+    m.body.position.set(0, 0, 0);
+    const ground = m.ground;
+    m.ground = null; // worked out on the level; the feet then find the ground (see setGround)
+    m.setup = SETUP[id] || SETUP['7I'];
+    m.grip = m.wrist0 = null;
+    m.standHit = m.setup.stand;
+    m.tour = m.trial = null;
+    for (const l of m.legs) l.toe0 = null;
+    m.fix = new THREE.Quaternion();
+    m.slide = new THREE.Vector3();
+    m.qTmp = new THREE.Quaternion();
+    if (m.club) freeClub(m.club);
+    m.club = null;
+    m.holder.position.set(0, m.lift, 0);
+    this.mPose(k, K.addr);
+    const { o, u } = this.setupGrip(shaft, ballY);
+    m.holder.position.x = -o.x; // hands (and so the ball) on the golfer's centre line
+    o.x = 0;
     this.root.updateMatrixWorld(true);
-    m.lh.attach(club); // the club now moves with the lead hand
+    m.hipsUp = m.body.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(m.hips.parent.getWorldQuaternion(new THREE.Quaternion()));
+    m.hipsX = m.hips.parent.worldToLocal(m.body.localToWorld(new THREE.Vector3(1, 0, 0))).sub(m.hips.parent.worldToLocal(m.body.localToWorld(new THREE.Vector3())));
+    m.spineLen = this.bodyPos(m.neck[1]).distanceTo(this.bodyPos(m.spine[0]));
+    for (const l of m.legs) l.toe0 = this.bodyPos(l.toe);
+    this.handsPos = o.clone();
+    this.ballPos = o.clone().addScaledVector(u, shaft);
+    this.ballZ = this.ballPos.z;
+    const club = this.makeClub(this.ballPos.clone().sub(o));
+    m.body.add(club);
     m.club = club;
+    m.q0 = m.qCap.clone().invert(); // the club as the captured lead hand would carry it
+    const G = m.grip;
+    m.grip = null;
+    this.mPose(k, K.addr);
+    this.root.updateMatrixWorld(true);
+    m.wrist0 = this.bodyPos(m.arms.L.hand);
+    m.grip = G;
     // impact: the moment in the downswing the clubhead is nearest the ball
     let best = Infinity;
     let imp = K.top;
-    for (let t = K.top; t <= K.fin; t += 1 / 120) {
-      this.mPose(k, t);
-      const d = local(club.userData.head).distanceTo(this.ballPos);
-      if (d < best) {
-        best = d;
-        imp = t;
-      }
+    const kept = m.cache[id];
+    if (kept?.imp) [best, imp] = [kept.miss, kept.imp];
+    else {
+      const look = (t0, t1, dt) => {
+        for (let t = t0; t <= t1; t += dt) {
+          this.mPose(k, t);
+          const d = this.bodyPos(club.userData.head).distanceTo(this.ballPos);
+          if (d < best) {
+            best = d;
+            imp = t;
+          }
+        }
+      };
+      const near = m.cache[k]; // (another club's, for the same capture, is always close)
+      if (near) look(near - 0.05, near + 0.051, 1 / 40);
+      else look(K.top, K.fin, 1 / 40);
+      look(imp - 1 / 40, imp + 1 / 40, 1 / 160);
+      m.cache[k] = imp;
+      m.cache[id] = { imp, miss: best };
     }
     // how far the hands have travelled, so the pad's backswing amount maps onto the motion evenly
     const path = (t0, t1) => {
@@ -791,8 +1226,11 @@ export class Golfer {
       let prev = null;
       for (let i = 0; i <= 40; i++) {
         const t = t0 + ((t1 - t0) * i) / 40;
+        m.grip = null;
         this.mPose(k, t);
-        const p = local(m.lh);
+        this.root.updateMatrixWorld(true);
+        const p = this.bodyPos(m.lh);
+        m.grip = G;
         if (prev) L += p.distanceTo(prev);
         prev = p;
         ts.push(t);
@@ -800,41 +1238,259 @@ export class Golfer {
       }
       return { ts, ls: ls.map((l) => l / (L || 1)) };
     };
-    m.keys[k] = { ...K, imp, miss: best, back: path(K.addr, K.top), down: path(K.top, imp) };
-    // The captured hands at impact aren't exactly where they were at address, so the head would pass a
-    // few cm from the ball. Find the small turn of the club in the hands that puts it on the ball, and
-    // blend that in through impact only.
-    this.mPose(k, imp);
-    this.root.updateMatrixWorld(true);
-    const inv = m.lh.matrixWorld.clone().invert();
-    const a = club.userData.head.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv).sub(club.position).normalize();
-    const b = m.body.localToWorld(this.ballPos.clone()).applyMatrix4(inv).sub(club.position).normalize();
-    m.fix = new THREE.Quaternion().setFromUnitVectors(a, b);
-    m.q0 = club.quaternion.clone();
-    m.p0 = club.position.clone();
-    m.qTmp = new THREE.Quaternion();
-    // ...and the few cm the hands are higher or lower than at address: slide the club that far in the grip
-    club.quaternion.premultiply(m.fix);
-    this.root.updateMatrixWorld(true);
-    const headNow = club.userData.head.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
-    m.slide = m.body.localToWorld(this.ballPos.clone()).applyMatrix4(inv).sub(headNow);
-    club.quaternion.copy(m.q0);
-    this.mPose(k, K.addr);
-    this.setupGrip();
-    this.mPose(k, K.addr);
+    m.keys[k] = { ...K, imp, miss: best };
+    if (k === 'drive') {
+      this.tourSwing(G, u, shaft, imp);
+      this.settle(ground);
+      return;
+    }
+    Object.assign(m.keys[k], { back: path(K.addr, K.top), down: path(K.top, imp) });
+    // Impact: the arms reach a touch further out than at address. Find how far he must stay down over the
+    // ball for the clubhead to come back to it, and the small turn of the club in the hands that aims it.
+    const solve = (stand) => {
+      m.standHit = stand;
+      m.fix.identity();
+      let miss = 0;
+      for (let i = 0; i < 5; i++) {
+        this.mPose(k, imp, 0, 0, 1);
+        const a = this.bodyPos(club.userData.head).sub(club.position);
+        const b = this.ballPos.clone().sub(club.position);
+        miss = b.length() - a.length();
+        const R = new THREE.Quaternion().setFromUnitVectors(a.normalize(), b.normalize());
+        m.fix.premultiply(m.qCap.clone().invert().multiply(R).multiply(m.qCap));
+      }
+      return miss;
+    };
+    m.outHit = m.outAddr + (k === 'drive' ? 0.08 : 0);
+    // step down until the club reaches the ball, then home in; if it never quite does, keep the closest
+    let hi = m.setup.stand + 0.6;
+    let mh = solve(hi);
+    let near = [Math.abs(mh), hi];
+    for (let i = 0; i < 14; i++) {
+      const lo = hi - 0.2;
+      const ml = solve(lo);
+      if (Math.abs(ml) < near[0]) near = [Math.abs(ml), lo];
+      if (ml > 0 !== mh > 0) {
+        let [p, q] = [lo, hi];
+        for (let n = 0; n < 9; n++) {
+          const mid = (p + q) / 2;
+          if (solve(mid) > 0 === ml > 0) p = mid;
+          else q = mid;
+        }
+        near = [0, (p + q) / 2];
+        break;
+      }
+      hi = lo;
+      mh = ml;
+    }
+    solve(near[1]);
+    this.mPose(k, imp, 0, 0, 1);
+    m.slide.copy(this.ballPos).sub(this.bodyPos(club.userData.head)); // whatever is left (normally nothing)
+    this.settle(ground);
+  }
+
+  /** Calibrated: back to address, note where the club rests, and stand on the ground he was given. */
+  settle(ground) {
+    const m = this.m;
+    this.mPose(m.k, m.keys[m.k].addr);
+    m.addr = { pos: m.club.position.clone(), quat: m.club.quaternion.clone() };
+    if (ground) this.lean(ground);
+  }
+
+  /**
+   * Stand on a slope. Heights (m) of the ground under each foot and the ball, against the root; the slope
+   * out towards the ball under each foot. Uphill and downhill he leans part of the way with the ground, about
+   * the ball, and his knees take up the rest. A ball above or below his feet is a different set-up: hands
+   * and posture are fitted to it again (only when it has really changed, as that takes a moment).
+   */
+  setGround({ lead, trail, ball, leadOut, trailOut }) {
+    const m = this.m;
+    if (!m || !m.legs[0].toe0) return;
+    const lim = (v, a) => Math.max(-a, Math.min(a, v));
+    const up = lim(ball - (lead + trail) / 2, 0.22);
+    const w = Math.max(0.2, m.legs[0].toe0.x - m.legs[1].toe0.x);
+    const g = { lead, trail, along: lim((lead - trail) / w, 0.3), leadOut: lim(leadOut, 0.35), trailOut: lim(trailOut, 0.35) };
+    if (Math.abs(up - this.ballUp) > 0.008) {
+      this.ballUp = up;
+      m.ground = g;
+      this.calibrateModel();
+    } else this.lean(g);
+  }
+
+  lean(g) {
+    const m = this.m;
+    const flat = Math.abs(g.lead) + Math.abs(g.trail) + Math.abs(g.leadOut) + Math.abs(g.trailOut) < 0.004;
+    m.ground = null;
+    m.body.rotation.z = 0;
+    m.body.position.set(0, 0, 0);
+    if (flat) return;
+    const a = Math.atan(g.along) * 0.65;
+    // turn about the ball, so the club still sits behind it
+    const p = this.ballPos.clone().multiplyScalar(YD);
+    m.body.rotation.z = a;
+    m.body.position.copy(p).sub(p.clone().applyAxisAngle(Z_AXIS, a));
+    const tilt = (out) => new THREE.Quaternion().setFromUnitVectors(Y_AXIS, new THREE.Vector3(-g.along, 1, -out).normalize());
+    m.ground = [{ y: g.lead, q: tilt(g.leadOut) }, { y: g.trail, q: tilt(g.trailOut) }];
+  }
+
+  /** The full swing: work out what turns the captured swing into a tour player's (see tour.js), for this club. */
+  tourSwing(G, u, shaft, imp) {
+    const m = this.m;
+    const k = m.k;
+    const K = m.keys[k];
+    // when the captured lead arm passes each position
+    m.grip = null;
+    const face = (t) => {
+      this.mPose(k, t);
+      this.root.updateMatrixWorld(true);
+      const d = this.bodyPos(m.arms.L.hand).sub(this.bodyPos(m.arms.L.up));
+      return Math.atan2(-d.x, -d.y) * (180 / Math.PI);
+    };
+    const when = (a, t0, t1) => {
+      const up = face(t1) > face(t0);
+      for (let i = 0; i < 12; i++) {
+        const t = (t0 + t1) / 2;
+        if (face(t) > a === up) t1 = t;
+        else t0 = t;
+      }
+      return (t0 + t1) / 2;
+    };
+    const kept = m.cache[this.clubDef?.id];
+    const at = kept.at || { P1: K.addr, P4: K.top, P7: imp, P10: K.fin };
+    const first = m.cache.first; // the first club fitted: the rest only differ by the moment of impact
+    if (!kept.at && first && Math.abs(first.P7 - imp) < 0.05) {
+      const by = (imp - K.top) / (first.P7 - K.top);
+      for (const p in first) if (p !== 'P7' && p !== 'P10') at[p] = first[p] <= K.top ? first[p] : first[p] < first.P7 ? K.top + (first[p] - K.top) * by : first[p] + imp - first.P7;
+      kept.at = at;
+    }
+    if (!kept.at) {
+      at.P3 = when(88, K.addr, K.top);
+      at.P2 = when(38, K.addr, at.P3);
+      at.P5 = when(90, K.top, imp);
+      at.P6 = when(32, at.P5, imp);
+      at.P4b = at.P4 + (at.P5 - at.P4) * 0.4;
+      at.P8 = when(-36, imp, imp + 0.2);
+      at.P9 = when(-94, at.P8, imp + 0.3);
+      at.P9b = at.P9 + (at.P9 - at.P8) * 0.7;
+      at.P9c = at.P9b + 0.15;
+      at.P1b = at.P1 + (at.P2 - at.P1) * 0.5;
+      kept.at = m.cache.first = at;
+    }
+    const tour = new Tour(this.clubDef?.id, at);
+    // the body
+    const read = (t, corr) => {
+      m.trial = corr;
+      this.mPose(k, t);
+      this.root.updateMatrixWorld(true);
+      const yaw = (a, b) => {
+        const d = this.bodyPos(a).sub(this.bodyPos(b));
+        return Math.atan2(-d.z, d.x);
+      };
+      const hip = this.bodyPos(m.legs[0].up).add(this.bodyPos(m.legs[1].up)).multiplyScalar(0.5);
+      return { pelvis: yaw(m.legs[0].up, m.legs[1].up), chest: yaw(m.arms.L.up, m.arms.R.up), hip: hip.x, head: this.bodyPos(m.neck[1]).x, out: this.bodyPos(m.neck[1]).z };
+    };
+    tour.startClub({ u0: u.clone(), arm0: G.arm0.clone(), ext0: CLIPS[k].ext[0], n: G.n, across: G.across });
+    m.tour = tour;
+    const short = (stand, raise) => {
+      m.standHit = stand;
+      this.mPose(k, imp);
+      this.root.updateMatrixWorld(true);
+      return tour.solveImpact(this.bodyPos(m.arms.L.up), this.ballPos, shaft, G.L.pos, m.armLen, raise);
+    };
+    // Reaching the ball: raise the handle (up to RAISE degrees), then stay down over it no more than he
+    // must. The two feed each other (how far he stays down moves the head), so go round twice.
+    for (let pass = kept.body ? 1 : 0; pass < 2; pass++) {
+      tour.body = kept.body && pass === 1 && kept.done ? kept.body : null;
+      if (!tour.body) tour.solveBody(read, (m.cache.seed ||= {}));
+      m.trial = null;
+      let [lo, hi] = [m.setup.stand - 1.6, m.setup.stand + 0.4];
+      const f = (stand) => short(stand, RAISE);
+      if (f(hi) <= 0) {
+        // within reach standing tall: he needn't raise the hands so far
+        let [a, b] = [0, RAISE];
+        for (let n = 0; n < 10; n++) {
+          const mid = (a + b) / 2;
+          if (short(hi, mid) > 0) a = mid;
+          else b = mid;
+        }
+        short(hi, b);
+        continue;
+      }
+      for (let n = 0; n < 11; n++) {
+        const mid = (lo + hi) / 2;
+        if (f(mid) > 0) hi = mid;
+        else lo = mid;
+      }
+      f(lo);
+    }
+    kept.body = tour.body;
+    kept.done = true;
+    tour.finishClub();
+    m.grip = G;
+    // how far the hands have travelled, so the pad's backswing amount maps onto the motion evenly
+    const path = (t0, t1) => {
+      const ts = [];
+      const ls = [];
+      let L = 0;
+      let prev = null;
+      for (let i = 0; i <= 24; i++) {
+        const t = t0 + ((t1 - t0) * i) / 24;
+        this.mPose(k, t);
+        const p = this.bodyPos(m.arms.L.hand);
+        if (prev) L += p.distanceTo(prev);
+        prev = p;
+        ts.push(t);
+        ls.push(L);
+      }
+      return { ts, ls: ls.map((l) => l / (L || 1)) };
+    };
+    K.back = path(K.addr, K.top);
+    K.down = path(K.top, imp);
+    this.mPose(k, imp, 0, 0, 1);
+    m.slide.copy(this.ballPos).sub(this.bodyPos(m.club.userData.head)); // whatever is left (normally nothing)
+    if (m.slide.length() < 0.002) m.slide.set(0, 0, 0);
+  }
+
+  /**
+   * The small movements of someone waiting to hit: breathing, weight easing from foot to foot, a look up at
+   * the target, a waggle of the club. They come and go on their own, never on a fixed beat, and are gone the
+   * moment the swing starts.
+   */
+  live(dt, resting) {
+    const L = this.life;
+    this.clock += dt;
+    const c = this.clock;
+    L.on += ((resting ? 1 : 0) - L.on) * Math.min(1, dt * (resting ? 1.5 : 16));
+    if (!resting) L.since = 0;
+    L.since = (L.since || 0) + dt;
+    L.breath = L.on * Math.sin(c * 1.65 + 0.4 * Math.sin(c * 0.31));
+    L.sway = L.on * (Math.sin(c * 0.53) * 0.6 + Math.sin(c * 0.87 + 1.3) * 0.4);
+    // a blink every few seconds, swinging or not
+    if (!(c < L.blink + 0.13)) L.blink = c + 1.6 + Math.random() * 4.5;
+    if (this.m?.lids) this.m.lids.visible = c > L.blink;
+    // one thing at a time: a look at the target or a waggle, then a pause
+    if (!L.act || c > L.act.end) {
+      const look = L.act?.kind !== 'look' && Math.random() < 0.6;
+      const start = c + 2.5 + Math.random() * 4;
+      L.act = { kind: look ? 'look' : 'waggle', start, end: start + (look ? 2 + Math.random() : 1.7), size: 0.75 + Math.random() * 0.4 };
+    }
+    const a = L.act;
+    const f = clamp01((c - a.start) / (a.end - a.start));
+    const bell = smooth(clamp01(f / 0.3)) * smooth(clamp01((1 - f) / 0.35));
+    L.look = a.kind === 'look' ? bell * L.on : 0;
+    L.waggle = a.kind === 'waggle' && !this.putter ? Math.sin(f * Math.PI * 2) ** 2 * (f < 0.5 ? 1 : 0.7) * a.size * L.on : 0;
   }
 
   /** Drive the motion capture from the swing state. */
   poseModel(sw) {
     const m = this.m;
+    m.still = sw.stage === 'address';
     const k = m.k;
     const K = m.keys[k];
     if (!K) return;
     const tBack = (b) => atFrac(K.back, clamp01(b));
     // how much of the impact correction to apply (see calibrateModel)
     const fixW = sw.stage === 'down' ? smooth(clamp01((sw.d - 0.4) / 0.6)) : sw.stage === 'through' ? 1 - smooth(clamp01(sw.t / 0.15)) : 0;
-    m.club.quaternion.multiplyQuaternions(m.qTmp.identity().slerp(m.fix, fixW), m.q0);
-    m.club.position.copy(m.p0).addScaledVector(m.slide, fixW);
     if (sw.stage === 'back') {
       this.mPose(k, tBack(sw.b));
     } else if (sw.stage === 'down') {
@@ -842,15 +1498,29 @@ export class Golfer {
       // downswing blends out of the backswing pose so nothing jumps.
       const top = clamp01(sw.topB ?? 1);
       const s0 = 1 - top;
-      const tDown = atFrac(K.down, s0 + (1 - s0) * sw.d);
+      // (a replay runs on the captured swing's own clock: slow to start, quickest at the ball)
+      const from = atFrac(K.down, s0);
+      const tDown = sw.real && !this.putter ? from + (K.imp - from) * sw.d : atFrac(K.down, s0 + (1 - s0) * sw.d);
       const w = smooth(clamp01(sw.d / 0.35));
-      this.mPose(k, tDown, tBack(top), 1 - w);
+      this.mPose(k, tDown, tBack(top), 1 - w, fixW);
     } else if (sw.stage === 'through') {
-      const dur = this.putter ? 0.5 : Math.max(0.45, Math.min(1.0, 0.75 * Math.sqrt((sw.tD || 0.25) / 0.25)));
-      const f = 1 - Math.pow(1 - clamp01(sw.t / dur), 2.2);
       const reach = Math.min(1, (sw.topB ?? 1) * 1.1);
       // the finish mirrors the backswing: a chip stops low, a full swing wraps right round
-      this.mPose(k, K.imp + (K.fin - K.imp) * f * (0.14 + 0.86 * Math.pow(reach, 1.5)));
+      const at = !this.putter && m.tour?.at;
+      let far = (K.fin - K.imp) * (0.14 + 0.86 * Math.pow(reach, 1.5));
+      if (at) {
+        // a third back: the club stops about level; two thirds: the lead arm does
+        const [lo, hi, f] = reach < 0.35 ? [at.P7 + 0.4 * (at.P8 - at.P7), at.P8, reach / 0.35] : reach < 0.7 ? [at.P8, at.P9, (reach - 0.35) / 0.35] : [at.P9, K.fin, (reach - 0.7) / 0.3];
+        far = lo + (hi - lo) * f - K.imp;
+      }
+      // it carries on from impact at the speed it came down, then eases off into the finish
+      const pow = this.putter ? 2.2 : 1.7;
+      const speed = (K.imp - K.top) / Math.max(0.2, Math.min(0.42, sw.tD || 0.25));
+      const dur = this.putter ? 0.5 : Math.max(0.35, Math.min(1.25, (pow * far) / speed));
+      const f = 1 - Math.pow(1 - clamp01(sw.t / dur), pow);
+      // a full finish is held, then the arms come down again as he watches it go
+      const rest = !this.putter && reach > 0.75 ? smooth(clamp01((sw.t - dur - 1) / 1.6)) * 1.3 : 0;
+      this.mPose(k, K.imp + far * f + rest, 0, 0, fixW);
     } else {
       this.mPose(k, K.addr);
     }
@@ -900,5 +1570,8 @@ export class Golfer {
     if (this.wrist) this.wrist.quaternion.setFromAxisAngle(this.axis, hinge);
   }
 
-  update() {}
+  /** Once a frame, before posing: resting = standing at address, waiting. */
+  update(dt, resting = false) {
+    this.live(Math.min(dt, 0.1), resting);
+  }
 }

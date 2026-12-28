@@ -20,30 +20,31 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./src/audio.js": "./src/audio.js?v=my6pig8x",
-        "./src/ballart.js": "./src/ballart.js?v=my6pig8x",
-        "./src/bests.js": "./src/bests.js?v=my6pig8x",
-        "./src/cloth.js": "./src/cloth.js?v=my6pig8x",
-        "./src/clubart.js": "./src/clubart.js?v=my6pig8x",
-        "./src/course.js": "./src/course.js?v=my6pig8x",
-        "./src/effects.js": "./src/effects.js?v=my6pig8x",
-        "./src/eztree.js": "./src/eztree.js?v=my6pig8x",
-        "./src/golfer.js": "./src/golfer.js?v=my6pig8x",
-        "./src/grass.js": "./src/grass.js?v=my6pig8x",
-        "./src/hud.js": "./src/hud.js?v=my6pig8x",
-        "./src/main.js": "./src/main.js?v=my6pig8x",
-        "./src/physics.js": "./src/physics.js?v=my6pig8x",
-        "./src/quality.js": "./src/quality.js?v=my6pig8x",
-        "./src/render.js": "./src/render.js?v=my6pig8x",
-        "./src/shot.js": "./src/shot.js?v=my6pig8x",
-        "./src/skies.js": "./src/skies.js?v=my6pig8x",
-        "./src/swing.js": "./src/swing.js?v=my6pig8x",
-        "./src/terrain.js": "./src/terrain.js?v=my6pig8x",
-        "./src/trees.js": "./src/trees.js?v=my6pig8x",
-        "./src/tutorial.js": "./src/tutorial.js?v=my6pig8x",
-        "./src/util.js": "./src/util.js?v=my6pig8x",
-        "./src/view3d.js": "./src/view3d.js?v=my6pig8x",
-        "./src/world.js": "./src/world.js?v=my6pig8x"
+        "./src/audio.js": "./src/audio.js?v=my6shofe",
+        "./src/ballart.js": "./src/ballart.js?v=my6shofe",
+        "./src/bests.js": "./src/bests.js?v=my6shofe",
+        "./src/cloth.js": "./src/cloth.js?v=my6shofe",
+        "./src/clubart.js": "./src/clubart.js?v=my6shofe",
+        "./src/course.js": "./src/course.js?v=my6shofe",
+        "./src/effects.js": "./src/effects.js?v=my6shofe",
+        "./src/eztree.js": "./src/eztree.js?v=my6shofe",
+        "./src/golfer.js": "./src/golfer.js?v=my6shofe",
+        "./src/grass.js": "./src/grass.js?v=my6shofe",
+        "./src/hud.js": "./src/hud.js?v=my6shofe",
+        "./src/main.js": "./src/main.js?v=my6shofe",
+        "./src/physics.js": "./src/physics.js?v=my6shofe",
+        "./src/quality.js": "./src/quality.js?v=my6shofe",
+        "./src/render.js": "./src/render.js?v=my6shofe",
+        "./src/shot.js": "./src/shot.js?v=my6shofe",
+        "./src/skies.js": "./src/skies.js?v=my6shofe",
+        "./src/swing.js": "./src/swing.js?v=my6shofe",
+        "./src/terrain.js": "./src/terrain.js?v=my6shofe",
+        "./src/tour.js": "./src/tour.js?v=my6shofe",
+        "./src/trees.js": "./src/trees.js?v=my6shofe",
+        "./src/tutorial.js": "./src/tutorial.js?v=my6shofe",
+        "./src/util.js": "./src/util.js?v=my6shofe",
+        "./src/view3d.js": "./src/view3d.js?v=my6shofe",
+        "./src/world.js": "./src/world.js?v=my6shofe"
       }
     }
   </script>
@@ -584,6 +585,37 @@
     .menu-wide[aria-checked="true"] { opacity: 1; }
     .menu-wide[aria-checked="true"] .wip-switch { background: #5fae6b; }
     .menu-wide[aria-checked="true"] .wip-switch::after { transform: translateX(16px); }
+    #outfitBtn.hidden { display: none; }
+    .real-row .menu-wide { margin-top: 0; }
+    .real-row:has(#outfitBtn.hidden) .menu-wide { grid-column: 1 / -1; }
+    /* his outfit: a panel under him (beside him on a wide screen), so each colour shows as it's picked */
+    body.dressing #title { visibility: hidden; }
+    #outfit {
+      position: fixed; z-index: 21; left: calc(12px + var(--safe-l)); right: calc(12px + var(--safe-r)); bottom: calc(12px + var(--safe-b));
+      max-width: 440px; max-height: calc(100% - 24px); overflow-y: auto; margin: 0 auto; padding: 14px 16px 10px;
+      border-radius: 14px; background: rgba(12,22,17,0.92); border: 1px solid rgba(255,255,255,0.1);
+    }
+    #outfit.hidden { display: none; }
+    .fit-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+    .fit-head h2 { font: italic 800 26px/1 var(--cond); text-transform: uppercase; }
+    #outfitDone { padding: 9px 20px; border-radius: 8px; font: 700 17px/1 var(--cond); background: var(--flag); color: var(--ink); }
+    .fit-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid rgba(255,255,255,0.08); }
+    .fit-row:first-child { border-top: 0; }
+    .fit-row b { display: block; font: 700 17px/1.1 var(--cond); }
+    .fit-row small { font-size: 12px; color: var(--muted); }
+    .fit-row > div { display: flex; }
+    .fit-row button { width: 36px; height: 40px; display: grid; place-items: center; }
+    .fit-row button::before { content: ''; width: 26px; height: 26px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.28); }
+    .fit-row button[aria-checked="true"]::before { box-shadow: 0 0 0 2px #101b16, 0 0 0 4px var(--flag); }
+    @media (min-width: 760px) {
+      #outfit { left: calc(56px + var(--safe-l)); right: auto; width: 400px; bottom: 48px; }
+    }
+    @media (max-height: 520px) {
+      #outfit { bottom: calc(10px + var(--safe-b)); max-height: calc(100% - 20px); padding: 9px 14px 5px; scrollbar-width: none; }
+      .fit-head h2 { font-size: 22px; }
+      #outfitDone { padding: 7px 18px; }
+      .fit-row { padding: 2px 0; }
+    }
     /* your bests */
     #bests .sheet { max-height: calc(100vh - 32px); overflow-y: auto; }
     #bests h4 { font: 700 13px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 16px 0 8px; }
@@ -894,7 +926,10 @@
           <button id="bestsBtn" class="menu-item"><span><b>Your Bests</b><small>Scores &amp; Records</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
           <button id="coastBtn" class="menu-item menu-wip"><span><b>Coastal Nine</b><small>Work in Progress</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         </div>
-        <button id="realBtn" class="menu-item menu-wip menu-wide" role="switch" aria-checked="false"><span><b>Realistic Golfer</b><small>Work in Progress · <i id="realState">Off</i></small></span><span class="wip-switch" aria-hidden="true"></span></button>
+        <div class="menu-row real-row">
+        <button id="realBtn" class="menu-item menu-wip menu-wide" role="switch" aria-checked="false"><span><b>Realistic Golfer</b><small>In Progress · <i id="realState">Off</i></small></span><span class="wip-switch" aria-hidden="true"></span></button>
+        <button id="outfitBtn" class="menu-item menu-wip hidden"><span><b>His Outfit</b><small>Pick the Colors</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
+        </div>
       </nav>
     </div>
   </div>
@@ -921,6 +956,11 @@
     </div>
   </div>
 
+  <div id="outfit" class="hidden" role="dialog" aria-label="His outfit">
+    <div class="fit-head"><h2>His Outfit</h2><button id="outfitDone">Done</button></div>
+    <div id="outfitRows"></div>
+  </div>
+
   <div id="bests" class="overlay hidden">
     <div class="sheet" role="dialog" aria-label="Your bests">
       <h1>Your Bests</h1>
@@ -940,6 +980,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=my6pig8x"></script>
+  <script type="module" src="src/main.js?v=my6shofe"></script>
 </body>
 </html>

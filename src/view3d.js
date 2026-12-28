@@ -1494,6 +1494,12 @@ export class ShotView {
     this.applyOffset();
   }
 
+  /** Choosing his clothes (from the title screen): the camera comes round to the front. */
+  set dressing(v) {
+    this._dressing = !!v;
+    this.applyOffset();
+  }
+
   applyOffset() {
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -1503,15 +1509,19 @@ export class ShotView {
       // Portrait: lift the golfer above the title. Wide: push the golfer right of the menu.
       if (h > w) {
         // centre the golfer in the space above the menu
-        const menu = document.querySelector('#title .menu-main');
+        const menu = document.querySelector(this._dressing ? '#outfit' : '#title .menu-main');
         const free = menu ? menu.getBoundingClientRect().top : h * 0.5;
         const centre = Math.max(70, free * 0.56);
+        this._tight = Math.max(1, (h * 0.5) / free); // less room above the panel: stand further back
         this.camera.setViewOffset(w, h, 0, h * 0.5 - centre, w, h);
       }
-      else this.camera.setViewOffset(w, h, -w * 0.2, 0, w, h);
+      else {
+        this._tight = 1;
+        this.camera.setViewOffset(w, h, -w * 0.2, 0, w, h);
+      }
     } else if (w < 700 && pad) {
       // (the pad is see-through, so the picture can run a little behind it: this keeps the whole golfer in view)
-      const visibleCentre = pad.getBoundingClientRect().left * 0.68;
+      const visibleCentre = pad.getBoundingClientRect().left * 0.77;
       this.camera.setViewOffset(w, h, w / 2 - visibleCentre, 0, w, h);
     } else {
       this.camera.clearViewOffset();
@@ -3232,6 +3242,40 @@ export class ShotView {
     this.trailMat.color.set(hex);
   }
 
+  /** Fit the golfer's feet, and his set-up, to the ground he's standing on (only when he's moved). */
+  standOn(gp, D, ball, now) {
+    const go = this.golfer;
+    if (!go.isModel) return;
+    const legs = go.m.legs;
+    if (!legs[0].toe0) return;
+    const F = { x: D.z, z: -D.x }; // towards the target: the golfer's +x
+    const key = `${gp.x.toFixed(2)},${gp.z.toFixed(2)},${D.x.toFixed(2)},${go.clubDef?.id},${go.modelNo}`;
+    if (key !== this._standKey) {
+      this._standKey = key;
+      this._standAt = now;
+      this._standNew = true;
+    }
+    if (this._ground && Math.hypot(gp.x - this._ground.x, gp.z - this._ground.z) > 0.7) this._ground = null; // somewhere new
+    if (this._ground) gp.y = this._ground.y;
+    // wait for the aim to settle: fitting him to a new lie takes a few milliseconds
+    if (!this._standNew || (this._ground && now - this._standAt < 90)) return;
+    this._standNew = false;
+    const U = 1.0936; // yards per metre
+    const h = (x, z) => this.surfaceAt(gp.x + (F.x * x + D.x * z) * U, gp.z + (F.z * x + D.z * z) * U);
+    const foot = (l) => {
+      const { x, z } = l.toe0;
+      const toe = h(x, z + 0.06);
+      const heel = h(x, z - 0.16);
+      return { y: (toe * 0.7 + heel * 0.3) / U, out: (toe - heel) / U / 0.22 };
+    };
+    const a = foot(legs[0]);
+    const b = foot(legs[1]);
+    const y = ((a.y + b.y) / 2) * U;
+    this._ground = { x: gp.x, y, z: gp.z };
+    gp.y = y;
+    go.setGround({ lead: a.y - y / U, trail: b.y - y / U, ball: (this.surfaceAt(ball.x, ball.z) - y) / U, leadOut: a.out, trailOut: b.out });
+  }
+
   update(dt, now, G, swing) {
     if (!this.hole) return;
     const b = G.ball;
@@ -3319,10 +3363,13 @@ export class ShotView {
     const base = this.addressBall;
     const gp = base.clone().addScaledVector(D, -this.golfer.standOff);
     gp.y = this.hAt(gp.x, gp.z);
+    this.standOn(gp, D, base, now);
     this.golfer.root.position.copy(gp);
     this.golfer.root.rotation.y = Math.atan2(D.x, D.z);
-    this.golfer.pose(swing);
-    this.golfer.update(dt);
+    this.golfer.update(dt, swing.stage === 'address' && this.mode === 'address');
+    // (not posed or drawn while the camera is elsewhere: see below)
+    const posed = this.golfer.root.visible;
+    if (posed) this.golfer.pose(swing);
     this.fx.update(dt, this.camera, this.renderer.domElement.height);
 
     // Sun + shadow follow the golfer.
@@ -3481,11 +3528,11 @@ export class ShotView {
       // Title screen: a slow drift round the golfer, from face-on towards down the line.
       this.titleT = (this.titleT || 0) + dt;
       // Low, behind and to the ball side, looking past the golfer down the hole; swings slowly to and fro.
-      const a = -1.15 + Math.sin(this.titleT * 0.09) * 0.35;
-      const R = window.innerHeight > window.innerWidth ? 6.4 : 4.6; // further back on a phone, so the golfer fits above the menu
+      const a = this._dressing ? -0.25 + Math.sin(this.titleT * 0.35) * 0.6 : -1.15 + Math.sin(this.titleT * 0.09) * 0.35;
+      const R = this._dressing ? 4.4 * (this._tight || 1) : window.innerHeight > window.innerWidth ? 6.4 : 4.6; // further back on a phone, so the golfer fits above the menu
       const ctr = base.clone().addScaledVector(D, -this.golfer.standOff).addScaledVector(UP, 0.95);
       pos = ctr.clone().addScaledVector(D, Math.cos(a) * R).addScaledVector(F, Math.sin(a) * R).addScaledVector(UP, -0.4);
-      look = ctr.clone().addScaledVector(F, 2.5).addScaledVector(UP, -0.05);
+      look = ctr.clone().addScaledVector(F, this._dressing ? 0 : 2.5).addScaledVector(UP, -0.05);
     }
     // The player can drag the camera round: about the ball when chasing it, about the golfer behind him.
     if (!fb && (this.userYaw || this.userPitch) && (this.mode === 'chase' || this.mode === 'flight' || this.mode === 'fixed')) {
@@ -3531,9 +3578,9 @@ export class ShotView {
     const cupCam = this.mode === 'fixed' && this.fixed.name === 'cup';
     // pulled (for a putt), or out of the way of the camera down in the cup
     if (this.stick) this.stick.visible = this.flag.visible = this.ferrule.visible = !cupCam && !G.pinOut;
-    this.golfer.root.visible = this.mode !== 'read';
+    const here = this.mode !== 'read';
     // (darker turf round the golfer's feet, in the ground and grass shaders: none while they're away)
-    SURF.uContact.value.set(this.golfer.root.position.x, this.golfer.root.position.z, this.golfer.root.visible ? 0.4 : 0);
+    SURF.uContact.value.set(this.golfer.root.position.x, this.golfer.root.position.z, here ? 0.4 : 0);
     // from inside the ball you don't see the ball
     this.ball.visible = !(this.mode === 'pov' && G.state === 'moving') && !this.hideBall;
     this.updateGhosts(dt);
@@ -3542,6 +3589,13 @@ export class ShotView {
     if (this.snapCamera === false && this.mode === 'land' && this.landT < 0.05) this.camera.fov = targetFov;
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 3);
     this.camera.updateProjectionMatrix();
+    // out of the picture, with room to spare for his shadow, he costs nothing
+    this.camera.updateMatrixWorld();
+    this._view ??= new THREE.Frustum();
+    this._view.setFromProjectionMatrix((this._viewM ??= new THREE.Matrix4()).multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
+    (this._around ??= new THREE.Sphere()).set(gp, 7);
+    this.golfer.root.visible = here && this._view.intersectsSphere(this._around);
+    if (this.golfer.root.visible && !posed) this.golfer.pose(swing);
 
     // Keep the ball at least ~3 px on screen so it can be followed.
     const dcam = this.camera.position.distanceTo(this.ball.position);
