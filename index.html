@@ -20,32 +20,34 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./src/audio.js": "./src/audio.js?v=my6wq31w",
-        "./src/ballart.js": "./src/ballart.js?v=my6wq31w",
-        "./src/bests.js": "./src/bests.js?v=my6wq31w",
-        "./src/cloth.js": "./src/cloth.js?v=my6wq31w",
-        "./src/clubart.js": "./src/clubart.js?v=my6wq31w",
-        "./src/course.js": "./src/course.js?v=my6wq31w",
-        "./src/effects.js": "./src/effects.js?v=my6wq31w",
-        "./src/eztree.js": "./src/eztree.js?v=my6wq31w",
-        "./src/fabric.js": "./src/fabric.js?v=my6wq31w",
-        "./src/golfer.js": "./src/golfer.js?v=my6wq31w",
-        "./src/grass.js": "./src/grass.js?v=my6wq31w",
-        "./src/hud.js": "./src/hud.js?v=my6wq31w",
-        "./src/main.js": "./src/main.js?v=my6wq31w",
-        "./src/physics.js": "./src/physics.js?v=my6wq31w",
-        "./src/quality.js": "./src/quality.js?v=my6wq31w",
-        "./src/render.js": "./src/render.js?v=my6wq31w",
-        "./src/shot.js": "./src/shot.js?v=my6wq31w",
-        "./src/skies.js": "./src/skies.js?v=my6wq31w",
-        "./src/swing.js": "./src/swing.js?v=my6wq31w",
-        "./src/terrain.js": "./src/terrain.js?v=my6wq31w",
-        "./src/tour.js": "./src/tour.js?v=my6wq31w",
-        "./src/trees.js": "./src/trees.js?v=my6wq31w",
-        "./src/tutorial.js": "./src/tutorial.js?v=my6wq31w",
-        "./src/util.js": "./src/util.js?v=my6wq31w",
-        "./src/view3d.js": "./src/view3d.js?v=my6wq31w",
-        "./src/world.js": "./src/world.js?v=my6wq31w"
+        "./src/audio.js": "./src/audio.js?v=my7cm23d",
+        "./src/ballart.js": "./src/ballart.js?v=my7cm23d",
+        "./src/bests.js": "./src/bests.js?v=my7cm23d",
+        "./src/cloth.js": "./src/cloth.js?v=my7cm23d",
+        "./src/clubart.js": "./src/clubart.js?v=my7cm23d",
+        "./src/course.js": "./src/course.js?v=my7cm23d",
+        "./src/effects.js": "./src/effects.js?v=my7cm23d",
+        "./src/eztree.js": "./src/eztree.js?v=my7cm23d",
+        "./src/fabric.js": "./src/fabric.js?v=my7cm23d",
+        "./src/figure.js": "./src/figure.js?v=my7cm23d",
+        "./src/golfer.js": "./src/golfer.js?v=my7cm23d",
+        "./src/grass.js": "./src/grass.js?v=my7cm23d",
+        "./src/hud.js": "./src/hud.js?v=my7cm23d",
+        "./src/main.js": "./src/main.js?v=my7cm23d",
+        "./src/physics.js": "./src/physics.js?v=my7cm23d",
+        "./src/physique.js": "./src/physique.js?v=my7cm23d",
+        "./src/quality.js": "./src/quality.js?v=my7cm23d",
+        "./src/render.js": "./src/render.js?v=my7cm23d",
+        "./src/shot.js": "./src/shot.js?v=my7cm23d",
+        "./src/skies.js": "./src/skies.js?v=my7cm23d",
+        "./src/swing.js": "./src/swing.js?v=my7cm23d",
+        "./src/terrain.js": "./src/terrain.js?v=my7cm23d",
+        "./src/tour.js": "./src/tour.js?v=my7cm23d",
+        "./src/trees.js": "./src/trees.js?v=my7cm23d",
+        "./src/tutorial.js": "./src/tutorial.js?v=my7cm23d",
+        "./src/util.js": "./src/util.js?v=my7cm23d",
+        "./src/view3d.js": "./src/view3d.js?v=my7cm23d",
+        "./src/world.js": "./src/world.js?v=my7cm23d"
       }
     }
   </script>
@@ -605,7 +607,10 @@
     .fit-row b { display: block; font: 700 17px/1.1 var(--cond); }
     .fit-row small { font-size: 12px; color: var(--muted); }
     .fit-row > div { display: flex; }
-    .fit-row button { width: 36px; height: 40px; display: grid; place-items: center; }
+    .fit-row .choice { width: auto; height: 34px; margin-left: 4px; padding: 0 9px; border-radius: 8px; font: 600 15px/1 var(--cond); background: rgba(255,255,255,0.08); color: inherit; }
+    .fit-row .choice::before { display: none; }
+    .fit-row .choice[aria-checked="true"] { background: var(--flag); color: var(--ink); }
+    .fit-row button:not(.choice) { width: 36px; height: 40px; display: grid; place-items: center; }
     .fit-row button::before { content: ''; width: 26px; height: 26px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.28); }
     .fit-row button[aria-checked="true"]::before { box-shadow: 0 0 0 2px #101b16, 0 0 0 4px var(--flag); }
     @media (min-width: 760px) {
@@ -929,7 +934,7 @@
         </div>
         <div class="menu-row real-row">
         <button id="realBtn" class="menu-item menu-wip menu-wide" role="switch" aria-checked="false"><span><b>Realistic Golfer</b><small>In Progress · <i id="realState">Off</i></small></span><span class="wip-switch" aria-hidden="true"></span></button>
-        <button id="outfitBtn" class="menu-item menu-wip hidden"><span><b>His Outfit</b><small>Pick the Colors</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
+        <button id="outfitBtn" class="menu-item menu-wip hidden"><span><b>His Look</b><small>Build and Outfit</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         </div>
       </nav>
     </div>
@@ -957,8 +962,8 @@
     </div>
   </div>
 
-  <div id="outfit" class="hidden" role="dialog" aria-label="His outfit">
-    <div class="fit-head"><h2>His Outfit</h2><button id="outfitDone">Done</button></div>
+  <div id="outfit" class="hidden" role="dialog" aria-label="His look">
+    <div class="fit-head"><h2>His Look</h2><button id="outfitDone">Done</button></div>
     <div id="outfitRows"></div>
   </div>
 
@@ -981,6 +986,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=my6wq31w"></script>
+  <script type="module" src="src/main.js?v=my7cm23d"></script>
 </body>
 </html>

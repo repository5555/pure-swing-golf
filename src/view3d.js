@@ -7,6 +7,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Golfer } from './golfer.js';
+import { LIGHT, light, measureSky } from './figure.js';
 import { Effects } from './effects.js';
 import { paintGround, coastLayers } from './render.js';
 import { CLUBHOUSE, STACKS, skylineAt } from './world.js';
@@ -281,7 +282,8 @@ function weaveBump() {
 const SKY_TOP = new THREE.Color('#3d74bd');
 const SKY_HORIZON = new THREE.Color('#d3e2ea');
 const SUN_DIR = new THREE.Vector3(-18, 30, -12).normalize();
-const SUN_AZ = Math.atan2(SUN_DIR.z, SUN_DIR.x); // the sun keeps this bearing; each photo sky is turned to match
+let sunAz = Math.atan2(SUN_DIR.z, SUN_DIR.x); // the sun's bearing (see TIMES); the photo sky is turned to match
+let onSky = null; // told when a photo sky has arrived
 
 /**
  * The photo sky (Poly Haven, CC0), shared by the sky dome and the ponds' reflections: the sky half of a
@@ -307,7 +309,7 @@ const SKY_LOOKUP = `
   }`;
 let skyKey = null;
 /** Make a photo sky the scene's: its colours for the haze and far hills, its sun height for the light. */
-function useSky(key, fog) {
+function useSky(key, fog, az = sunAz) {
   if (!SKIES[key]) key = 'midday';
   const info = SKIES[key];
   if (!info || skyKey === key) return;
@@ -316,13 +318,15 @@ function useSky(key, fog) {
   SKY_TOP.set(info.top);
   if (fog) fog.color.copy(SKY_HORIZON);
   const el = THREE.MathUtils.degToRad(info.sunEl);
-  SUN_DIR.set(Math.cos(SUN_AZ) * Math.cos(el), Math.sin(el), Math.sin(SUN_AZ) * Math.cos(el));
-  SKY.uSkyRot.value = info.sunU - (SUN_AZ / (2 * Math.PI) + 0.5);
+  sunAz = az;
+  SUN_DIR.set(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el));
+  SKY.uSkyRot.value = info.sunU - (az / (2 * Math.PI) + 0.5);
   SKY.uSkyLow.value = info.low;
   const show = (t) => {
     if (skyKey !== key) return;
     SKY.uSky.value = t;
     SKY.uSkyReady.value = 1;
+    onSky?.();
   };
   if (SKY_TEX[key]) return show(SKY_TEX[key]);
   SKY.uSkyReady.value = 0;
@@ -511,6 +515,10 @@ SURF.uSurf.value.needsUpdate = true;
 const NO_SHADE = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 NO_SHADE.needsUpdate = true;
 SURF.uShade.value = NO_SHADE;
+// the golfer and the ball stand in the same light as the ground
+LIGHT.uShade = SURF.uShade;
+LIGHT.uSurfBox = SURF.uSurfBox;
+LIGHT.uSunDir.value = SUN_DIR;
 
 /**
  * Tree shadows, painted once per hole from where the sun is in the sky photo: each crown's shadow is a
@@ -1322,14 +1330,82 @@ class Seabirds {
 }
 
 /**
- * Times of day: each its own photo sky (and so the sun's height), the colour and strength of the sunlight
+ * Times of day: each its own photo sky (and so the sun's height), the sun's bearing (az, degrees on the map: 180 is
+ * from the left as you play, -90 from straight ahead, 90 from behind), the colour and strength of the sunlight
  * and of the light from the sky, the haze, and the sea's colour.
  */
 export const TIMES = {
-  morning: { label: 'Morning', sky: 'morning', sun: 0xffe1b8, sunI: 2.6, hemi: [0xd4e5ff, 0x3a5228, 0.95], exposure: 1.08, fog: [110, 800], sea: ['#0b2934', '#16434e', '#3b7c75'] },
-  midday: { label: 'Midday', sky: 'midday', sun: 0xffeccc, sunI: 3.0, hemi: [0xd9e8ff, 0x3a5228, 1.02], exposure: 1.1, fog: [150, 950], sea: ['#0a2430', '#123b46', '#3c7f76'] },
-  dusk: { label: 'Dusk', sky: 'evening', sun: 0xffbd85, sunI: 3.8, hemi: [0xb9c3dc, 0x3a4a2c, 0.9], exposure: 1.12, fog: [110, 800], sea: ['#0d1f2c', '#1b3444', '#4a6a6a'] },
+  morning: { label: 'Morning', sky: 'morning', az: 148, sun: 0xffe1b8, sunI: 2.6, hemi: [0xd4e5ff, 0x3a5228, 0.95], exposure: 1.08, fog: [110, 800], sea: ['#0b2934', '#16434e', '#3b7c75'] },
+  midday: { label: 'Midday', sky: 'midday', az: 140, sun: 0xffeccc, sunI: 3.0, hemi: [0xd9e8ff, 0x3a5228, 1.02], exposure: 1.1, fog: [150, 950], sea: ['#0a2430', '#123b46', '#3c7f76'] },
+  dusk: { label: 'Dusk', sky: 'evening', az: -146, sun: 0xffbd85, sunI: 3.8, hemi: [0xb9c3dc, 0x3a4a2c, 0.9], exposure: 1.12, fog: [110, 800], sea: ['#0d1f2c', '#1b3444', '#4a6a6a'] },
 };
+
+/**
+ * The ball's shadow on the turf, worked out at each spot of a small patch of ground: how much of the sun the
+ * ball covers from there (its edge softening the further the light has come past it, as the sun isn't a point),
+ * and how much of the sky. What's left is what lights the grass. So it falls away from the sun, longer as the
+ * sun gets lower, blue and faint when most of the light is the sky's, and is hardly there under trees.
+ */
+function ballShade() {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(24), 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setIndex([0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5, 4, 5, 6, 6, 5, 7]);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uBall: { value: new THREE.Vector4() }, uSun: { value: SUN_DIR }, uSunPart: { value: new THREE.Vector3(0.7, 0.7, 0.7) }, uFade: { value: 1 }, uShade: SURF.uShade, uSurfBox: SURF.uSurfBox },
+    vertexShader: 'varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `
+      uniform vec4 uBall; uniform vec3 uSun; uniform vec3 uSunPart; uniform float uFade; uniform sampler2D uShade; uniform vec4 uSurfBox;
+      varying vec3 vP;
+      void main() {
+        vec3 d = uBall.xyz - vP;
+        float r = uBall.w;
+        float t = dot(d, uSun);
+        float w = r * 0.3 + max(t, 0.0) * 0.014; // half the soft edge's width
+        float sunOff = t > 0.0 ? (1.0 - smoothstep(r - w, r + w, length(d - uSun * t))) * min(1.0, r * r / (w * w)) : 0.0;
+        float d2 = max(dot(d, d), r * r);
+        float skyOff = clamp(d.y / sqrt(d2) * r * r / d2, 0.0, 1.0);
+        vec3 sun = uSunPart * (1.0 - texture2D(uShade, (vP.xz - uSurfBox.xy) / uSurfBox.zw).r);
+        vec3 sky = 1.0 - uSunPart;
+        vec3 left = (sky * (1.0 - 0.9 * skyOff) + sun * (1.0 - sunOff)) / (sky + sun);
+        gl_FragColor = vec4(mix(vec3(1.0), pow(left, vec3(0.6)), uFade), 1.0); // (over a picture that's already on the screen's curve)
+      }`,
+    // it darkens what's there
+    blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor,
+    transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, side: THREE.DoubleSide,
+  });
+  const m = new THREE.Mesh(geo, mat);
+  m.frustumCulled = false;
+  m.matrixAutoUpdate = false;
+  m.renderOrder = 4.5;
+  return m;
+}
+/** Lay the patch where the shadow falls, following the ground. False if there's no shadow worth drawing. */
+function placeBallShade(m, x, y, z, r, h, groundAt) {
+  const s = SUN_DIR;
+  const flat = Math.hypot(s.x, s.z);
+  const [ax, az] = [-s.x / flat, -s.z / flat]; // the way shadows fall
+  const run = ((h + r) * flat) / s.y;
+  const fade = clamp01((16 - run) / 6);
+  if (fade <= 0) return false;
+  const w = r * 0.3 + (h / s.y) * 0.014;
+  const long = (r + w) / s.y + r * 0.3;
+  const near = h < 0.3; // close to the ground it blocks the sky under it as well
+  const from = near ? Math.min(-3.5 * r, run - long) : run - long;
+  const side = Math.max(near ? 3.5 * r : 0, (r + w) * 1.15);
+  const p = m.geometry.attributes.position;
+  for (let i = 0; i < 4; i++) {
+    const a = from + ((run + long - from) * i) / 3;
+    for (const [j, e] of [-side, side].entries()) {
+      const px = x + ax * a - az * e;
+      const pz = z + az * a + ax * e;
+      p.setXYZ(i * 2 + j, px, groundAt(px, pz) + 0.002, pz);
+    }
+  }
+  p.needsUpdate = true;
+  m.material.uniforms.uBall.value.set(x, y, z, r);
+  m.material.uniforms.uFade.value = fade;
+  return true;
+}
 
 export class ShotView {
   constructor(canvas) {
@@ -1414,33 +1490,10 @@ export class ShotView {
     this.ball.castShadow = false; // (the sun's shadow map is far too coarse for a ball: it gets its own)
     this.ball.renderOrder = 5;
     this.scene.add(this.ball);
-    // The ball's shadow: soft and dark right under it at rest, sliding off away from the sun and fading
-    // as it climbs.
-    {
-      const c = document.createElement('canvas');
-      c.width = c.height = 64;
-      const g = c.getContext('2d');
-      const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-      gr.addColorStop(0, 'rgba(0,0,0,0.85)');
-      gr.addColorStop(0.35, 'rgba(0,0,0,0.6)');
-      gr.addColorStop(0.7, 'rgba(0,0,0,0.18)');
-      gr.addColorStop(1, 'rgba(0,0,0,0)');
-      g.fillStyle = gr;
-      g.fillRect(0, 0, 64, 64);
-      const t = new THREE.CanvasTexture(c);
-      this.ballShadow = new THREE.Mesh(
-        new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, toneMapped: false })
-      );
-      this.ballShadow.renderOrder = 4.5;
-      this.ballShadow.rotation.order = 'YXZ';
-      this.ballShadow.rotation.y = Math.atan2(SUN_DIR.x, SUN_DIR.z); // stretched along the sun's line
-      this.scene.add(this.ballShadow);
-      // and right where it touches the turf, a small dark contact shadow (no light gets in under a ball)
-      this.ballContact = new THREE.Mesh(this.ballShadow.geometry, this.ballShadow.material.clone());
-      this.ballContact.renderOrder = 4.6;
-      this.scene.add(this.ballContact);
-    }
+    // The ball's shadow: one, worked out for the sun where it is and the ball where it is (see ballShade).
+    this.ballShadow = ballShade();
+    this.scene.add(this.ballShadow);
+    light(this.ball.material, { alone: true });
     this.tee = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.003, 0.03, 8), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }));
     this.scene.add(this.tee);
 
@@ -1464,6 +1517,7 @@ export class ShotView {
     // the cover's soft sheen: the same studio light the club reflects
     this.ball.material.envMap = this.golfer.envMap;
     this.ball.material.envMapIntensity = 0.45;
+    onSky = () => this.hole && this.placeLight();
 
     this.camPos = new THREE.Vector3();
     this.camLook = new THREE.Vector3();
@@ -2280,13 +2334,14 @@ export class ShotView {
 
   applyTime(hole) {
     const t = TIMES[this.timeKey] || TIMES.midday;
-    useSky(t.sky, this.scene.fog);
+    useSky(t.sky, this.scene.fog, THREE.MathUtils.degToRad(t.az));
     this.sun.color.setHex(t.sun);
     this.sun.intensity = t.sunI;
     this.hemi.color.setHex(t.hemi[0]);
     this.hemi.groundColor.setHex(t.hemi[1]);
     this.hemi.intensity = t.hemi[2];
     this.renderer.toneMappingExposure = t.exposure;
+    this.placeLight();
     this.scene.fog.near = t.fog[0];
     this.scene.fog.far = t.fog[1];
     this.seaColors = t.sea;
@@ -2296,6 +2351,77 @@ export class ShotView {
       u.uMid.value.set(t.sea[1]);
       u.uShallow.value.set(t.sea[2]);
     }
+  }
+
+  /** The light of this time of day on the golfer and the ball, measured from its sky photo (see figure.js). */
+  placeLight() {
+    const { sun, hemi } = this;
+    const lum = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    const down = sun.intensity * SUN_DIR.y; // sunlight on level ground
+    // what comes back up off the grass
+    const ground = [0.12, 0.165, 0.06].map((a, i) => ((a * LIGHT.fill) / Math.PI) * (0.8 * down * sun.color.toArray()[i] + hemi.intensity * hemi.color.toArray()[i]));
+    const info = SKIES[skyKey];
+    const photo = SKY.uSkyReady.value > 0.5 && SKY.uSky.value.image;
+    const c = document.createElement('canvas');
+    c.width = photo ? 96 : 1;
+    c.height = photo ? 32 : 1;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = `#${hemi.color.getHexString()}`; // (until the photo's here, one plain colour)
+    if (photo) g.drawImage(photo, 0, 0, c.width, c.height);
+    else g.fillRect(0, 0, 1, 1);
+    const scale = measureSky(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height, info, SKY.uSkyRot.value, ground, LIGHT.fill * hemi.intensity * lum(hemi.color));
+    // how much of the ground's light is the sun's: what's left in the ball's shadow is the sky's
+    const part = this.ballShadow.material.uniforms.uSunPart.value;
+    for (const k of ['r', 'g', 'b']) part[{ r: 'x', g: 'y', b: 'z' }[k]] = (down * sun.color[k]) / (down * sun.color[k] + hemi.intensity * hemi.color[k]);
+    if (photo) {
+      const env = ((this.envs ??= {})[this.timeKey] ??= this.skyEnv(ground));
+      this.golfer.setEnv(env, scale);
+      this.ball.material.envMap = env;
+      this.ball.material.envMapIntensity = scale;
+    }
+    this.fitShadow();
+  }
+
+  /** What shiny things reflect here: this sky, a dark line of trees, the grass. */
+  skyEnv(ground) {
+    const scene = new THREE.Scene();
+    const mat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      uniforms: { ...SKY, uGround: { value: new THREE.Vector3(...ground).multiplyScalar(1.6) } },
+      vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `
+        uniform vec3 uGround; varying vec3 vDir;
+        ${SKY_LOOKUP}
+        void main() {
+          vec3 d = normalize(vDir);
+          vec3 c = mix(uGround * 0.55, skyPhoto(vec3(d.x, max(d.y, 0.02), d.z)), smoothstep(0.05, 0.2, d.y + 0.03 * sin(d.x * 31.0) * sin(d.z * 27.0)));
+          gl_FragColor = vec4(mix(uGround, c, smoothstep(-0.06, 0.0, d.y)), 1.0);
+        }`,
+    });
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(10, 48, 32), mat);
+    scene.add(dome);
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const tex = pmrem.fromScene(scene, 0.01).texture;
+    pmrem.dispose();
+    dome.geometry.dispose();
+    mat.dispose();
+    return tex;
+  }
+
+  /** The sun's shadow picture, held close round the golfer so it's sharp (a putt needs room for the flagstick). */
+  fitShadow() {
+    const half = this.golfer.putter ? 3.5 : 2.55;
+    const s = this.sun.shadow;
+    const cam = s.camera;
+    const far = 37 + 3 + 2.4 / SUN_DIR.y; // to where the longest shadow lands
+    if (cam.right === half && Math.abs(cam.far - far) < 0.01) return;
+    cam.left = cam.bottom = -half;
+    cam.right = cam.top = half;
+    cam.near = 32;
+    cam.far = far;
+    cam.updateProjectionMatrix();
+    s.bias = -0.012 / (far - 32); // about a centimetre
+    s.normalBias = 0.008;
   }
 
   plantTrees() {
@@ -3334,19 +3460,9 @@ export class ShotView {
       const h = Math.max(0, ballY - BALL_R - groundY); // how high the ball is off the ground
       const show = !sunk && G.state !== 'holed' && G.state !== 'done' && this.ball.visible && h < 8 && this.mode !== 'pov';
       this.ballShadow.visible = show;
-      this.ballContact.visible = show && h < 0.08;
       if (show) {
         const k = this.ball.scale.x;
-        const run = (h + BALL_R * k) / SUN_DIR.y;
-        const sx = b.x - SUN_DIR.x * run;
-        const sz = b.y - SUN_DIR.z * run;
-        this.ballShadow.position.set(sx, this.surfaceAt(sx, sz) + 0.002, sz);
-        const r = BALL_R * 2.3 * (1 + h * 0.5) * k;
-        this.ballShadow.scale.set(r, 1, r / SUN_DIR.y); // the sun's slant draws it out
-        this.ballShadow.material.opacity = 0.7 / (1 + h * 2.5);
-        this.ballContact.position.set(b.x, groundY + 0.0025, b.y);
-        this.ballContact.scale.setScalar(BALL_R * 2.5 * k);
-        this.ballContact.material.opacity = 0.9 * Math.max(0, 1 - h / 0.08);
+        this.ballShadow.visible = placeBallShade(this.ballShadow, b.x, groundY + h + BALL_R * k, b.y, BALL_R * k, h, (x, z) => this.surfaceAt(x, z));
       }
     }
     this.tee.visible = onTee && (this.mode === 'address' || (this.mode !== 'land' && this.flightT < 1.5));
@@ -3367,6 +3483,7 @@ export class ShotView {
     this.golfer.root.position.copy(gp);
     this.golfer.root.rotation.y = Math.atan2(D.x, D.z);
     this.golfer.wind.set(G.wind?.vx || 0, 0, G.wind?.vy || 0).multiplyScalar(0.9144);
+    this.golfer.narrow = this.portrait;
     this.golfer.update(dt, swing.stage === 'address' && this.mode === 'address');
     // (not posed or drawn while the camera is elsewhere: see below)
     const posed = this.golfer.root.visible;
@@ -3374,8 +3491,10 @@ export class ShotView {
     this.fx.update(dt, this.camera, this.renderer.domElement.height);
 
     // Sun + shadow follow the golfer.
-    this.sun.target.position.copy(gp);
-    this.sun.position.copy(gp).addScaledVector(SUN_DIR, 37);
+    this.sun.target.position.copy(gp).y += 0.95;
+    this.sun.position.copy(this.sun.target.position).addScaledVector(SUN_DIR, 37);
+    this.fitShadow();
+    LIGHT.uFeet.value = gp.y;
 
     // Tracer: solid for the whole flight; once the ball comes down it keeps following the bounces and
     // roll while it fades away.
@@ -3806,7 +3925,7 @@ export class ShotView {
     P[10] = c.z + 1;
     P[14] = c.w;
     // what the water needn't show: itself, the grass blades (too fine to see), decals on the ground
-    const hide = [...bodies.map((b) => b.mesh), this.grass?.mesh, this.slope?.mesh, this.ballShadow, this.ballContact].filter((o) => o?.visible);
+    const hide = [...bodies.map((b) => b.mesh), this.grass?.mesh, this.slope?.mesh, this.ballShadow].filter((o) => o?.visible);
     for (const o of hide) o.visible = false;
     const prev = r.getRenderTarget();
     r.shadowMap.autoUpdate = false; // (the sun's shadows were drawn for this frame already)

@@ -7,7 +7,7 @@ import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { clamp, lerp, dist, fwd, right, headingTo, rad } from './util.js';
 import { ShotView, CUP_DEPTH, CUP_R, TIMES } from './view3d.js';
-import { golferKind, OUTFIT, outfit } from './golfer.js';
+import { golferKind, OUTFIT, outfit, BUILDS, build } from './golfer.js';
 import { SETTINGS, LEVELS } from './quality.js';
 import { buildTerrain } from './terrain.js';
 import { PHYS, SURF, GRAV, YD } from './physics.js';
@@ -2034,10 +2034,13 @@ $('realBtn').addEventListener('click', () => {
   showReal();
 });
 showReal();
-// what he wears: a row of colours for each piece, tried on straight away
+// his build, and what he wears: a row of colours for each piece, tried on straight away
 const showOutfit = () => {
   const on = outfit();
-  $('outfitRows').innerHTML = OUTFIT.map((p) => `<div class="fit-row" role="radiogroup" aria-label="${p.name}"><span><b>${p.name}</b><small>${on[p.id]}</small></span><div>${Object.entries(p.colors)
+  const builds = Object.entries(BUILDS)
+    .map(([n, b]) => `<button class="choice" role="radio" aria-checked="${n === build()}" data-build="${n}" data-note="About ${b.lb} lb">${n}</button>`)
+    .join('');
+  $('outfitRows').innerHTML = `<div class="fit-row" role="radiogroup" aria-label="Build"><span><b>Build</b><small>About ${BUILDS[build()].lb} lb</small></span><div>${builds}</div></div>` + OUTFIT.map((p) => `<div class="fit-row" role="radiogroup" aria-label="${p.name}"><span><b>${p.name}</b><small>${on[p.id]}</small></span><div>${Object.entries(p.colors)
     .map(([n, c]) => `<button role="radio" aria-checked="${n === on[p.id]}" aria-label="${n}" data-piece="${p.id}" data-color="${n}" style="--c:${c}"></button>`)
     .join('')}</div></div>`).join('');
 };
@@ -2050,12 +2053,13 @@ const setDressing = (on) => {
 $('outfitBtn').addEventListener('click', () => setDressing(true));
 $('outfitDone').addEventListener('click', () => setDressing(false));
 $('outfitRows').addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-piece]');
+  const b = e.target.closest('button[data-piece], button[data-build]');
   if (!b) return;
-  shotView.golfer.wear(b.dataset.piece, b.dataset.color);
+  if (b.dataset.build) shotView.golfer.setBuild(b.dataset.build);
+  else shotView.golfer.wear(b.dataset.piece, b.dataset.color);
   const row = b.closest('.fit-row');
   for (const o of row.querySelectorAll('button')) o.setAttribute('aria-checked', String(o === b));
-  row.querySelector('small').textContent = b.dataset.color;
+  row.querySelector('small').textContent = b.dataset.color || b.dataset.note;
 });
 // Quick tutorial: shown the first time the game is opened, and from the title screen.
 const TUT_KEY = 'pureSwing.tutorialSeen';

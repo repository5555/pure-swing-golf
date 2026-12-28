@@ -5,6 +5,7 @@
 // and a few springs let sleeves, shirt and trouser legs trail slightly behind him and stir in the wind.
 // All of it is a little arithmetic in the shader he's drawn with anyway: no simulation, no extra passes.
 import * as THREE from 'three';
+import { lightShader } from './figure.js';
 
 const MOVE = 0.08; // the simulation's moves are stored as fractions of this (m)
 const TILE = 512;
@@ -208,7 +209,13 @@ export class Fabric {
     this.hangs = HANGS.map((h, i) => ({ ...h, bone: bone(h.bone), out: this.uHang.value[i], x: new THREE.Vector3(), v: new THREE.Vector3(), p: new THREE.Vector3(), pv: new THREE.Vector3(), seen: false }));
     this.textures = [];
     this.t = 0;
+    this.meshes = meshes;
     for (const mesh of meshes) this.dress(mesh, folds);
+  }
+
+  /** The cloth has its final shape (his build has been settled): find which way its threads run. */
+  fitted() {
+    for (const mesh of this.meshes) directions(mesh.geometry);
   }
 
   dress(mesh, folds) {
@@ -216,7 +223,6 @@ export class Fabric {
     const C = CLOTH[mat.name];
     const part = folds?.parts[mat.name];
     if (part) match(mesh.geometry, part);
-    directions(mesh.geometry);
     const uniforms = {
       uFold: this.uFold,
       uHang: this.uHang,
@@ -243,6 +249,7 @@ export class Fabric {
     };
     mat.onBeforeCompile = (sh) => {
       move(sh);
+      lightShader(sh);
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
           uniform sampler2D uWeave;
@@ -293,7 +300,7 @@ export class Fabric {
     const blow = _d.copy(wind).transformDirection(inv).multiplyScalar(Math.min(12, wind.length()));
     this.hangs.forEach((h, i) => {
       const p = _a.set(0, h.at, 0).applyMatrix4(h.bone.matrixWorld).applyMatrix4(inv);
-      if (!h.seen || p.distanceTo(h.p) > 0.6) {
+      if (!h.seen || !(p.distanceTo(h.p) < 0.6)) {
         // a new shot or a cut: start still
         h.seen = true;
         h.p.copy(p);

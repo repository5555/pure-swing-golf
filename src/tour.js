@@ -100,6 +100,7 @@ export class Tour {
     this.keys = POSITIONS.map((k) => ({ ...k, ...(wood ? WOODS[k.p] : null), t: at[k.p] }));
     this.body = null; // the body's corrections, once worked out
     this.club = null; // the arms' and club's path, once worked out
+    this.vary = null; // what's a little different about this swing (see loosen)
   }
 
   key(p) {
@@ -134,9 +135,26 @@ export class Tour {
     this.body = Object.fromEntries(Object.entries(pts).map(([n, p]) => [n, curve(p)]));
   }
 
+  /**
+   * No two swings are quite the same: this one's turn, sway, length and plane are a touch off the pattern, most
+   * at the top and in the finish. At the ball every one of them is back to nothing, so contact is as exact as ever.
+   */
+  loosen() {
+    const r = (a) => (Math.random() + Math.random() - 1) * a;
+    this.vary = { top: { chest: r(0.09), pelvis: r(0.05), hip: r(0.012), out: r(0.01), shaft: r(0.16), armIn: r(0.05), arm: r(0.08) }, fin: { chest: r(0.14), pelvis: r(0.07), hip: r(0.014), head: r(0.02), out: r(0.02), shaft: r(0.12), arm: r(0.1) } };
+  }
+  /** This swing's difference in one thing (n) at time t. */
+  off(n, t) {
+    const v = this.vary;
+    if (!v) return 0;
+    const { P1, P4, P5, P7, P9 } = this.at;
+    if (t < P7) return (v.top[n] || 0) * smooth(clamp01((t - P1) / (P4 - P1))) * (1 - smooth(clamp01((t - P4) / (P5 - P4))));
+    return (v.fin[n] || 0) * smooth(clamp01((t - P7) / (P9 - P7) - 0.3));
+  }
+
   /** The body's corrections at time t (blended with t2). */
   corr(t, t2, w2, out) {
-    for (const n in this.body) out[n] = this.at2(t, t2, w2, this.body[n]);
+    for (const n in this.body) out[n] = this.at2(t, t2, w2, this.body[n]) + this.off(n, t) * (1 - w2) + this.off(n, t2) * w2;
     return out;
   }
 
@@ -246,6 +264,37 @@ export class Tour {
     this.club.free = (t) => smooth(clamp01((t - P9b + 0.03) / (P10 - P9b - 0.1))); // the arms given back to the capture
   }
 
+  /**
+   * Which way the trail elbow points, all through the swing. path: [{ t, dir (shoulder to wrist), pole (where the
+   * elbow would like to point) }], body space. Asked for afresh at every moment, that swings right round in an
+   * instant wherever the arm happens to point the same way as the pole (just before impact), and the elbow
+   * jerks. So the pole only has its say at a few positions; between them the elbow turns smoothly about the arm.
+   */
+  setElbow(path) {
+    const at = [this.at.P1, this.at.P3, this.at.P4, this.at.P7, this.at.P8, this.at.P9, this.at.P9c];
+    const side = new THREE.Vector3();
+    const want = new THREE.Vector3();
+    let last = 0;
+    path.forEach((p, i) => {
+      // a side of the arm to measure from, carried along with it
+      if (i) side.applyQuaternion(_qx.setFromUnitVectors(path[i - 1].dir, p.dir));
+      else side.copy(p.pole);
+      side.addScaledVector(p.dir, -side.dot(p.dir)).normalize();
+      p.side = side.clone();
+      want.copy(p.pole).addScaledVector(p.dir, -p.pole.dot(p.dir));
+      last = near(Math.atan2(_e[0].copy(side).cross(want).dot(p.dir), side.dot(want)), last);
+      p.turn = last;
+    });
+    const turn = curve(at.map((t) => [t, path.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a)).turn]));
+    this.elbow = { t0: path[0].t, dt: path[1].t - path[0].t, v: path.map((p) => p.side.applyAxisAngle(p.dir, turn(p.t))) };
+  }
+  elbowAt(t, out) {
+    const { t0, dt, v } = this.elbow;
+    const x = Math.max(0, Math.min(v.length - 1.001, (t - t0) / dt));
+    const i = Math.floor(x);
+    return out.copy(v[i]).lerp(v[i + 1], x - i);
+  }
+
   at2(t, t2, w2, f) {
     const v = f(t);
     return w2 > 0 ? v + (f(t2) - v) * w2 : v;
@@ -254,11 +303,16 @@ export class Tour {
   /** Where the lead arm points, how straight it is, and the club's rotation at time t (blended with t2). */
   sample(t, t2, w2, out) {
     const c = this.club;
-    this.armPlane.dir(this.at2(t, t2, w2, c.arm), this.at2(t, t2, w2, c.armIn), out.dir);
-    this.shaftPlane.dir(this.at2(t, t2, w2, c.shaft), this.at2(t, t2, w2, c.shaftIn), _e[2]);
+    const off = (n) => this.off(n, t) * (1 - w2) + this.off(n, t2) * w2;
+    this.armPlane.dir(this.at2(t, t2, w2, c.arm) + off('arm'), this.at2(t, t2, w2, c.armIn) + off('armIn'), out.dir);
+    this.shaftPlane.dir(this.at2(t, t2, w2, c.shaft) + off('shaft'), this.at2(t, t2, w2, c.shaftIn), _e[2]);
     this.quat(_e[2], this.at2(t, t2, w2, c.roll), out.quat);
     out.ext = this.at2(t, t2, w2, c.ext);
     out.free = this.at2(t, t2, w2, c.free);
+    if (this.elbow) {
+      this.elbowAt(t, out.elbow);
+      if (w2 > 0) out.elbow.lerp(this.elbowAt(t2, _e[0]), w2);
+    }
     return out;
   }
 }

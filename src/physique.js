@@ -1,0 +1,169 @@
+// His build. One body, reshaped when he's put together: each point of him and his clothes is moved by what it
+// belongs to (trunk, an arm, a leg), so skin, shirt, belt and trousers all stay in their layers, and his shoulder
+// joints move out with his shoulders, so the swing is fitted to the frame he has. It costs nothing once done.
+import * as THREE from 'three';
+
+// All sizes are against the body as modelled. Heights (m) the trunk's widths are given at:
+const AT = [0.86, 0.93, 1.0, 1.07, 1.15, 1.23, 1.31, 1.4, 1.49, 1.56, 1.63];
+//           hip        belt       waist       ribs  chest      shoulder    neck
+/**
+ * wide, deep: the trunk's width and depth at those heights; out: how much further out each shoulder joint is (m);
+ * arm: [upper, fore] thickness; leg: [thigh, knee, calf] of the trousers; belly: how far his front comes forward (m);
+ * jaw: width of the lower face. lb: about what he'd weigh at six foot (a slider could run between these: see mix).
+ */
+export const BUILDS = {
+  Slim: { lb: 155, out: 0, wide: [0.89, 0.87, 0.82, 0.79, 0.8, 0.85, 0.91, 0.97, 1.0, 0.94, 0.94], deep: [0.9, 0.88, 0.84, 0.81, 0.82, 0.86, 0.9, 0.93, 0.95, 0.94, 0.94], arm: [0.86, 0.91], leg: [0.86, 0.84, 0.8], belly: 0, jaw: 0.985 },
+  Athletic: { lb: 180, out: 0.013, wide: [0.94, 0.92, 0.88, 0.86, 0.88, 0.95, 1.01, 1.05, 1.07, 1.03, 1.0], deep: [0.95, 0.94, 0.9, 0.88, 0.9, 0.96, 1.01, 1.03, 1.02, 1.0, 1.0], arm: [1.03, 1.02], leg: [0.92, 0.88, 0.84], belly: 0, jaw: 1 },
+  Muscular: { lb: 205, out: 0.027, wide: [0.97, 0.94, 0.9, 0.89, 0.94, 1.04, 1.11, 1.14, 1.15, 1.17, 1.13], deep: [0.99, 0.96, 0.92, 0.91, 0.97, 1.08, 1.15, 1.15, 1.1, 1.1, 1.1], arm: [1.25, 1.16], leg: [1.0, 0.94, 0.89], belly: 0, jaw: 1.015 },
+  Heavier: { lb: 230, out: 0.013, wide: [1.07, 1.09, 1.11, 1.12, 1.13, 1.12, 1.1, 1.08, 1.07, 1.14, 1.13], deep: [1.07, 1.07, 1.08, 1.12, 1.15, 1.13, 1.1, 1.07, 1.05, 1.12, 1.12], arm: [1.16, 1.08], leg: [1.1, 1.03, 0.97], belly: 0.07, jaw: 1.045 },
+};
+export const USUAL = 'Athletic';
+
+/** Part of the way (k) from one build to another. */
+export function mix(a, b, k) {
+  const m = (x, y) => (Array.isArray(x) ? x.map((v, i) => m(v, y[i])) : x + (y - x) * k);
+  return Object.fromEntries(Object.keys(a).map((n) => [n, m(a[n], b[n])]));
+}
+
+const smooth = (t) => (t = Math.max(0, Math.min(1, t))) * t * (3 - 2 * t);
+/** A value given at heights AT, smoothly in between. */
+function along(list, y) {
+  if (y <= AT[0]) return list[0];
+  for (let i = 1; i < AT.length; i++) if (y < AT[i]) return list[i - 1] + (list[i] - list[i - 1]) * smooth((y - AT[i - 1]) / (AT[i] - AT[i - 1]));
+  return list[list.length - 1];
+}
+/** Where the middle of him is, front to back, at a height. */
+const middle = (y) => 0.027 - 0.04 * smooth((y - 1.3) / 0.25);
+
+export class Physique {
+  /** clips: the captured swings (they carry the bones' lengths as well, so the shoulders are moved in them too). */
+  constructor(scene, clips) {
+    this.meshes = [];
+    scene.traverse((o) => {
+      if (!o.isSkinnedMesh) return;
+      const { position: p, normal: n } = o.geometry.attributes;
+      this.meshes.push({ o, p0: p.array.slice(), n0: n?.array.slice() });
+    });
+    const { skeleton } = this.meshes[0].o;
+    this.skeleton = skeleton;
+    this.inv0 = skeleton.boneInverses.map((m) => m.clone());
+    const index = (n) => skeleton.bones.findIndex((b) => b.name === 'mixamorig' + n);
+    const rest = (n) => new THREE.Vector3().setFromMatrixPosition(this.inv0[index(n)].clone().invert());
+    const under = (n) => {
+      const out = [];
+      skeleton.bones[index(n)].traverse((b) => out.push(skeleton.bones.indexOf(b)));
+      return out.filter((i) => i >= 0);
+    };
+    this.sides = ['Left', 'Right'].map((S) => {
+      const [clav, up, fore, hand] = ['Shoulder', 'Arm', 'ForeArm', 'Hand'].map((n) => rest(S + n));
+      const bone = skeleton.bones[index(S + 'Arm')];
+      return {
+        arm: new Set(under(S + 'Arm')), leg: new Set([index(S + 'UpLeg'), index(S + 'Leg')]), still: new Set(under(S + 'Foot')),
+        up, fore, hand, hip: rest(S + 'UpLeg'), knee: rest(S + 'Leg'), foot: rest(S + 'Foot'),
+        clavLen: up.distanceTo(clav), away: up.clone().sub(clav).normalize(), bone, at0: bone.position.clone(),
+        tracks: clips.flatMap((c) => c.tracks.filter((t) => t.name === `${bone.name}.position`)).map((t) => ({ t, v0: t.values.slice() })),
+      };
+    });
+  }
+
+  /** Move a point about the line a→b (or on past its ends) to k times as far from it. */
+  static girth(p, a, b, k) {
+    const ab = _ab.copy(b).sub(a);
+    const c = _c.copy(p).sub(a);
+    const on = ab.multiplyScalar(c.dot(ab) / ab.lengthSq()).add(a);
+    return p.sub(on).multiplyScalar(k).add(on);
+  }
+
+  shape(B, p, w, out) {
+    // the trunk
+    const { x, y, z } = p;
+    out.set(x * along(B.wide, y), y, z);
+    const mid = middle(y);
+    out.z = mid + (z - mid) * along(B.deep, y);
+    if (B.belly && z > mid) {
+      const front = smooth((z - mid) / 0.12);
+      out.z += B.belly * Math.exp(-(((y - 1.08) / (y > 1.08 ? 0.13 : 0.075)) ** 2)) * front * Math.max(0, 1 - (x / 0.24) ** 2);
+    }
+    // the face, only at the jaw and below
+    if (y > 1.6) {
+      const f = 1 - smooth((y - 1.6) / 0.05); // (the neck, up to where the head starts)
+      const j = 1 + (B.jaw - 1) * smooth((y - 1.62) / 0.04) * (1 - smooth((y - 1.72) / 0.07));
+      out.x = (x + (out.x - x) * f) * j;
+      out.z = z + (out.z - z) * f;
+    }
+    out.multiplyScalar(w.trunk);
+    if (w.still > 0) out.addScaledVector(p, w.still);
+    this.sides.forEach((s, i) => {
+      if (w.arm[i] > 0) {
+        const q = _p.copy(p);
+        const down = smooth((s.up.y - y) / (s.up.y - s.fore.y)); // 0 at the shoulder, 1 at the elbow
+        const toHand = smooth((s.fore.y - y) / (s.fore.y - s.hand.y));
+        if (toHand <= 0) Physique.girth(q, s.up, s.fore, 1 + (B.arm[0] - 1) * (1 - 0.3 * down));
+        else Physique.girth(q, s.fore, s.hand, 1 + (B.arm[0] - 1) * 0.7 * (1 - toHand) + (B.arm[1] - 1) * toHand * (1 - smooth((toHand - 0.6) / 0.4)));
+        out.addScaledVector(q.addScaledVector(s.away, B.out), w.arm[i]);
+      }
+      if (w.leg[i] > 0) {
+        const q = _p.copy(p);
+        const low = smooth((s.knee.y - y) / 0.2); // 0 at the knee, 1 at the calf
+        const high = smooth((y - s.knee.y) / 0.25);
+        let k = y > s.knee.y ? B.leg[1] + (B.leg[0] - B.leg[1]) * high : B.leg[1] + (B.leg[2] - B.leg[1]) * low;
+        k += (1 - k) * (1 - smooth((y - 0.1) / 0.13)) * 0.75; // the cuffs keep nearly their width, to clear his shoes
+        Physique.girth(q, y > s.knee.y ? s.hip : s.knee, y > s.knee.y ? s.knee : s.foot, k);
+        out.addScaledVector(q, w.leg[i]);
+      }
+    });
+    return out;
+  }
+
+  /** Give him this build. The swing has to be fitted to him again afterwards. */
+  apply(B) {
+    for (const s of this.sides) {
+      const k = (s.clavLen + B.out) / s.clavLen;
+      for (const { t, v0 } of s.tracks) v0.forEach((v, i) => (t.values[i] = v * k));
+      s.bone.position.copy(s.at0).multiplyScalar(k);
+      const back = _m.makeTranslation(-s.away.x * B.out, -s.away.y * B.out, -s.away.z * B.out);
+      for (const i of s.arm) this.skeleton.boneInverses[i].copy(this.inv0[i]).multiply(back);
+    }
+    const w = { trunk: 1, still: 0, arm: [0, 0], leg: [0, 0] };
+    const [p, n, a, x, y, z] = Array.from({ length: 6 }, () => new THREE.Vector3());
+    const E = 0.002;
+    for (const { o, p0, n0 } of this.meshes) {
+      const { position: P, normal: N, skinIndex: I, skinWeight: W } = o.geometry.attributes;
+      for (let i = 0; i < P.count; i++) {
+        w.trunk = w.still = w.arm[0] = w.arm[1] = w.leg[0] = w.leg[1] = 0;
+        let sum = 0;
+        for (let k = 0; k < 4; k++) {
+          const v = W.getComponent(i, k);
+          if (!v) continue;
+          const b = I.getComponent(i, k);
+          sum += v;
+          const s = this.sides.findIndex((q) => q.arm.has(b) || q.leg.has(b) || q.still.has(b));
+          if (s < 0) w.trunk += v;
+          else if (this.sides[s].arm.has(b)) w.arm[s] += v;
+          else if (this.sides[s].leg.has(b)) w.leg[s] += v;
+          else w.still += v;
+        }
+        if (!sum) continue;
+        w.trunk /= sum;
+        w.still /= sum;
+        for (const l of [w.arm, w.leg]) for (const k of [0, 1]) l[k] /= sum;
+        p.fromArray(p0, i * 3);
+        this.shape(B, p, w, a);
+        P.setXYZ(i, a.x, a.y, a.z);
+        if (!n0) continue;
+        // the surface has turned a little: work out how from where its neighbours would go
+        n.fromArray(n0, i * 3);
+        this.shape(B, _e.copy(p).setX(p.x + E), w, x).sub(a);
+        this.shape(B, _e.copy(p).setY(p.y + E), w, y).sub(a);
+        this.shape(B, _e.copy(p).setZ(p.z + E), w, z).sub(a);
+        const X = _n.crossVectors(y, z).multiplyScalar(n.x);
+        X.addScaledVector(_c.crossVectors(z, x), n.y).addScaledVector(_c.crossVectors(x, y), n.z).normalize();
+        N.setXYZ(i, X.x, X.y, X.z);
+      }
+      P.needsUpdate = true;
+      if (N) N.needsUpdate = true;
+    }
+  }
+}
+const [_p, _ab, _c, _e, _n] = Array.from({ length: 5 }, () => new THREE.Vector3());
+const _m = new THREE.Matrix4();
