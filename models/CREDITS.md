@@ -2,5 +2,5 @@
 
 - `golfer.glb`, `golfer_putt.glb`: character and golf swings from Mixamo (Adobe), used under Mixamo's royalty-free terms.
 - `golfer_real.glb`, `golfer_real_putt.glb` (realistic golfer, work in progress): an original character made with Epic Games'
-  MetaHuman Creator, used under the Unreal Engine EULA, and prepared for the web by `tools/metahuman_golfer.py`. His slacks, polo collar, belt, cap, shoes and glove are original, made by `tools/golf_outfit.py`.
+  MetaHuman Creator, used under the Unreal Engine EULA, and prepared for the web by `tools/metahuman_golfer.py`. His slacks, polo collar, belt, cap, shoes and glove are original, made by `tools/golf_outfit.py`; their folds (`golfer_real_fit.bin`, `golfer_real_folds.jpg`) come from our own cloth simulation, `tools/golf_drape.py`.
   The motion is the same Mixamo capture, moved onto this body. MetaHuman content may not be used to train or test AI.

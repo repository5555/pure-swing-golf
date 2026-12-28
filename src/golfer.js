@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { clubHead3D } from './clubart.js';
 import { Tour } from './tour.js';
+import { Fabric, loadFolds } from './fabric.js';
 
 const YD = 1.0936; // yards per metre
 
@@ -20,6 +21,18 @@ function freeClub(club) {
   club.traverse((o) => {
     if (o.userData.own) o.geometry.dispose();
   });
+}
+/** The same surface from every other row and column of its points: a quarter of the triangles, for a distance. */
+function coarser(geo) {
+  const { widthSegments: w, heightSegments: h } = geo.parameters;
+  const at = (x, y) => y * (w + 1) + x;
+  const ix = [];
+  for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) ix.push(at(x + 2, y), at(x, y), at(x, y + 2), at(x + 2, y), at(x, y + 2), at(x + 2, y + 2));
+  const out = new THREE.BufferGeometry();
+  for (const k in geo.attributes) out.setAttribute(k, geo.attributes[k]);
+  out.setIndex(ix);
+  out.boundingSphere = geo.boundingSphere;
+  return out;
 }
 const smooth = (t) => t * t * (3 - 2 * t);
 const clamp01 = (t) => Math.max(0, Math.min(1, t));
@@ -238,7 +251,7 @@ const VER = new URL(import.meta.url).searchParams.get('v');
 // a MetaHuman made for this game (tools/metahuman_golfer.py; a work in progress, off by default).
 const MODELS = {
   classic: { drive: 'golfer.glb', putt: 'golfer_putt.glb' },
-  real: { drive: 'golfer_real.glb', putt: 'golfer_real_putt.glb' },
+  real: { drive: 'golfer_real.glb', putt: 'golfer_real_putt.glb', folds: true },
 };
 const KIND_KEY = 'pureSwing.golfer';
 let KIND = 'classic';
@@ -316,6 +329,7 @@ export class Golfer {
     this.root = new THREE.Group();
     this.ballUp = 0; // how far the ball sits above (or below) the feet on a sloping lie (m)
     this.clock = 0;
+    this.wind = new THREE.Vector3(); // world space, m/s: stirs his clothes
     this.life = { on: 0, breath: 0, sway: 0, look: 0, waggle: 0 };
     this.isModel = false;
     this.club = null;
@@ -553,6 +567,26 @@ export class Golfer {
     head.position.copy(toBall);
     club.add(head);
     club.userData.head = head;
+    // Only the shaft and the big pieces of the head have a shadow anyone could see; the tiny ones (the ring,
+    // the alignment marks) aren't even drawn until the camera is close enough to show them (see detail).
+    club.userData.tiny = [];
+    club.userData.fine = [];
+    club.traverse((o) => {
+      if (!o.isMesh) return;
+      // (heads are kept and shared between golfers: start from how it was made)
+      o.visible = true;
+      if (o.userData.near) o.geometry = o.userData.near;
+      if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+      const r = o.geometry.boundingSphere.radius;
+      o.castShadow = r > 0.036 && o.material !== look.grip && !o.material.isMeshBasicMaterial;
+      if (r < 0.013) club.userData.tiny.push({ o, r });
+      const g = o.geometry.parameters;
+      if (o.geometry.type === 'SphereGeometry' && g.widthSegments >= 100 && g.widthSegments % 2 === 0 && g.heightSegments % 2 === 0) {
+        o.userData.near = o.geometry;
+        o.userData.far ||= coarser(o.geometry);
+        club.userData.fine.push(o);
+      }
+    });
     return club;
   }
 
@@ -665,10 +699,12 @@ export class Golfer {
     if (!m) return;
     if (m.club) freeClub(m.club);
     m.mixer.stopAllAction();
+    m.fabric?.dispose();
     this.root.remove(m.body);
     m.body.traverse((o) => {
       if (!o.isMesh) return;
       o.geometry.dispose();
+      o.skeleton?.dispose(); // (the bones are handed to the graphics card as a texture)
       for (const mat of [].concat(o.material)) {
         for (const v of Object.values(mat)) if (v && v.isTexture) v.dispose();
         mat.dispose();
@@ -686,18 +722,18 @@ export class Golfer {
       const draco = new DRACOLoader().setDecoderPath(DRACO);
       const loader = new GLTFLoader().setDRACOLoader(draco);
       const url = (f) => new URL(f + (VER ? `?v=${VER}` : ''), MODEL_DIR).href;
-      const [main, putt] = await Promise.all([loader.loadAsync(url(files.drive)), loader.loadAsync(url(files.putt))]);
+      const [main, putt, folds] = await Promise.all([loader.loadAsync(url(files.drive)), loader.loadAsync(url(files.putt)), files.folds ? loadFolds(url) : null]);
       draco.dispose();
       if (seq !== this.loadSeq) return; // a newer switch is already loading
       this.dropModel();
-      this.useModel(main.scene, { drive: main.animations[0], putt: putt.animations[0] }, mergeGeometries);
+      this.useModel(main.scene, { drive: main.animations[0], putt: putt.animations[0] }, mergeGeometries, folds);
     } catch (e) {
       console.warn('Golfer model not loaded; using the stand-in.', e);
       this.showStandIn();
     }
   }
 
-  useModel(scene, clips, merge) {
+  useModel(scene, clips, merge, folds) {
     const body = new THREE.Group(); // body space in metres, like the stand-in's
     body.scale.setScalar(YD);
     const holder = new THREE.Group();
@@ -784,6 +820,12 @@ export class Golfer {
     this.m.ground = null;
     this.m.addr = null; // the club at address, kept still while he breathes
     this.m.corr = { pelvis: 0, chest: 0, hip: 0, head: 0, out: 0 };
+    const cloth = [];
+    scene.traverse((o) => o.isSkinnedMesh && (o.material.name === 'shirt' || o.material.name === 'slacks') && o.material.normalMap && cloth.push(o));
+    this.m.fabric = cloth.length ? new Fabric(folds, cloth, bone) : null;
+    this.m.scene = scene;
+    this.m.fine = [];
+    scene.traverse((o) => o.isSkinnedMesh && ['eyes', 'hair', 'haircap'].includes(o.material.name) && this.m.fine.push({ o, eyes: o.material.name === 'eyes' }));
     this.m.trial = null;
     this.m.tuck = 0.2;
     this.m.bodyM3 = new THREE.Matrix3();
@@ -838,6 +880,7 @@ export class Golfer {
       m.corr.breath = L.breath;
     } else m.corr.look = m.corr.breath = 0;
     this.steerBody(m.corr);
+    if (m.fabric) this.foldCloth(k, t, t2, w2);
     if (m.tour?.club && m.grip) {
       m.tour.sample(t, t2, w2, m.arm);
       this.holdClub(m.arm);
@@ -1481,8 +1524,43 @@ export class Golfer {
     L.waggle = a.kind === 'waggle' && !this.putter ? Math.sin(f * Math.PI * 2) ** 2 * (f < 0.5 ? 1 : 0.7) * a.size * L.on : 0;
   }
 
+  /** Leave out what can't be seen from here: his eyes from behind him or far off, his hair from far off. */
+  detail(camera) {
+    const m = this.m;
+    if (!m || !this.root.visible) return;
+    if (m.club) {
+      const near = (camera.projectionMatrix.elements[5] * YD * 450) / Math.max(0.1, _v[0].setFromMatrixPosition(m.club.matrixWorld).distanceTo(camera.position));
+      for (const { o, r } of m.club.userData.tiny) o.visible = r * near > 1.2; // (pixels, near enough)
+      for (const o of m.club.userData.fine) o.geometry = near * 0.07 > 40 ? o.userData.near : o.userData.far;
+    }
+    if (!m.fine.length) return;
+    const head = _v[0].setFromMatrixPosition(m.neck[1].matrixWorld);
+    const to = _v[1].copy(camera.position).sub(head);
+    const px = (camera.projectionMatrix.elements[5] / Math.max(0.1, to.length())) * 100; // how big he is on screen
+    const ahead = _v[2].setFromMatrixColumn(m.neck[1].matrixWorld, 2).dot(to) > -0.1 * to.length(); // the camera's on the side he faces
+    for (const { o, eyes } of m.fine) o.visible = eyes ? ahead && px > 20 : px > 8;
+  }
+
+  /** The creases and shape of his clothes at this moment of the swing (see fabric.js). */
+  foldCloth(k, t, t2 = 0, w2 = 0) {
+    const m = this.m;
+    const at = k === 'drive' && m.tour?.at;
+    if (!at) return m.fabric.fold(0, 0);
+    const top = (T) => (T <= at.P4 ? smooth(clamp01((T - at.P1) / (at.P4 - at.P1))) : 1 - smooth(clamp01((T - at.P4) / (at.P7 - at.P4))));
+    const fin = (T) => smooth(clamp01((T - at.P7) / (at.P9c - at.P7))) * (1 - 0.35 * smooth(clamp01((T - at.P10) / 1.2)));
+    m.fabric.fold(top(t) + (top(t2) - top(t)) * w2, fin(t) + (fin(t2) - fin(t)) * w2);
+  }
+
   /** Drive the motion capture from the swing state. */
   poseModel(sw) {
+    this.poseClip(sw);
+    const m = this.m;
+    if (!m.fabric) return;
+    m.fabric.sway(this.dt || 0, m.scene, this.wind);
+    this.dt = 0;
+  }
+
+  poseClip(sw) {
     const m = this.m;
     m.still = sw.stage === 'address';
     const k = m.k;
@@ -1572,6 +1650,7 @@ export class Golfer {
 
   /** Once a frame, before posing: resting = standing at address, waiting. */
   update(dt, resting = false) {
-    this.live(Math.min(dt, 0.1), resting);
+    this.dt = Math.min(dt, 0.1);
+    this.live(this.dt, resting);
   }
 }

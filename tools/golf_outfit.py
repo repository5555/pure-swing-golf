@@ -316,7 +316,7 @@ def shoe_shade(pos, frames):
 
 # ── Slacks ──
 # Smallest radius of a trouser leg at each height, and extra room all round.
-LEG = [(0.0, 0.068, 0.010), (0.12, 0.068, 0.010), (0.30, 0.073, 0.010), (0.50, 0.080, 0.009), (0.70, 0.090, 0.008), (0.86, 0.095, 0.006)]
+LEG = [(0.0, 0.074, 0.014), (0.12, 0.074, 0.014), (0.30, 0.079, 0.014), (0.50, 0.087, 0.014), (0.70, 0.097, 0.012), (0.86, 0.100, 0.008)]
 HEM = 0.120  # the legs are modelled down to here, then run straight to the hem
 
 
@@ -487,6 +487,12 @@ def slacks_shade(pos, joints):
     return k
 
 
+def slacks_seams(pos, J):
+    """The same seams as slacks_shade, as heights (metres) to press into the creases."""
+    k = slacks_shade(pos, J)
+    return (k - 1).astype(np.float32) * 0.0014
+
+
 # ── Belt ──
 def waist_ring(objs, z, n, off):
     T = tree(*objs)
@@ -561,6 +567,32 @@ def belt(sl):
 
 
 # ── Polo ──
+def loosen(shirt, J):
+    """Cut it like a golf polo rather than a T-shirt: room round the chest and waist, sleeves that stand off the arm."""
+    nk = J['Neck']
+
+    def fn(bm):
+        bm.normal_update()
+        grow = {}
+        for v in bm.verts:
+            c = v.co
+            S = 'Left' if c.x > 0 else 'Right'
+            a, f = J[S + 'Arm'], J[S + 'ForeArm']
+            ax = (f - a).normalized()
+            t = (c - a).dot(ax) / (f - a).length
+            on = sm((abs(c.x) - abs(a.x) + 0.015) / 0.05)
+            body = 0.003 + 0.015 * sm((1.46 - c.z) / 0.14)
+            grow[v] = lerp(body, 0.004 + 0.013 * sm(t / 0.55), on) * sm((math.hypot(c.x, c.y - nk.y) - 0.07) / 0.06)
+        for _ in range(6):
+            grow = {v: (g + sum(grow[e.other_vert(v)] for e in v.link_edges) / max(1, len(v.link_edges))) / 2 for v, g in grow.items()}
+        n = {v: v.normal.copy() for v in bm.verts}
+        for _ in range(4):
+            n = {v: (n[v] + sum((n[e.other_vert(v)] for e in v.link_edges), Vector())).normalized() for v in n}
+        for v in bm.verts:
+            v.co += n[v] * grow[v]
+    edit(shirt, fn)
+
+
 def tuck(shirt, sl):
     """Cut the shirt's tail and gather it into the waistband, with a little blousing above the belt."""
     c, ring = waist_ring([sl], BELT[0] + 0.004, 96, -0.001)
@@ -585,6 +617,75 @@ def tuck(shirt, sl):
         g = bm.verts[:] + bm.edges[:] + bm.faces[:]
         bmesh.ops.bisect_plane(bm, geom=g, plane_co=(0, 0, BELT[1] - 0.012), plane_no=(0, 0, 1), clear_inner=True)
     edit(shirt, fn)
+
+
+def shirt_seams(pos, J):
+    """How the polo is put together, drawn by where each pixel is: height in metres (stitching, seams) and shading."""
+    x, y, z = pos[..., 0], pos[..., 1], pos[..., 2]
+    ax = np.abs(x)
+    a, f = J['LeftArm'], J['LeftForeArm']
+    d = (f - a).normalized()
+    along = (ax - a.x) * d.x + (y - a.y) * d.y + (z - a.z) * d.z
+    out_y = y - a.y
+    h = np.zeros(x.shape, np.float32)
+    k = np.ones(x.shape, np.float32)
+
+    def seam(dist, on, width=0.0016, deep=0.0007, dark=0.22, stitch=0.0):
+        nonlocal h, k
+        g = np.exp(-(dist / width) ** 2) * on
+        h -= deep * g
+        k *= 1 - dark * g
+        if stitch:  # a row of stitching beside it
+            g = np.exp(-((dist - stitch) / 0.0009) ** 2) * on
+            h -= 0.0003 * g
+            k *= 1 - 0.10 * g
+    step = lambda v, w=0.004: 1 / (1 + np.exp(-np.clip(v / w, -30, 30)))
+    sleeve = step(ax - a.x - 0.0)
+    # armhole, where the sleeve is set in; shoulder seam; side seam
+    hole = along + 0.012 - 0.35 * np.clip(a.z - 0.02 - z, 0, 0.12)
+    seam(hole, step(z - (a.z - 0.15)), stitch=-0.006)
+    seam(out_y - 0.004, step(a.x - 0.02 - ax) * step(z - (a.z - 0.02)) * step(ax - 0.075), stitch=0.006)
+    seam(y + 0.010, step(a.z - 0.13 - z) * step(ax - 0.10), 0.0014, 0.0005, 0.16)
+    # the sleeve's hem, a turned band with a double row of stitching
+    end = SLEEVE_END[0]
+    band = end - along
+    h += 0.0006 * step(0.024 - band, 0.0008) * sleeve
+    seam(band - 0.025, sleeve, 0.0011, 0.0004, 0.16)
+    seam(band - 0.021, sleeve, 0.0009, 0.0003, 0.10)
+    return h, k
+
+
+SLEEVE_END = [0.16]
+
+
+def sleeve_end(shirt, J):
+    """Where the sleeves stop, measured down the arm from the shoulder."""
+    a, f = J['LeftArm'], J['LeftForeArm']
+    d = (f - a).normalized()
+    SLEEVE_END[0] = max((v.co - a).dot(d) for v in shirt.data.vertices if v.co.x > a.x)
+    print('SLEEVE to', round(SLEEVE_END[0], 3), 'of', round((f - a).length, 3))
+
+
+def looseness(o, J):
+    """How freely each vertex hangs (0-1), and from which of the game's anchors (see HANGS in src/fabric.js)."""
+    loose, anchor = np.zeros(len(o.data.vertices)), np.zeros(len(o.data.vertices), int)
+    for v in o.data.vertices:
+        c = v.co
+        S, i = ('Left', 0) if c.x > 0 else ('Right', 1)
+        if c.z > BELT[0] and o.name.startswith('Shirt'):
+            a, f = J[S + 'Arm'], J[S + 'ForeArm']
+            d = (f - a).normalized()
+            t = (c - a).dot(d) / max(1e-3, SLEEVE_END[0])
+            on = sm((abs(c.x) - abs(a.x) + 0.01) / 0.03)
+            under = 0.6 + 0.4 * sm((a.lerp(f, max(0, min(1, t))).z - c.z) / 0.04)
+            if on > 0.5:
+                loose[v.index], anchor[v.index] = sm((t - 0.25) / 0.75) * under * on, i
+            else:
+                loose[v.index], anchor[v.index] = 0.55 * sm((c.z - BELT[1] - 0.01) / 0.06) * sm((1.36 - c.z) / 0.16), 2
+        else:
+            loose[v.index] = 0.75 * sm((0.60 - c.z) / 0.35) * sm((c.z - 0.015) / 0.03)
+            anchor[v.index] = 3 + i
+    return loose, anchor
 
 
 def collar(shirt, head, body, neck, flat_uv, dark_uv):

@@ -3366,6 +3366,7 @@ export class ShotView {
     this.standOn(gp, D, base, now);
     this.golfer.root.position.copy(gp);
     this.golfer.root.rotation.y = Math.atan2(D.x, D.z);
+    this.golfer.wind.set(G.wind?.vx || 0, 0, G.wind?.vy || 0).multiplyScalar(0.9144);
     this.golfer.update(dt, swing.stage === 'address' && this.mode === 'address');
     // (not posed or drawn while the camera is elsewhere: see below)
     const posed = this.golfer.root.visible;
@@ -3596,6 +3597,7 @@ export class ShotView {
     (this._around ??= new THREE.Sphere()).set(gp, 7);
     this.golfer.root.visible = here && this._view.intersectsSphere(this._around);
     if (this.golfer.root.visible && !posed) this.golfer.pose(swing);
+    this.golfer.detail(this.camera);
 
     // Keep the ball at least ~3 px on screen so it can be followed.
     const dcam = this.camera.position.distanceTo(this.ball.position);
