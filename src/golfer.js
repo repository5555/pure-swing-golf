@@ -22,6 +22,63 @@ function freeClub(club) {
 }
 const smooth = (t) => t * t * (3 - 2 * t);
 const clamp01 = (t) => Math.max(0, Math.min(1, t));
+// ── Hands on the grip ──
+// The capture's hands hang a little apart and open, so the club floated between them. Each frame both
+// arms are bent (two-bone IK) to put the hands where they'd hold the club, and the fingers close round it.
+const GRIP_R = 0.027; // shaft axis to the middle of the palm / fingers (yards, for an average hand)
+const THUMB_R = 0.02; // shaft axis to the thumb's bones
+// Each hand: how far down the grip (m), how far along the palm the shaft sits (0 = wrist, 1 = knuckles)
+// and how far the hand is turned to the strong side (radians).
+const GRIP_POSE = {
+  L: { along: -0.03, seat: 0.82, strong: 0.2 },
+  R: { along: 0.045, seat: 0.92, strong: 0.25 },
+};
+const WRIST_DOWN = 0.42; // how far the wrists angle down towards the club at address (radians)
+// How far each finger joint closes round the grip (degrees); thumb, index … little finger.
+const CURL = [[0, 0, 0], [48, 72, 42], [58, 80, 48], [62, 82, 50], [66, 84, 52]];
+const _v = [0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3());
+const _q = [0, 1, 2].map(() => new THREE.Quaternion());
+const _m4 = new THREE.Matrix4();
+const Y_AXIS = new THREE.Vector3(0, 1, 0); // a bone's own long axis
+/** Turn a bone (in world space) so that direction 'from' points along 'to'. */
+function aimBone(bone, from, to) {
+  const d = _q[0].setFromUnitVectors(from.normalize(), to.normalize());
+  const world = bone.getWorldQuaternion(_q[1]).premultiply(d);
+  bone.quaternion.copy(bone.parent.getWorldQuaternion(_q[2]).invert().multiply(world));
+  bone.updateMatrixWorld(true);
+}
+/** Bend upper arm and forearm so the hand reaches tPos, keeping the elbow on its current side; then set the hand's world rotation. */
+function reach(arm, tPos, tQuat) {
+  const pa = arm.up.getWorldPosition(_v[0]);
+  const pb = arm.fore.getWorldPosition(_v[1]);
+  const pc = arm.hand.getWorldPosition(_v[2]);
+  const l1 = pa.distanceTo(pb);
+  const l2 = pb.distanceTo(pc);
+  const dir = _v[3].copy(tPos).sub(pa);
+  const dist = Math.max(Math.abs(l1 - l2) + 1e-4, Math.min((l1 + l2) * 0.999, dir.length()));
+  dir.normalize();
+  const bend = _v[4].copy(pb).sub(pa);
+  bend.addScaledVector(dir, -bend.dot(dir));
+  if (bend.lengthSq() < 1e-10) bend.set(0, -1, 0).addScaledVector(dir, -dir.y);
+  bend.normalize();
+  const cosA = Math.max(-1, Math.min(1, (l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist)));
+  const elbow = _v[5].copy(pa).addScaledVector(dir, cosA * l1).addScaledVector(bend, Math.sqrt(1 - cosA * cosA) * l1);
+  aimBone(arm.up, pb.clone().sub(pa), elbow.clone().sub(pa));
+  const nb = arm.fore.getWorldPosition(new THREE.Vector3());
+  const nc = arm.hand.getWorldPosition(new THREE.Vector3());
+  const goal = pa.clone().addScaledVector(dir, dist);
+  aimBone(arm.fore, nc.sub(nb), goal.sub(nb));
+  arm.hand.quaternion.copy(arm.fore.getWorldQuaternion(_q[2]).invert().multiply(tQuat));
+  if (arm.twist) {
+    // the lower forearm turns part of the way with the hand, as a real one does, so the wrist never looks wrung
+    const q = _q[0].copy(arm.hand.quaternion).multiply(_q[1].copy(arm.handRest).invert());
+    let a = 2 * Math.atan2(q.y, q.w);
+    if (a > Math.PI) a -= 2 * Math.PI;
+    else if (a < -Math.PI) a += 2 * Math.PI;
+    arm.twist.quaternion.copy(arm.twistRest).multiply(_q[1].setFromAxisAngle(Y_AXIS, a * 0.6));
+  }
+  arm.hand.updateMatrixWorld(true);
+}
 
 // Real club specs: length (inches) and lie angle (degrees, shaft to the ground at address).
 // Longer, flatter clubs put the ball further from the feet: driver furthest, putter closest.
@@ -36,6 +93,92 @@ const CLUB_SPECS = {
   PT: { len: 34, lie: 70 },
 };
 const GRIP = 0.08; // metres of shaft inside the hands
+
+// ── The shaft and grip's look (made once, shared by every club) ──
+const canvasTex = (w, h, draw, srgb = true) => {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+};
+let SHAFT_LOOK = null;
+function shaftLook() {
+  if (SHAFT_LOOK) return SHAFT_LOOK;
+  // steel: polished, with the stepped rings down its middle that real steel shafts have
+  // (along the texture: 0 at the head end, 1 at the grip end)
+  const steelMap = canvasTex(8, 512, (g, w, h) => {
+    const gr = g.createLinearGradient(0, 0, w, 0);
+    gr.addColorStop(0, '#c9cfd4');
+    gr.addColorStop(0.5, '#eef1f3');
+    gr.addColorStop(1, '#c9cfd4');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 9; i++) {
+      const v = 0.3 + i * 0.05; // from the head end
+      const y = h * (1 - v);
+      g.fillStyle = 'rgba(60,66,72,0.55)';
+      g.fillRect(0, y, w, 2);
+      g.fillStyle = 'rgba(255,255,255,0.7)';
+      g.fillRect(0, y + 2, w, 1);
+    }
+  });
+  // graphite (the woods): near-black, a faint weave, and a band of deep blue-grey up by the grip
+  const graphiteMap = canvasTex(64, 512, (g, w, h) => {
+    g.fillStyle = '#16191d';
+    g.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 3) {
+      g.fillStyle = y % 6 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.12)';
+      g.fillRect(0, y, w, 1);
+    }
+    const band = g.createLinearGradient(0, h * 0.06, 0, h * 0.3);
+    band.addColorStop(0, 'rgba(70,92,120,0)');
+    band.addColorStop(0.3, 'rgba(70,92,120,0.85)');
+    band.addColorStop(0.75, 'rgba(70,92,120,0.85)');
+    band.addColorStop(1, 'rgba(70,92,120,0)');
+    g.fillStyle = band;
+    g.fillRect(0, h * 0.06, w, h * 0.24);
+    g.fillStyle = 'rgba(210,216,222,0.8)';
+    g.fillRect(0, h * 0.305, w, 2);
+  });
+  // the grip: a fine diamond texture over black rubber, a light alignment stripe down the back
+  const gripDraw = (bump) => (g, w, h) => {
+    g.fillStyle = bump ? '#808080' : '#1c1e21';
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = bump ? '#b0b0b0' : 'rgba(255,255,255,0.07)';
+    g.lineWidth = 1;
+    for (let k = -h; k < w + h; k += 6) {
+      g.beginPath();
+      g.moveTo(k, 0);
+      g.lineTo(k + h, h);
+      g.moveTo(k + h, 0);
+      g.lineTo(k, h);
+      g.stroke();
+    }
+    if (!bump) {
+      g.fillStyle = 'rgba(150,156,160,0.55)';
+      g.fillRect(w * 0.48, 0, w * 0.04, h);
+    }
+    // smooth bands at both ends
+    g.fillStyle = bump ? '#808080' : '#232529';
+    g.fillRect(0, 0, w, h * 0.05);
+    g.fillRect(0, h * 0.93, w, h * 0.07);
+  };
+  const gripMap = canvasTex(256, 256, gripDraw(false));
+  const gripBump = canvasTex(256, 256, gripDraw(true), false);
+  SHAFT_LOOK = {
+    steel: new THREE.MeshStandardMaterial({ map: steelMap, metalness: 1, roughness: 0.18 }),
+    graphite: new THREE.MeshPhysicalMaterial({ map: graphiteMap, metalness: 0.2, roughness: 0.45, clearcoat: 1, clearcoatRoughness: 0.08 }),
+    grip: new THREE.MeshStandardMaterial({ map: gripMap, bumpMap: gripBump, bumpScale: 0.6, roughness: 0.78, metalness: 0 }),
+    cap: new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.6 }),
+    ferrule: new THREE.MeshPhysicalMaterial({ color: 0x0d0e10, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 }),
+    ring: new THREE.MeshStandardMaterial({ color: 0xc8ccd0, metalness: 1, roughness: 0.2 }),
+  };
+  return SHAFT_LOOK;
+}
 const HANDS_Z = 0.4; // how far in front of the body the hands hang (m)
 const HANDS_Z_PUTT = 0.32;
 
@@ -43,9 +186,23 @@ const HANDS_Z_PUTT = 0.32;
 // Impact is found per club by sweeping the downswing for the moment the clubhead meets the ball.
 const MODEL_DIR = new URL('../models/', import.meta.url);
 const VER = new URL(import.meta.url).searchParams.get('v');
+// Two looks, both moved by the same captured swings: the original mannequin and a realistic person,
+// a MetaHuman made for this game (tools/metahuman_golfer.py; a work in progress, off by default).
+const MODELS = {
+  classic: { drive: 'golfer.glb', putt: 'golfer_putt.glb' },
+  real: { drive: 'golfer_real.glb', putt: 'golfer_real_putt.glb' },
+};
+const KIND_KEY = 'pureSwing.golfer';
+let KIND = 'classic';
+try {
+  if (localStorage.getItem(KIND_KEY) === 'real') KIND = 'real';
+} catch {
+  /* storage blocked: keep the default */
+}
+export const golferKind = () => KIND;
 const CLIPS = {
-  drive: { file: 'golfer.glb', addr: 0, top: 26 / 30, fin: 54 / 30, relax: 1.25, stand: 1 },
-  putt: { file: 'golfer_putt.glb', addr: 9 / 30, top: 24 / 30, fin: 51 / 30, relax: 99, stand: 0.6 },
+  drive: { addr: 0, top: 26 / 30, fin: 54 / 30, relax: 1.25, stand: 1 },
+  putt: { addr: 9 / 30, top: 24 / 30, fin: 51 / 30, relax: 99, stand: 0.6 },
 };
 // Posture: the capture is quite hunched over the ball, so the spine is eased back towards upright
 // (radians, about each bone's side-to-side axis) and the neck tips forward again to keep his eyes on the ball.
@@ -266,22 +423,36 @@ export class Golfer {
     const shaftDir = hosel.clone().normalize();
     const shaftLen = hosel.length();
     const gripEnd = shaftDir.clone().multiplyScalar(-GRIP);
-    const shaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0075, 0.0045, shaftLen + GRIP, 10),
-      new THREE.MeshStandardMaterial({ color: 0xcfd4d8, metalness: 0.9, roughness: 0.25, envMap: this.envMap || null })
-    );
-    shaft.position.copy(gripEnd).add(hosel).multiplyScalar(0.5);
-    shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), shaftDir.clone().negate());
-    shaft.castShadow = true;
-    shaft.userData.own = true;
-    club.add(shaft);
-    // rubber grip
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0115, 0.0095, 0.26, 10), new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.8 }));
-    grip.position.copy(shaftDir).multiplyScalar(0.13 - GRIP);
-    grip.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), shaftDir.clone().negate());
-    grip.castShadow = true;
-    grip.userData.own = true;
-    club.add(grip);
+    // shaft (graphite on the woods, stepped steel on the rest), grip with its end cap, and the ferrule
+    // where the shaft goes into the head
+    const look = shaftLook();
+    const wood = this.clubDef?.id === 'DR' || this.clubDef?.id === '3W';
+    for (const m of Object.values(look)) {
+      if (this.envMap && m.metalness > 0.1) {
+        m.envMap = this.envMap;
+        m.envMapIntensity = 0.9;
+      }
+    }
+    const up = new THREE.Vector3(0, 1, 0);
+    const toGrip = shaftDir.clone().negate();
+    const along = (geo, mat, from, len) => {
+      const mm = new THREE.Mesh(geo, mat);
+      mm.position.copy(shaftDir).multiplyScalar(from - len / 2);
+      mm.quaternion.setFromUnitVectors(up, toGrip);
+      mm.castShadow = true;
+      mm.userData.own = true;
+      club.add(mm);
+      return mm;
+    };
+    const tip = this.clubDef?.putter ? 0.0046 : 0.0047;
+    // (positions along the shaft from the grip point: + towards the head)
+    along(new THREE.CylinderGeometry(0.0074, tip, shaftLen + GRIP, 18, 1, true), wood ? look.graphite : look.steel, shaftLen, shaftLen + GRIP);
+    along(new THREE.CylinderGeometry(0.0118, 0.0093, 0.26, 20, 1, true), look.grip, 0.26 - GRIP, 0.26); // (from the butt, GRIP above the grip point, 26 cm down)
+    const cap = along(new THREE.SphereGeometry(0.0121, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2), look.cap, -GRIP, 0);
+    cap.scale.set(1, 0.35, 1);
+    const fl = 0.02;
+    along(new THREE.CylinderGeometry(tip * 1.08, tip * 1.32, fl, 18), look.ferrule, shaftLen, fl);
+    along(new THREE.CylinderGeometry(tip * 1.1, tip * 1.1, 0.0016, 18), look.ring, shaftLen - fl, 0.0016);
     // marks where the clubhead meets the ball, for finding impact in the motion capture
     const head = new THREE.Object3D();
     head.position.copy(toBall);
@@ -292,14 +463,49 @@ export class Golfer {
 
   // ── Motion-captured model ──
 
+  /** Switch between the mannequin ('classic') and the realistic golfer ('real'). */
+  setKind(kind) {
+    if (kind === KIND) return;
+    KIND = kind;
+    try {
+      localStorage.setItem(KIND_KEY, kind);
+    } catch {
+      /* not saved; still switches for now */
+    }
+    this.loadModel();
+  }
+
+  /** Take the current model out (its club, mixer and GPU resources) before another goes in. */
+  dropModel() {
+    const m = this.m;
+    if (!m) return;
+    if (m.club) freeClub(m.club);
+    m.mixer.stopAllAction();
+    this.root.remove(m.body);
+    m.body.traverse((o) => {
+      if (!o.isMesh) return;
+      o.geometry.dispose();
+      for (const mat of [].concat(o.material)) {
+        for (const v of Object.values(mat)) if (v && v.isTexture) v.dispose();
+        mat.dispose();
+      }
+    });
+    this.m = null;
+    this.isModel = false;
+  }
+
   async loadModel() {
+    const seq = (this.loadSeq = (this.loadSeq || 0) + 1);
+    const files = MODELS[KIND];
     try {
       const [{ GLTFLoader }, { DRACOLoader }] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/DRACOLoader.js')]);
       const draco = new DRACOLoader().setDecoderPath(DRACO);
       const loader = new GLTFLoader().setDRACOLoader(draco);
       const url = (f) => new URL(f + (VER ? `?v=${VER}` : ''), MODEL_DIR).href;
-      const [main, putt] = await Promise.all([loader.loadAsync(url(CLIPS.drive.file)), loader.loadAsync(url(CLIPS.putt.file))]);
+      const [main, putt] = await Promise.all([loader.loadAsync(url(files.drive)), loader.loadAsync(url(files.putt))]);
       draco.dispose();
+      if (seq !== this.loadSeq) return; // a newer switch is already loading
+      this.dropModel();
       this.useModel(main.scene, { drive: main.animations[0], putt: putt.animations[0] });
     } catch (e) {
       console.warn('Golfer model not loaded; using the stand-in.', e);
@@ -319,6 +525,13 @@ export class Golfer {
       o.castShadow = true;
       o.frustumCulled = false; // the skinned mesh moves well outside its rest-pose bounds
       for (const m of [].concat(o.material)) {
+        if (m.transparent) {
+          // hair, eyebrows and lashes: cut out rather than blended, so they never sort wrongly
+          m.transparent = false;
+          m.alphaTest = 0.4;
+          m.depthWrite = true;
+          m.side = THREE.DoubleSide;
+        }
         if (this.envMap) {
           m.envMap = this.envMap;
           m.envMapIntensity = 0.6;
@@ -347,6 +560,23 @@ export class Golfer {
       qx: new THREE.Quaternion(),
       xAxis: new THREE.Vector3(1, 0, 0),
     };
+    // arms and fingers for holding the club (see gripHands)
+    const side = (S) => ({
+      up: bone(S + 'Arm'), fore: bone(S + 'ForeArm'), hand: bone(S + 'Hand'),
+      fingers: ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'].map((n) => [1, 2, 3, 4].map((i) => bone(S + 'Hand' + n + i))),
+    });
+    this.m.arms = { L: side('Left'), R: side('Right') };
+    for (const [S, a] of [['Left', this.m.arms.L], ['Right', this.m.arms.R]]) {
+      a.twist = bone(S + 'ForeArmTwist') || null; // only the realistic golfer has these
+      if (!a.twist) continue;
+      a.twistRest = a.twist.quaternion.clone();
+      a.handRest = a.hand.quaternion.clone();
+    }
+    this.m.touched = [];
+    for (const a of Object.values(this.m.arms)) {
+      for (const b of [a.up, a.fore, a.hand, ...a.fingers.flatMap((c) => c.slice(0, 3))]) if (b) this.m.touched.push({ bone: b, base: null });
+    }
+    this.m.grip = null;
     this.root.add(body);
     this.body.visible = false;
     clearTimeout(this.fallback);
@@ -369,13 +599,143 @@ export class Golfer {
     b.enabled = w2 > 0;
     // The mixer only writes a bone when its value changes, so put back the uncorrected pose first.
     for (const p of m.post) if (p.base) p.bone.quaternion.copy(p.base);
+    for (const p of m.touched) if (p.base) p.bone.quaternion.copy(p.base);
     m.mixer.update(0);
+    for (const p of m.touched) p.base = (p.base || new THREE.Quaternion()).copy(p.bone.quaternion);
     // stand him up a little (see POSTURE)
     const C = CLIPS[k];
     const w = C.stand * (1 - smooth(clamp01((t - C.relax) / 0.35)));
     for (const p of m.post) {
       p.base = (p.base || new THREE.Quaternion()).copy(p.bone.quaternion);
       if (w > 0) p.bone.quaternion.multiply(m.qx.setFromAxisAngle(m.xAxis, POSTURE_SIGN * p.a * w));
+    }
+    this.gripHands();
+  }
+
+  /** Put both hands on the club and close the fingers round it (after the capture has posed the body). */
+  gripHands() {
+    const m = this.m;
+    const G = m.grip;
+    if (!G || !m.club) return;
+    const club = m.club;
+    // if nothing has set the club in the hand since last time, start again from where it was before the fix-up
+    const D = m.gripDone;
+    if (D && club.position.equals(D.p) && club.quaternion.equals(D.q)) {
+      club.position.copy(m.gripPre.p);
+      club.quaternion.copy(m.gripPre.q);
+    }
+    m.gripPre = { p: club.position.clone(), q: club.quaternion.clone() };
+    this.root.updateMatrixWorld(true);
+    const cw = _m4.copy(m.club.matrixWorld);
+    const cq = new THREE.Quaternion();
+    cw.decompose(new THREE.Vector3(), cq, new THREE.Vector3());
+    for (const k of ['L', 'R']) {
+      const h = G[k];
+      reach(m.arms[k], h.pos.clone().applyMatrix4(cw), cq.clone().multiply(h.quat));
+    }
+    // the club stays where the captured lead hand put it
+    m.club.matrix.copy(m.lh.matrixWorld).invert().multiply(cw);
+    m.club.matrix.decompose(m.club.position, m.club.quaternion, m.club.scale);
+    m.club.updateMatrixWorld(true);
+    m.gripDone = { p: club.position.clone(), q: club.quaternion.clone() };
+    for (const c of G.curl) c.bone.quaternion.copy(c.q); // the grip stays the same all through the swing
+  }
+
+  /**
+   * At address: build a proper golf grip. The palms face each other across the shaft (turned a touch to
+   * the "strong" side), the shaft runs diagonally across the fingers, the fingers wrap it and the thumbs
+   * lie down it. Kept as each hand's place in the club's space and each finger joint's local turn.
+   */
+  setupGrip() {
+    const m = this.m;
+    const club = m.club;
+    this.root.updateMatrixWorld(true);
+    const inv = club.matrixWorld.clone().invert();
+    const iq = club.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const V = () => new THREE.Vector3();
+    const wp = (b) => b.getWorldPosition(V());
+    const u = wp(club.userData.head).sub(club.getWorldPosition(V())).normalize(); // down the shaft
+    const T = new THREE.Vector3(1, 0, 0).transformDirection(m.body.matrixWorld); // towards the target
+    T.addScaledVector(u, -T.dot(u)).normalize();
+    const w = new THREE.Vector3(0, -1, 0); // square to the shaft, down and in towards the feet
+    w.addScaledVector(u, -w.dot(u)).normalize();
+    // a hand's own axes: fingers (f), out of the palm (n), knuckle line index → little finger (a)
+    const frame = (a, sg) => {
+      const h = wp(a.hand);
+      const fd = wp(a.fingers[2][0]).sub(h).normalize();
+      const across = wp(a.fingers[4][0]).sub(wp(a.fingers[1][0]));
+      const n = across.clone().cross(fd).multiplyScalar(sg).normalize();
+      return { h, fd, n, reach: wp(a.fingers[2][0]).distanceTo(h) };
+    };
+    const basis = (fd, n) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(fd, n, fd.clone().cross(n)));
+    const G = {};
+    const o = club.getWorldPosition(V());
+    const place = (k, sg) => {
+      const a = m.arms[k];
+      if (!a.fingers[4][0]) return;
+      const F = frame(a, sg);
+      const P = GRIP_POSE[k];
+      const n = T.clone().multiplyScalar(-sg * Math.cos(P.strong)).addScaledVector(w, sg * Math.sin(P.strong)).normalize();
+      const fw = w.clone().addScaledVector(n, -w.dot(n)).normalize();
+      // how diagonally the shaft lies across the fingers: enough that the wrist only bends down a little
+      // from the forearm, within what still lets the fingers wrap it (a putter sits more in the palms)
+      const r = F.h.clone().sub(wp(a.fore));
+      const across = Math.max(0.42, Math.min(0.8, Math.atan2(r.dot(fw), r.dot(u)) + WRIST_DOWN));
+      const fd = u.clone().multiplyScalar(Math.cos(across)).addScaledVector(fw, Math.sin(across)).normalize();
+      const turn = basis(fd, n).multiply(basis(F.fd, F.n).invert());
+      const hq = turn.multiply(a.hand.getWorldQuaternion(new THREE.Quaternion()));
+      const scale = F.reach / 0.095; // a bigger hand holds it a little further from its bones
+      // the shaft passes just off the palm, near the base of the fingers
+      const pos = o.clone().addScaledVector(u, P.along * YD).addScaledVector(n, -GRIP_R * scale).addScaledVector(fd, -F.reach * P.seat);
+      G[k] = { pos: pos.applyMatrix4(inv), quat: iq.clone().multiply(hq) };
+    };
+    // twice: the first pass moves the arms, which changes the wrist angles a little
+    for (let pass = 0; pass < 2; pass++) {
+      place('L', 1);
+      place('R', -1);
+      if (!G.L || !G.R) return;
+      G.curl = [];
+      m.grip = G;
+      this.gripHands();
+    }
+    const bend = (b, axis, ang) => {
+      const local = axis.clone().applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
+      b.quaternion.multiply(_q[0].setFromAxisAngle(local, ang));
+      b.updateMatrixWorld(true);
+    };
+    for (const [k, sg] of [['L', 1], ['R', -1]]) {
+      const a = m.arms[k];
+      const F = frame(a, sg);
+      const axis = F.fd.clone().cross(F.n).normalize(); // turning about this closes the fingers onto the palm
+      const Fg = a.fingers;
+      for (let i = 1; i < 5; i++) {
+        // straighten the captured finger first (open hand), then close it
+        for (let j = 0; j < 3; j++) {
+          const b = Fg[i][j];
+          const next = Fg[i][j + 1];
+          if (!b || !next) continue;
+          const d = wp(next).sub(wp(b)).normalize();
+          const fan = d.dot(axis) * 0.5; // keep half of the fingers' natural spread
+          aimBone(b, d, F.fd.clone().addScaledVector(axis, fan));
+        }
+        for (let j = 0; j < 3; j++) if (Fg[i][j]) bend(Fg[i][j], axis, (CURL[i][j] * Math.PI) / 180);
+      }
+      // the thumb lies along the shaft, on the side away from the fingers
+      for (let j = 0; j < 3; j++) {
+        const b = Fg[0][j];
+        const next = Fg[0][j + 1];
+        if (!b || !next) continue;
+        const p = wp(b);
+        const q = wp(next);
+        const L = p.distanceTo(q);
+        const t = p.clone().sub(o).dot(u);
+        const axisPt = o.clone().addScaledVector(u, t + L * 0.9);
+        const off = p.clone().sub(o).addScaledVector(u, -t);
+        const side = off.clone().normalize().addScaledVector(w, -0.5).normalize(); // lean over the top of the grip
+        const aim = axisPt.addScaledVector(side, Math.max(THUMB_R * YD, off.length() * (0.75 - 0.25 * j)));
+        aimBone(b, q.sub(p), aim.sub(p));
+      }
+      for (const c of Fg) for (const b of c.slice(0, 3)) if (b) G.curl.push({ bone: b, q: b.quaternion.clone() });
     }
   }
 
@@ -385,6 +745,7 @@ export class Golfer {
     const k = this.putter ? 'putt' : 'drive';
     const K = CLIPS[k];
     m.k = k;
+    m.grip = m.gripDone = null;
     if (m.club) freeClub(m.club);
     m.holder.position.set(0, 0, 0);
     this.mPose(k, K.addr);
@@ -458,6 +819,8 @@ export class Golfer {
     const headNow = club.userData.head.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
     m.slide = m.body.localToWorld(this.ballPos.clone()).applyMatrix4(inv).sub(headNow);
     club.quaternion.copy(m.q0);
+    this.mPose(k, K.addr);
+    this.setupGrip();
     this.mPose(k, K.addr);
   }
 

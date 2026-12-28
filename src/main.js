@@ -7,6 +7,8 @@ import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { clamp, lerp, dist, fwd, right, headingTo, rad } from './util.js';
 import { ShotView, CUP_DEPTH, CUP_R, TIMES } from './view3d.js';
+import { golferKind } from './golfer.js';
+import { SETTINGS, LEVELS } from './quality.js';
 import { buildTerrain } from './terrain.js';
 import { PHYS, SURF, GRAV, YD } from './physics.js';
 import { Tutorial } from './tutorial.js';
@@ -900,6 +902,22 @@ $('optTime').addEventListener('change', (e) => {
   savePref('pureSwing.timeOfDay', G.timeOfDay);
   shotView.setTime(G.timeOfDay);
 });
+// graphics: Auto (suits the device, then follows the frame rate) or a fixed level
+G.graphics = pref('pureSwing.graphics', 'auto', (v) => v in SETTINGS);
+const showGraphics = () => {
+  const auto = $('optGraphics').querySelector('option[value="auto"]');
+  if (auto) auto.textContent = `Auto (now ${LEVELS[shotView.level]?.label || '…'})`;
+};
+$('optGraphics').innerHTML = Object.entries(SETTINGS)
+  .map(([k, v]) => `<option value="${k}">${v}</option>`)
+  .join('');
+shotView.onLevel = showGraphics;
+shotView.setGraphics(G.graphics);
+$('optGraphics').addEventListener('change', (e) => {
+  G.graphics = e.target.value;
+  savePref('pureSwing.graphics', G.graphics);
+  shotView.setGraphics(G.graphics);
+});
 for (const id of ['optCam', 'optReplayCam']) {
   $(id).innerHTML = Object.entries(CAMS)
     .map(([k, v]) => `<option value="${k}">${v}</option>`)
@@ -909,6 +927,7 @@ function applyPrefs() {
   $('optCam').value = G.ballCam;
   $('optReplayCam').value = G.replayCam;
   $('optTime').value = G.timeOfDay;
+  $('optGraphics').value = G.graphics;
   for (const b of $('optTracer').children) b.setAttribute('aria-pressed', String(b.dataset.v === G.tracer));
   shotView.setTracerColor(TRACERS[G.tracer]);
   renderer.trailColor = TRACERS[G.tracer];
@@ -1997,6 +2016,17 @@ $('coastBtn').addEventListener('click', () => {
   G.scores = [];
   startHole(0);
 });
+// the realistic golfer: a work in progress, switched on and off from the title screen
+const showReal = () => {
+  const on = golferKind() === 'real';
+  $('realBtn').setAttribute('aria-checked', String(on));
+  $('realState').textContent = on ? 'On' : 'Off';
+};
+$('realBtn').addEventListener('click', () => {
+  shotView.golfer.setKind(golferKind() === 'real' ? 'classic' : 'real');
+  showReal();
+});
+showReal();
 // Quick tutorial: shown the first time the game is opened, and from the title screen.
 const TUT_KEY = 'pureSwing.tutorialSeen';
 const tutorial = new Tutorial(() => {

@@ -552,6 +552,10 @@ export function plantForest(kit, trees, H) {
     plants,
     count: plants.length,
     nearCount: () => near.reduce((s, nm) => s + nm.leaves.count, 0),
+    /** Work out near and far again at the next update (after the near distance changes). */
+    refresh() {
+      ref.set(1e9, 0, 1e9);
+    },
     /** cam: camera position; look: the way it faces (re-worked out when it moves a few yards or turns). */
     update(cam, look, seconds, windX, windZ, sunDir) {
       const l = Math.hypot(look.x, look.z) || 1;

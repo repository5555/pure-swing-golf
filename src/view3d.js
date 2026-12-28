@@ -21,9 +21,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SKIES } from './skies.js';
 import { loadTreeKit, plantForest, mapTrees, setTreeSun } from './trees.js';
 import { GrassField } from './grass.js';
+import { LEVELS, ORDER, guessLevel } from './quality.js';
 
-// Computers get the extras that phones would pay too much for (bloom; sharper water reflections).
-const HIGH_END = !window.matchMedia?.('(pointer: coarse)').matches;
 
 /*
  * Haze: three.js's distance fog, reworked for every material at once. It thins looking up (the haze lies
@@ -1347,7 +1346,7 @@ export class ShotView {
     this.refl = {
       rt: new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType }),
       cam: new THREE.PerspectiveCamera(),
-      scale: HIGH_END ? 0.5 : 0.33,
+      scale: 0.33,
       frustum: new THREE.Frustum(),
       m: new THREE.Matrix4(),
       plane: new THREE.Plane(),
@@ -1358,13 +1357,13 @@ export class ShotView {
       size: new THREE.Vector2(),
     };
     REFL.uRefl.value = this.refl.rt.texture;
-    if (HIGH_END) this.loadBloom();
     // Realistic trees load in the background; until they're ready (or if they can't load) the simple
     // trees stand in, and the hole on screen is replanted as soon as they arrive.
     this.treeKit = null;
     loadTreeKit(r)
       .then((kit) => {
         this.treeKit = kit;
+        if (this.level) kit.near = kit.far.uniforms.uNear.value = LEVELS[this.level].trees;
         if (this.hole) this.replantTrees();
       })
       .catch((e) => console.warn('Realistic trees not loaded; keeping the simple ones.', e));
@@ -1685,6 +1684,7 @@ export class ShotView {
     this.grass ??= new GrassField({ uShade: SURF.uShade, uSurfBox: SURF.uSurfBox, uContact: SURF.uContact, uGrade: PHOTO.uGrade, uRoughDk: PHOTO.uRoughDk, uSat: PHOTO.uSat });
     this.grass.mesh.visible = false;
     this.grass.mesh.geometry.instanceCount = 0;
+    this.grass.density = LEVELS[this.level || 'high'].grass;
     this.grass.mesh.renderOrder = -3;
     this.holeGroup.add(this.grass.mesh);
 
@@ -2625,7 +2625,11 @@ export class ShotView {
         const z = cz + Math.sin(a) * L.r;
         if (hole.world) {
           const [px, py] = hole.frame.toProp(x, z);
-          y = skylineAt(px, py) * (L.r > 900 ? 1.25 : 0.7);
+          const sk = skylineAt(px, py) * (L.r > 900 ? 1.25 : 0.7);
+          // only real mountains: where the skyline is low (along the coast) the ring drops out of sight,
+          // or from up high (the ball's flight) its top shows as a thin grey shelf floating over the land
+          const k = Math.min(1, Math.max(0, (sk - 40) / 50));
+          y = -30 + (sk + 30) * k * k * (3 - 2 * k);
         }
         v.push(x, -30, z, x, y, z);
         col.push(base.r, base.g, base.b, top.r, top.g, top.b);
@@ -3773,23 +3777,70 @@ export class ShotView {
     if (gaps.length < 90) return;
     const med = gaps.sort((a, b) => a - b)[45];
     gaps.length = 0;
-    const max = Math.min(window.devicePixelRatio || 1, 1.75);
+    const L = LEVELS[this.level || 'high'];
+    const max = Math.min(window.devicePixelRatio || 1, L.ratio);
+    const floor = Math.min(L.minRatio, max);
     const cur = this.renderer.getPixelRatio();
+    this.fpsNow = Math.round(1000 / med);
     let next = cur;
     // a level that was too slow is off limits for a while (not for good: the slowdown may have passed)
     if (now - (this.ratioAt ?? 0) > 30000) this.ratioCeiling = Infinity;
-    // only when clearly struggling (under ~43 fps), and never below 1.3: any lower and the grass goes soft
-    if (med > 23) next = Math.max(Math.min(1.3, max), cur - 0.15);
+    // only when clearly struggling (under ~43 fps), and never below the level's floor
+    if (med > 23) next = Math.max(floor, cur - 0.15);
     else if (med < 17.8 && cur < max && now - (this.ratioAt ?? 0) > 6000 && cur + 0.15 < (this.ratioCeiling ?? Infinity)) next = Math.min(max, cur + 0.15);
     if (next < cur) this.ratioCeiling = cur;
     if (Math.abs(next - cur) > 0.01) {
       this.ratioAt = now;
       this.renderer.setPixelRatio(next);
     } else if (med > 23) {
-      // still too slow at the lowest resolution: drop the bloom, then draw the water's mirror smaller
-      if (this.glow && !this.bloomOff) this.bloomOff = true;
-      else this.refl.scale = Math.max(0.2, this.refl.scale * 0.75);
+      // still too slow at this level's lowest resolution: in Auto, drop a level (and don't come back to
+      // it for a minute); at the bottom, or with a level the player chose, draw the water's mirror smaller
+      const i = ORDER.indexOf(this.level);
+      if (this.graphics === 'auto' && i > 0) {
+        this.levelBan = { level: this.level, until: now + 60000 };
+        this.applyLevel(ORDER[i - 1]);
+      } else this.refl.scale = Math.max(0.15, this.refl.scale * 0.75);
+    } else if (this.graphics === 'auto' && med < 12.5 && cur >= max - 0.01) {
+      // lots of room at full resolution: try the next level up (after a while, and not one that just failed)
+      this.fastFor = (this.fastFor || 0) + 1;
+      const up = ORDER[ORDER.indexOf(this.level) + 1];
+      const banned = this.levelBan && this.levelBan.level === up && now < this.levelBan.until;
+      if (up && !banned && this.fastFor >= 8) this.applyLevel(up);
     }
+    if (!(med < 12.5)) this.fastFor = 0;
+  }
+
+  /** The player's graphics setting: 'auto' (follows the device and frame rate) or a fixed level. */
+  setGraphics(setting) {
+    this.graphics = setting in LEVELS ? setting : 'auto';
+    this.levelBan = null;
+    this.applyLevel(this.graphics === 'auto' ? guessLevel() : this.graphics);
+  }
+
+  /** Put a quality level into effect now. */
+  applyLevel(key) {
+    const L = LEVELS[key];
+    if (!L) return;
+    this.level = key;
+    this.fastFor = 0;
+    this.frameGaps = [];
+    this.ratioCeiling = Infinity;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, L.ratio));
+    if (L.bloom && !this.glow) this.loadBloom();
+    this.bloomOff = !L.bloom;
+    this.refl.scale = L.refl;
+    const sh = this.sun.shadow;
+    if (sh.mapSize.x !== L.shadow) {
+      sh.mapSize.set(L.shadow, L.shadow);
+      sh.map?.dispose();
+      sh.map = null;
+    }
+    if (this.grass) this.grass.density = L.grass;
+    if (this.treeKit) {
+      this.treeKit.near = this.treeKit.far.uniforms.uNear.value = L.trees;
+      this.forest?.refresh?.();
+    }
+    this.onLevel?.(key);
   }
 
   /** Sit the cup and flagstick on the ground as drawn right now (the patch, or the coarser ground). */

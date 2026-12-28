@@ -84,10 +84,35 @@ function faceTexture(kind) {
     }
   });
 }
+/** Carbon fibre twill for the woods' crowns: dark, the weave showing where the light catches it. */
+let CARBON = null;
+function carbonTex() {
+  if (CARBON) return CARBON;
+  CARBON = canvasTex((ctx, w, h) => {
+    ctx.fillStyle = '#0c0e11';
+    ctx.fillRect(0, 0, w, h);
+    const n = 16;
+    const cw = w / n;
+    for (let i = 0; i < n; i++)
+      for (let j = 0; j < n; j++) {
+        const on = (i + j) % 4 < 2; // 2×2 twill
+        const gr = on ? ctx.createLinearGradient(i * cw, 0, (i + 1) * cw, 0) : ctx.createLinearGradient(0, j * cw, 0, (j + 1) * cw);
+        gr.addColorStop(0, 'rgba(255,255,255,0.02)');
+        gr.addColorStop(0.5, 'rgba(255,255,255,0.11)');
+        gr.addColorStop(1, 'rgba(255,255,255,0.02)');
+        ctx.fillStyle = gr;
+        ctx.fillRect(i * cw + 0.5, j * cw + 0.5, cw - 1, cw - 1);
+      }
+  }, 256, 256);
+  CARBON.wrapS = CARBON.wrapT = THREE.RepeatWrapping;
+  CARBON.repeat.set(10, 4);
+  return CARBON;
+}
 const MAT = {
   chrome: () => new THREE.MeshPhysicalMaterial({ color: 0xdfe4e8, metalness: 1, roughness: 0.12 }),
   satin: () => new THREE.MeshPhysicalMaterial({ color: 0xb4b9bd, metalness: 1, roughness: 0.34 }),
-  crown: () => new THREE.MeshPhysicalMaterial({ color: 0x0b0d10, metalness: 0.3, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.04 }),
+  crown: () => new THREE.MeshPhysicalMaterial({ map: carbonTex(), metalness: 0.05, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 0.6 }),
+  badge: () => new THREE.MeshPhysicalMaterial({ color: 0x1d3e70, metalness: 0.6, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.1 }),
   sole: () => new THREE.MeshPhysicalMaterial({ color: 0x8a9299, metalness: 1, roughness: 0.26 }),
   black: () => new THREE.MeshPhysicalMaterial({ color: 0x14171a, metalness: 0.4, roughness: 0.32 }),
   shaft: () => new THREE.MeshPhysicalMaterial({ color: 0xd3d8dc, metalness: 1, roughness: 0.16 }),
@@ -202,7 +227,7 @@ function ironHead(wedge) {
   bg.translate(0, 0, -0.0062 - 0.004 - 0.001);
   g.add(new THREE.Mesh(bg, body));
   // badge in the cavity
-  const badge = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.01, 0.002, 2, 0.0009), MAT.black());
+  const badge = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.01, 0.002, 2, 0.0009), MAT.badge());
   badge.position.set(0.004, 0.021, -0.0085);
   g.add(badge);
   // a wider sole
@@ -223,18 +248,46 @@ function ironHead(wedge) {
 function putterHead() {
   const g = new THREE.Group();
   const body = MAT.satin();
-  const head = new THREE.Mesh(new RoundedBoxGeometry(0.1, 0.022, 0.026, 5, 0.004), body);
-  head.position.set(0.005, 0.012, -0.013);
-  g.add(head);
-  const insert = new THREE.Mesh(new THREE.PlaneGeometry(0.068, 0.013), faceMat('putter', -0.034, 0.0055, 0.068, 0.013));
-  insert.position.set(0.005, 0.012, 0.0003);
+  const box = (w, h, d, x, y, z, m = body, r = 0.0025) => {
+    const b = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 4, r), m);
+    b.position.set(x, y, z);
+    g.add(b);
+    return b;
+  };
+  const cx = 0.005; // the middle of the face, heel to toe
+  // a heel-and-toe weighted blade: the face, a low flange behind it, and a block at each end
+  box(0.096, 0.021, 0.0075, cx, 0.0115, -0.00375);
+  box(0.072, 0.0065, 0.027, cx, 0.0034, -0.019, body, 0.002);
+  box(0.015, 0.0195, 0.03, cx - 0.0405, 0.0108, -0.0155);
+  box(0.015, 0.0195, 0.03, cx + 0.0405, 0.0108, -0.0155);
+  // milled face insert, and a sightline down the flange
+  const insert = new THREE.Mesh(new THREE.PlaneGeometry(0.066, 0.0125), faceMat('putter', -0.033, 0.0055, 0.066, 0.0125));
+  insert.position.set(cx, 0.0118, 0.0003);
   g.add(insert);
-  const line = new THREE.Mesh(new THREE.PlaneGeometry(0.0015, 0.018), MAT.white());
+  const line = new THREE.Mesh(new THREE.PlaneGeometry(0.0016, 0.022), MAT.white());
   line.rotation.x = -Math.PI / 2;
-  line.position.set(0.005, 0.0231, -0.013);
+  line.position.set(cx, 0.0068, -0.019);
   g.add(line);
-  hosel(g, -0.03, 0.02, -0.01, 72, 0.005, body);
-  g.userData.face = { x: 0.005, y: 0.012, hw: 0.04, hh: 0.009 };
+  const dot = new THREE.Mesh(new THREE.PlaneGeometry(0.0016, 0.006), MAT.white());
+  dot.rotation.x = -Math.PI / 2;
+  dot.position.set(cx, 0.0222, -0.0045);
+  g.add(dot);
+  // plumber's neck: up from the heel, a jog forward and in, then into the shaft
+  const rod = (a, b, r) => {
+    const A = new THREE.Vector3(...a);
+    const B = new THREE.Vector3(...b);
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(r, r, A.distanceTo(B), 20), body);
+    c.position.copy(A).add(B).multiplyScalar(0.5);
+    c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize());
+    g.add(c);
+    const k = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 10), body);
+    k.position.copy(B);
+    g.add(k);
+  };
+  rod([-0.034, 0.02, -0.004], [-0.034, 0.031, -0.004], 0.0042);
+  rod([-0.034, 0.031, -0.004], [-0.029, 0.034, -0.009], 0.0042);
+  hosel(g, -0.029, 0.034, -0.009, 72, 0.0048, body);
+  g.userData.face = { x: cx, y: 0.0118, hw: 0.04, hh: 0.009 };
   g.userData.kind = 'putter';
   return g;
 }

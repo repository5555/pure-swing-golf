@@ -20,29 +20,30 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./src/audio.js": "./src/audio.js?v=my6anmun",
-        "./src/ballart.js": "./src/ballart.js?v=my6anmun",
-        "./src/bests.js": "./src/bests.js?v=my6anmun",
-        "./src/cloth.js": "./src/cloth.js?v=my6anmun",
-        "./src/clubart.js": "./src/clubart.js?v=my6anmun",
-        "./src/course.js": "./src/course.js?v=my6anmun",
-        "./src/effects.js": "./src/effects.js?v=my6anmun",
-        "./src/eztree.js": "./src/eztree.js?v=my6anmun",
-        "./src/golfer.js": "./src/golfer.js?v=my6anmun",
-        "./src/grass.js": "./src/grass.js?v=my6anmun",
-        "./src/hud.js": "./src/hud.js?v=my6anmun",
-        "./src/main.js": "./src/main.js?v=my6anmun",
-        "./src/physics.js": "./src/physics.js?v=my6anmun",
-        "./src/render.js": "./src/render.js?v=my6anmun",
-        "./src/shot.js": "./src/shot.js?v=my6anmun",
-        "./src/skies.js": "./src/skies.js?v=my6anmun",
-        "./src/swing.js": "./src/swing.js?v=my6anmun",
-        "./src/terrain.js": "./src/terrain.js?v=my6anmun",
-        "./src/trees.js": "./src/trees.js?v=my6anmun",
-        "./src/tutorial.js": "./src/tutorial.js?v=my6anmun",
-        "./src/util.js": "./src/util.js?v=my6anmun",
-        "./src/view3d.js": "./src/view3d.js?v=my6anmun",
-        "./src/world.js": "./src/world.js?v=my6anmun"
+        "./src/audio.js": "./src/audio.js?v=my6pig8x",
+        "./src/ballart.js": "./src/ballart.js?v=my6pig8x",
+        "./src/bests.js": "./src/bests.js?v=my6pig8x",
+        "./src/cloth.js": "./src/cloth.js?v=my6pig8x",
+        "./src/clubart.js": "./src/clubart.js?v=my6pig8x",
+        "./src/course.js": "./src/course.js?v=my6pig8x",
+        "./src/effects.js": "./src/effects.js?v=my6pig8x",
+        "./src/eztree.js": "./src/eztree.js?v=my6pig8x",
+        "./src/golfer.js": "./src/golfer.js?v=my6pig8x",
+        "./src/grass.js": "./src/grass.js?v=my6pig8x",
+        "./src/hud.js": "./src/hud.js?v=my6pig8x",
+        "./src/main.js": "./src/main.js?v=my6pig8x",
+        "./src/physics.js": "./src/physics.js?v=my6pig8x",
+        "./src/quality.js": "./src/quality.js?v=my6pig8x",
+        "./src/render.js": "./src/render.js?v=my6pig8x",
+        "./src/shot.js": "./src/shot.js?v=my6pig8x",
+        "./src/skies.js": "./src/skies.js?v=my6pig8x",
+        "./src/swing.js": "./src/swing.js?v=my6pig8x",
+        "./src/terrain.js": "./src/terrain.js?v=my6pig8x",
+        "./src/trees.js": "./src/trees.js?v=my6pig8x",
+        "./src/tutorial.js": "./src/tutorial.js?v=my6pig8x",
+        "./src/util.js": "./src/util.js?v=my6pig8x",
+        "./src/view3d.js": "./src/view3d.js?v=my6pig8x",
+        "./src/world.js": "./src/world.js?v=my6pig8x"
       }
     }
   </script>
@@ -573,6 +574,16 @@
     .menu-play:hover { background: #ffd145; }
     /* the coastal nine: there, but quieter than the demo */
     .menu-row .menu-item.menu-wip { border-style: dashed; background: none; opacity: 0.82; }
+    .menu-item.menu-wide { margin-top: 8px; width: 100%; border: 1px dashed rgba(244,241,234,0.22); border-radius: 3px; padding: 10px 12px 9px 11px; background: none; opacity: 0.82; }
+    .menu-item.menu-wide:hover { padding-left: 11px; background: rgba(244,241,234,0.08); }
+    .menu-item.menu-wide b { font-size: 17px; }
+    .menu-item.menu-wide small { font-size: 12.5px; }
+    .menu-item.menu-wide i { font-style: normal; }
+    .wip-switch { flex: none; position: relative; width: 38px; height: 22px; border-radius: 11px; background: rgba(244,241,234,0.22); transition: background 0.2s; }
+    .wip-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #f4f1ea; transition: transform 0.2s; }
+    .menu-wide[aria-checked="true"] { opacity: 1; }
+    .menu-wide[aria-checked="true"] .wip-switch { background: #5fae6b; }
+    .menu-wide[aria-checked="true"] .wip-switch::after { transform: translateX(16px); }
     /* your bests */
     #bests .sheet { max-height: calc(100vh - 32px); overflow-y: auto; }
     #bests h4 { font: 700 13px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 16px 0 8px; }
@@ -733,6 +744,7 @@
       <button id="optSound" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path class="snd-on" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path class="snd-off" d="m16 9 6 6M22 9l-6 6"/></svg><span>Sound On</span></button>
       <button id="optSummary" role="menuitemcheckbox" aria-checked="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8.5h8M8 12.5h8M8 16.5h5"/></svg><span>Shot Summary: On</span></button>
       <div class="opt-group"><label for="optTime">Time of Day</label><select id="optTime"></select></div>
+      <div class="opt-group"><label for="optGraphics">Graphics</label><select id="optGraphics"></select></div>
       <div class="opt-group"><label for="optCam">Shot Camera</label><select id="optCam"></select></div>
       <div class="opt-group"><label for="optReplayCam">Replay Camera</label><select id="optReplayCam"></select></div>
       <div class="opt-group"><label>Shot Tracer</label><div class="seg swatches" id="optTracer">
@@ -882,6 +894,7 @@
           <button id="bestsBtn" class="menu-item"><span><b>Your Bests</b><small>Scores &amp; Records</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
           <button id="coastBtn" class="menu-item menu-wip"><span><b>Coastal Nine</b><small>Work in Progress</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         </div>
+        <button id="realBtn" class="menu-item menu-wip menu-wide" role="switch" aria-checked="false"><span><b>Realistic Golfer</b><small>Work in Progress · <i id="realState">Off</i></small></span><span class="wip-switch" aria-hidden="true"></span></button>
       </nav>
     </div>
   </div>
@@ -927,6 +940,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=my6anmun"></script>
+  <script type="module" src="src/main.js?v=my6pig8x"></script>
 </body>
 </html>

@@ -243,7 +243,7 @@ export function coastLayers(hole, ox, oy, wYd, hYd) {
         continue;
       }
       // the bluffs: coastal grass in drifts (green in the hollows, tawny and dry where the wind takes it),
-      // patches of sage, and a few pale flowers; fading into the plain rough inland
+      // and patches of sage; fading into the plain rough inland
       const a = Math.min(1, w.coastal * 1.1 + w.cliff * 1.5) * 0.8;
       if (a > 0.02) {
         const big = valueNoise(x / 24, y / 24, 401) * 0.65 + valueNoise(x / 9, y / 9, 403) * 0.35;
@@ -259,10 +259,6 @@ export function coastLayers(hole, ox, oy, wYd, hYd) {
           r += (100 - r) * k;
           g += (124 - g) * k;
           b += (84 - b) * k;
-        } else if (t > 0.985 && dry < 0.6) {
-          r = 214;
-          g = 206;
-          b = 168;
         }
         put(im[0], o, r, g, b, a * 255);
         put(im[1], o, r, g, b, a * 255);

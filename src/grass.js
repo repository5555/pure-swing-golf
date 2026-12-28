@@ -197,7 +197,7 @@ export class GrassField {
         if (d > R) continue;
         // density: thick fine turf on short grass, longer tufts in the rough; thinning out with distance
         const short = len > 0.5 ? T.dShort * 0.7 : T.dShort;
-        const keep = (short + (T.dRough - short) * rw) * (1 - 0.5 * (d / R));
+        const keep = (short + (T.dRough - short) * rw) * (1 - 0.5 * (d / R)) * (this.density ?? 1);
         if (rnd() > keep) continue;
         let h = len > 0.5 ? 0.025 + rnd() * 0.012 : 0.012 + rnd() * 0.007; // first cut; fairway, tee, fringe (half an inch)
         if (rw > 0) {
