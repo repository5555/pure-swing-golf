@@ -3304,6 +3304,8 @@ export class ShotView {
     this.paintPatch(at.x, at.z);
     if (!live) this.trailPts = [];
     this.fixed = { name: 'golfer', live, fov: view.fov, pos: spot, pivot: at.clone().addScaledVector(UP, view.up) };
+    // (bending for his tee takes him a good way out in front: look between the two)
+    if (scene.act === 'tee' && this.portrait) this.fixed.pivot.addScaledVector(D, 0.42);
     // (upright phones have no room to spare to the side)
     if (live && view.aside && !this.portrait) this.fixed.pivot.add(new THREE.Vector3(at.x - spot.x, 0, at.z - spot.z).normalize().cross(UP).multiplyScalar(view.aside));
     this.mode = 'fixed';

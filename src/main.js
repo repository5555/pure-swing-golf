@@ -421,7 +421,7 @@ function whiff() {
 }
 
 /** How often the camera turns to the golfer for a moment (the menu lists these). */
-const SCENES = { lots: ['Often', 0.8], some: ['Sometimes', 0.45], off: ['Off', 0] };
+const SCENES = { all: ['Every Shot', 1], lots: ['Often', 0.8], some: ['Sometimes', 0.45], off: ['Off', 0] };
 
 /**
  * As a full shot leaves (its whole flight's worked out already): what he does as he watches it go, and whether the
@@ -440,6 +440,7 @@ function directFlight(r) {
     end: lost ? lost.type : lieAt(G.hole, x[n], y[n]),
     close: dist(x[n], y[n], pin.x, pin.y) < Math.max(4, dist(x[0], y[0], pin.x, pin.y) * 0.04),
     T: shot.T,
+    always: G.scenes === 'all', // (whatever camera's been picked)
     often: ['variety', 'classic', 'golfer'].includes(G.ballCam) ? SCENES[G.scenes][1] * 0.9 : 0,
   });
   if (!scene) return;
@@ -488,6 +489,7 @@ function sceneFor(ev) {
     lip: s.sim.events.some((e) => e.type === 'lip'),
     watched: !!G.scene,
     often: SCENES[G.scenes][1],
+    always: G.scenes === 'all',
   });
 }
 /** …shown a beat after the ball's done, with the result card beside him once you've had a look. */

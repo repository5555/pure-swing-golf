@@ -36,14 +36,24 @@ const FROM = {
 };
 
 const any = (a, rnd) => a[Math.min(a.length - 1, Math.floor(rnd() * a.length))];
+const seen = {}; // how often each move, and each camera for it, has been shown
+/** Those of these shown least so far. */
+const rarest = (all, key = (a) => a) => {
+  const least = Math.min(...all.map((a) => seen[key(a)] || 0));
+  return all.filter((a) => (seen[key(a)] || 0) === least);
+};
 let lastAct = null;
 let lastView = null;
-/** One of these moves, not the same one (nor the same camera) twice running. */
-export function cast(acts, rnd = Math.random) {
+/** One of these moves, not the same one (nor the same camera) twice running. all: go round every one of them in turn. */
+export function cast(acts, rnd = Math.random, all = false) {
+  if (all) acts = rarest(acts);
   const fresh = acts.filter((a) => a !== lastAct);
   const act = any(fresh.length ? fresh : acts, rnd);
   const views = FROM[act];
-  const view = any(views.filter((v) => v !== lastView), rnd);
+  const other = views.filter((v) => v !== lastView);
+  const view = any(all ? rarest(other, (v) => `${act}/${v}`) : other, rnd);
+  seen[act] = (seen[act] || 0) + 1;
+  seen[`${act}/${view}`] = (seen[`${act}/${view}`] || 0) + 1;
   lastAct = act;
   lastView = view;
   return { act, view, views: [view, ...views.filter((v) => v !== view)] };
@@ -51,11 +61,13 @@ export function cast(acts, rnd = Math.random) {
 
 /**
  * As the ball leaves: { act, view, views, watch } for a full shot, watch: does the camera stay with him for it?
- * s = { contact, end (the lie it'll finish in, or 'water' / 'ob'), close (it'll stop by the hole), T (s in the air), often (0–1) }
+ * s = { contact, end (the lie it'll finish in, or 'water' / 'ob'), close (it'll stop by the hole), T (s in the air), often (0–1),
+ *       always (never go without) }
  */
 export function asItFlies(s, rnd = Math.random) {
   const lost = s.end === 'water' || s.end === 'ob';
   const poor = s.contact < 0.62 || lost || s.end === 'deep' || s.end === 'bunker';
+  if (s.always) return { ...cast(poor ? ['letgo'] : s.end === 'rough' ? ['letgo', 'admire'] : ['twirl', 'admire', 'twirlQuick'], rnd, true), watch: s.T > 3 };
   const chance = rnd();
   let acts;
   if (poor) acts = chance < 0.75 ? ['letgo'] : null;
@@ -67,13 +79,24 @@ export function asItFlies(s, rnd = Math.random) {
   return { ...cast(acts || ['admire'], rnd), watch };
 }
 
+/** Every move that would do for how it's turned out. */
+function anyFor(s) {
+  if (s.ev === 'holed') return s.over >= 2 ? ['sag', 'cap'] : s.putt ? ['raise', 'pump', 'uppercut', 'cap', 'roar'] : ['roar', 'uppercut'];
+  if (s.putt) return s.left < 1 && s.from > 4 ? ['cap', 'agony', 'stroll'] : ['agony', 'sag', 'stare'];
+  const lost = s.ev === 'water' || s.ev === 'ob' || ['bunker', 'deep', 'rough'].includes(s.lie);
+  if (lost || (s.contact < 0.62 && s.left > 12)) return ['sag', 'fling', 'stare'];
+  return s.was === 'tee' ? ['tee', 'uppercut', 'stroll', 'pump', 'cap'] : ['stroll', 'pump', 'cap', 'uppercut'];
+}
+
 /**
  * Once it's come to rest: { act, view, views } or null.
  * s = { ev, putt, from, left, went (yards), lie, was (the lie it was hit from), contact, power, reach (the club's full carry),
- *       par, over (strokes to par, holed), lip, watched (we've been with him already this shot), often }
+ *       par, over (strokes to par, holed), lip, watched (we've been with him already this shot), often,
+ *       always (never go without: something that suits, a different one each time) }
  */
 export function onceDone(s, rnd = Math.random) {
   const FT = 1 / 3;
+  if (s.always) return cast(anyFor(s), rnd, true);
   const some = (p) => rnd() < Math.min(1, p * (0.55 + s.often)); // (often: 0.45 for "sometimes")
   const play = (p, ...acts) => (some(p) ? cast(acts, rnd) : null);
   if (s.ev === 'water' || s.ev === 'ob') return play(0.85, 'fling', 'sag', 'stare');
