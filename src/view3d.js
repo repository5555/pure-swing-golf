@@ -26,6 +26,7 @@ import { LEVELS, ORDER, graphicsChip, guessLevel } from './quality.js';
 import { Stage } from './stage.js';
 import { TeeBits } from './teebits.js';
 import { warmClubs } from './clubart.js';
+import { VIEWS } from './scenes.js';
 
 
 /*
@@ -1514,6 +1515,11 @@ export class ShotView {
     this.trail = new Line2(this.trailGeo, this.trailMat);
     this.trail.visible = false;
     this.trail.frustumCulled = false;
+    // (as thick when only a part of the view's being drawn)
+    this.trail.onBeforeRender = (r) => {
+      const v = r.getViewport((this._port ??= new THREE.Vector4()));
+      this.trailMat.resolution.set(v.z * (this.stage?.part.x ?? 1), v.w * (this.stage?.part.y ?? 1));
+    };
     this.scene.add(this.trail);
     this.trailPts = [];
 
@@ -1529,6 +1535,7 @@ export class ShotView {
       this.golfer.envMap = pmrem.fromScene(new RoomEnvironment(), 0.02).texture;
       pmrem.dispose();
     }
+    this.golfer.surface = (x, z) => this.surfaceAt(x, z);
     this.scene.add(this.golfer.root);
     this.teeBits = new TeeBits(); // markers and sign
     this.scene.add(this.teeBits.group);
@@ -1577,7 +1584,8 @@ export class ShotView {
     const h = window.innerHeight;
     // On narrow screens the swing pad covers the right side: centre the picture in the space left of it.
     const pad = document.getElementById('pad');
-    if (this.onGolfer) {
+    if (this.onGolfer && this.fixed.live) this.camera.clearViewOffset();
+    else if (this.onGolfer) {
       // clear of the result card: to the left of it, or above it on an upright phone
       if (h > w) this.camera.setViewOffset(w, h, 0, h * 0.19, w, h);
       else this.camera.setViewOffset(w, h, w * 0.17, 0, w, h);
@@ -3257,31 +3265,67 @@ export class ShotView {
     this.snapCamera = true;
   }
 
-  /** Cut to the golfer, to see how he takes it (kind: see MOODS in golfer.js). False if there's no good view of him. */
-  cutToGolfer(kind) {
-    const at = this.golfer.root.position;
+  /**
+   * Cut to the golfer: scene = { act, views } (see scenes.js), the views in the order they're liked. live: as his shot
+   * flies, t seconds after he hit it (otherwise once it's all over, with the result card beside him).
+   * False if there's no good view of him.
+   */
+  cutToGolfer(scene, live = false, t = 0) {
+    const at = this.golfer.root.position.clone();
+    if (this.golfer.mood?.gone) at.sub(this.golfer.mood.gone); // (where he hit it from, if he's wandered off)
     const aim = this.shotAim;
-    if (this.flyby || aim == null || !this.golfer.shown || !this.golfer.react(kind)) return false;
+    if (this.flyby || aim == null || !this.golfer.shown) return false;
     const F = fwd3(aim);
     const D = right3(aim);
-    // from in front of him, a little to the side the ball went
-    const far = this.portrait ? 3.7 : 3.3;
-    const spot = [38, 55, 22, 75].map((a) => at.clone().addScaledVector(F, far * Math.sin((a * Math.PI) / 180)).addScaledVector(D, far * Math.cos((a * Math.PI) / 180))).find((p) => !this.treeBlocked(p.x, p.z, at.x, at.z, 0.6));
-    if (!spot) {
-      this.golfer.react(null);
-      return false;
+    let view = null;
+    let spot = null;
+    for (const name of [...scene.views, 'quarter', 'front', 'back']) {
+      view = VIEWS[name];
+      // (an upright phone's picture is narrow: stand further off)
+      const d = view.d * (this.portrait ? 1.3 : 1);
+      const a = (view.th * Math.PI) / 180;
+      const p = at.clone().addScaledVector(F, -d * Math.cos(a)).addScaledVector(D, d * Math.sin(a));
+      if (this.treeBlocked(p.x, p.z, at.x, at.z, 0.7)) continue;
+      // up over whatever rise there is between (or off for somewhere else, if it's a big one)
+      const g = this.hAt(p.x, p.z);
+      p.y = Math.max(g + 0.25, at.y + view.h);
+      let over = 0;
+      for (let k = 0.1; k < 0.9; k += 0.1) {
+        const x = p.x + (at.x - p.x) * k;
+        const z = p.z + (at.z - p.z) * k;
+        over = Math.max(over, (this.hAt(x, z) + 0.12 - (p.y + (at.y + 0.25 - p.y) * k)) / (1 - k));
+      }
+      if (over > 1.2 || g > at.y + 2.2) continue;
+      p.y += over;
+      spot = p;
+      break;
     }
-    spot.y = Math.max(this.hAt(spot.x, spot.z) + 0.7, at.y + 1.25);
+    if (!spot || !this.golfer.react(scene.act, t)) return false;
     this.paintPatch(at.x, at.z);
-    this.trailPts = [];
-    this.fixed = { name: 'golfer', pos: spot, pivot: at.clone().addScaledVector(UP, 1.08) };
+    if (!live) this.trailPts = [];
+    this.fixed = { name: 'golfer', live, fov: view.fov, pos: spot, pivot: at.clone().addScaledVector(UP, view.up) };
+    // (upright phones have no room to spare to the side)
+    if (live && view.aside && !this.portrait) this.fixed.pivot.add(new THREE.Vector3(at.x - spot.x, 0, at.z - spot.z).normalize().cross(UP).multiplyScalar(view.aside));
     this.mode = 'fixed';
     this.chase = null;
     this.userYaw = this.userPitch = 0;
     this.snapCamera = true;
-    document.body.classList.add('reacting');
-    this.applyOffset();
+    this.camera.fov = view.fov;
+    this.frameGolfer();
     return true;
+  }
+
+  /** The page round a cutscene: bars top and bottom as his shot flies, the result card to one side once it's done. */
+  frameGolfer() {
+    const how = !this.onGolfer ? '' : this.fixed.live ? 'watching' : 'reacting';
+    if (how === (this._framed ||= '')) return;
+    if (this._framed) document.body.classList.remove(this._framed);
+    if (how) document.body.classList.add(how);
+    else {
+      this.camera.fov = this.baseFov; // (a cut, not a zoom)
+    }
+    this._framed = how;
+    this.applyOffset();
   }
 
   /** Is the camera on the golfer, taking it well or badly? */
@@ -3539,6 +3583,16 @@ export class ShotView {
     }
     this.tee.visible = onTee && (this.mode === 'address' || (this.mode !== 'land' && this.flightT < 1.5));
     if (this.mode === 'address') this.tee.position.set(b.x, groundY + 0.015, b.y);
+    const pick = this.golfer.mood?.A.grab ? this.golfer.mood : null;
+    if (pick) {
+      // …and in his fingers, till it goes in his pocket
+      this.tee.visible = pick.t < pick.A.stow;
+      if (pick.t < pick.A.grab) this.tee.position.copy(this.addressBall).y += 0.015;
+    }
+    // (out of the ground, there's a good deal more of it)
+    const out = pick && pick.t >= pick.A.grab;
+    this.tee.scale.y = out ? 2.4 : 1;
+    this.tee.rotation.set(out ? 0.9 : 0, 0, out ? 0.5 : 0);
 
     // Golfer stands beside the ball, facing it, side-on to the aim line.
     const aim = this.mode === 'address' ? G.aim : this.shotAim ?? G.aim;
@@ -3557,12 +3611,13 @@ export class ShotView {
     this.golfer.wind.set(G.wind?.vx || 0, 0, G.wind?.vy || 0).multiplyScalar(0.9144);
     this.golfer.narrow = this.portrait;
     // the picture behind him may be kept while the ball's at rest, and freshened unless he's in mid-swing
-    if (this.golfer.mood && !this.onGolfer) {
-      this.golfer.react(null);
-      document.body.classList.remove('reacting');
-      this.applyOffset();
-    }
-    this.keepable = G.state !== 'moving' && (G.state !== 'holed' || this.onGolfer) && G.state !== 'done' && this.mode !== 'pov' && !this.flyby && !this.titleCam;
+    // (what he does as his shot flies, he does whether or not the camera's stayed with him)
+    if (this.golfer.mood && !this.onGolfer && (!this.golfer.mood.A.live || this.mode === 'address' || G.replay)) this.golfer.react(null);
+    this.frameGolfer();
+    // (…or stay with him once his shot's well away: its tracer's part of the background then)
+    const him = this.onGolfer && this.fixed.live;
+    this.keepable = (G.state !== 'moving' || (him && this.flightT > 1)) && (G.state !== 'holed' || this.onGolfer) && G.state !== 'done' && this.mode !== 'pov' && !this.flyby && !this.titleCam;
+    this.busy = swing.stage !== 'address' || this.mode !== 'address' || !!this.flyby || this.golfer.practising;
     this.freshen = swing.stage === 'address' || this.mode !== 'address';
     this.golfer.update(dt, swing.stage === 'address' && this.mode === 'address');
     // (not posed or drawn while the camera is elsewhere: see below)
@@ -3779,7 +3834,7 @@ export class ShotView {
     // Zoom in a little as the ball flies away.
     let targetFov = this.mode === 'flight' && !putt ? this.baseFov * Math.max(0.55, 1 - this.flightT * 0.25) : this.baseFov;
     if (this.mode === 'pov') targetFov = Math.max(this.baseFov, 72);
-    if (this.mode === 'fixed') targetFov = this.fixed.name === 'cup' ? Math.max(this.baseFov, 74) : this.fixed.name === 'hole' ? this.baseFov * 0.8 : this.fixed.frame ? (G.shot?.phase === 'flight' || !G.shot ? this.baseFov * 0.72 : Math.min(this.baseFov * 1.1, Math.max(this.baseFov * 0.56, this.fixed.fitFov || 0))) : this.baseFov; // (easing in once it's down, as far as keeps ball and flag in)
+    if (this.mode === 'fixed') targetFov = this.fixed.fov ? this.fixed.fov : this.fixed.name === 'cup' ? Math.max(this.baseFov, 74) : this.fixed.name === 'hole' ? this.baseFov * 0.8 : this.fixed.frame ? (G.shot?.phase === 'flight' || !G.shot ? this.baseFov * 0.72 : Math.min(this.baseFov * 1.1, Math.max(this.baseFov * 0.56, this.fixed.fitFov || 0))) : this.baseFov; // (easing in once it's down, as far as keeps ball and flag in)
     if (this.mode === 'read') targetFov = this.baseFov * 0.85;
     if (fb) targetFov = this.portrait ? 62 : 48;
     // in the cup the flagstick would be right in your face; reading, the golfer steps away
@@ -3805,6 +3860,7 @@ export class ShotView {
     (this._around ??= new THREE.Sphere()).set(gp, 7);
     this.golfer.root.visible = here && this._view.intersectsSphere(this._around);
     if (this.golfer.root.visible && !posed) this.golfer.pose(swing);
+    if (out) this.golfer.fingertips(this.tee.position);
     this.golfer.detail(this.camera);
 
     // Keep the ball at least ~3 px on screen so it can be followed.
@@ -3854,6 +3910,7 @@ export class ShotView {
       await Promise.race([more, new Promise((ok) => setTimeout(ok, 15000))]);
       this.mirrorReady = true;
       this.warmClubs();
+      this.touchAll();
     })(), this.golfer.whenIn]);
     return this.whenReady;
   }
@@ -3868,6 +3925,68 @@ export class ShotView {
     r.setRenderTarget(was);
     await done;
     this.inMirror = root;
+  }
+
+  /**
+   * The graphics card leaves the last of the work on each program until the first time it's used: a twentieth of a
+   * second or more apiece on a slow one, and a cut to a new view can want a dozen. So each is touched in good time,
+   * one by one, while nothing much is going on.
+   */
+  async touchAll() {
+    if (this.touched) return;
+    this.touched = new WeakSet();
+    let show = null;
+    for (;;) {
+      const busy = this.busy || document.hidden;
+      const p = busy ? null : this.renderer.info.programs.find((q) => !this.touched.has(q) && q.isReady());
+      if (p) {
+        this.touched.add(p);
+        const t = performance.now();
+        p.getUniforms();
+        p.getAttributes();
+        if (performance.now() - t < 4) continue; // (it was done already)
+        this.judgeFrom = Math.max(this.judgeFrom || 0, performance.now() + 700); // (no fair test of its speed)
+      }
+      else if (!busy && this.refl.scale > 0 && this.waterBodies?.length && this.inMirror && this.golfer.shown && this.rehearsed !== this.golfer.m?.body) {
+        show ??= this.rehearse();
+        this.judgeFrom = Math.max(this.judgeFrom || 0, performance.now() + 700);
+        if (show.next().done) {
+          this.rehearsed = this.golfer.m.body;
+          show = null;
+        }
+        await new Promise((ok) => setTimeout(ok, 60));
+        continue;
+      }
+      await new Promise((ok) => setTimeout(ok, p ? (this._title ? 60 : 350) : 1000));
+    }
+  }
+
+  /**
+   * …and the card itself does the last of its own share at the first real drawing: so each thing on the course is
+   * drawn once, unseen, into the water's mirror picture (where a first look at a pond wants everything at once).
+   */
+  *rehearse() {
+    const S = this.scene;
+    const r = this.renderer;
+    for (const one of [...S.children, ...this.golfer.meshes()]) {
+      if (one.isLight || !one.parent || !one.visible || one === this.golfer.root || one === this.stage.back) continue;
+      const his = one.parent !== S;
+      const off = [...S.children.filter((o) => !o.isLight && o.visible && o !== (his ? this.golfer.root : one)), ...(his ? this.golfer.meshes().filter((o) => o.visible && o !== one) : [])];
+      const loose = [];
+      one.traverse((o) => o.frustumCulled && loose.push(o));
+      for (const o of off) o.visible = false;
+      for (const o of loose) o.frustumCulled = false;
+      const auto = r.shadowMap.autoUpdate;
+      r.shadowMap.autoUpdate = false;
+      r.setRenderTarget(this.refl.rt);
+      r.render(S, this.camera);
+      r.setRenderTarget(null);
+      r.shadowMap.autoUpdate = auto;
+      for (const o of loose) o.frustumCulled = true;
+      for (const o of off) o.visible = true;
+      yield one;
+    }
+    this.refl.of = null; // (its picture's to be drawn afresh)
   }
 
   /** The other clubs, a bit at a time between frames once he's standing there. */
@@ -3903,7 +4022,8 @@ export class ShotView {
       movers: this.movers(),
       around: this.around(),
       loose: [this.slope?.mesh],
-      keepable: this.keepable && !this.trail.visible && !this.ghosts?.length && !this.fx.moving.some((o) => o.visible && o.count !== 0),
+      brisk: this.onGolfer && this.trail.visible,
+      keepable: this.keepable && (!this.trail.visible || this.onGolfer) && !this.ghosts?.length && !this.fx.moving.some((o) => o.visible && o.count !== 0),
       freshen: this.freshen,
       mirror: () => {
         if (this.refl.scale > 0 && this.mirrorReady) this.renderReflection();

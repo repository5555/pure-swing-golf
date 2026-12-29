@@ -25,6 +25,7 @@ export class Stage {
     this.stillFor = 0; // frames since the camera last moved
     this.mode = 'live'; // or 'kept': what the last frame was
     this.w = this.h = 0; // the picture's size, in the last frame
+    this.part = new THREE.Vector2(1, 1); // the share of the view being drawn just now (lines keep their thickness by it)
     this.was = new Float64Array(32);
     this.bloom = null;
     this.size = new THREE.Vector2();
@@ -172,7 +173,9 @@ export class Stage {
     m.set(sx, 0, 0, sx - 1 - (2 * b.x) / b.w, 0, sy, 0, sy - 1 - (2 * b.y) / b.h, 0, 0, 1, 0, 0, 0, 0, 1);
     c.projectionMatrix.premultiply(m);
     c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
+    this.part.set(b.w / w, b.h / h);
     this.shoot(layers, to, b.w, b.h);
+    this.part.set(1, 1);
     c.projectionMatrix.copy(this.P);
     c.projectionMatrixInverse.copy(this.Pi);
   }
@@ -213,10 +216,10 @@ export class Stage {
 
   /**
    * Draw a frame. o: { movers: what's drawn anew each frame (roots), around: points (world) all of that's within,
-   * loose: things drawn over the whole background each frame, freshen: may the background be freshened now?,
+   * loose: things drawn over the whole background each frame, freshen: may the background be freshened now?, brisk: without a rest in between,
    * keepable: may it be kept at all?, mirror(): draw the water's reflection, now: seconds }
    */
-  draw({ movers, around, loose, freshen, keepable, mirror, now }) {
+  draw({ movers, around, loose, freshen, brisk, keepable, mirror, now }) {
     const r = this.renderer;
     const full = this.fit();
     this.steady();
@@ -251,7 +254,7 @@ export class Stage {
     const auto = r.shadowMap.autoUpdate;
     r.shadowMap.autoUpdate = false;
     if (!this.have) this.paint(w, h, mirror, now);
-    else if (freshen) this.freshen(w, h, mirror, now);
+    else if (freshen) this.freshen(w, h, mirror, now, brisk);
     r.shadowMap.autoUpdate = auto;
     const b = this.box(around, w, h);
     const front = this.room('front', b.w, b.h, this.samples);
@@ -352,9 +355,9 @@ export class Stage {
   }
 
   /** The next strip of the next background; once it's whole, it takes over. */
-  freshen(w, h, mirror, now) {
+  freshen(w, h, mirror, now, brisk) {
     if (this.strip < 0) {
-      if (now - this.doneAt < this.rest) return;
+      if (now - this.doneAt < this.rest && !brisk) return;
       this.strip = 0;
       this.time = now;
       this.cut = this.strips;
