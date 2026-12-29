@@ -417,6 +417,49 @@ function whiff() {
   hud.padHint('Missed the ball — swing back up through the middle of it');
 }
 
+/**
+ * How the golfer takes a shot, if there's anything to take: 'pump' or 'roar' for a good one, 'sag' or 'fling' for
+ * a poor one (see MOODS in golfer.js), null for the ordinary ones, or he'd never stop.
+ */
+function moodFor(ev) {
+  const s = G.shot;
+  const r = G.replayData;
+  if (!r || G.quickFire) return null;
+  const bad = () => (Math.random() < 0.5 ? 'fling' : 'sag');
+  if (ev === 'water' || ev === 'ob') return bad();
+  const pin = G.hole.pin;
+  const from = pin ? dist(G.shotStart.x, G.shotStart.y, pin.x, pin.y) : 0; // (yards)
+  if (ev === 'holed') {
+    if (G.mode === 'range') return from > 5 ? 'roar' : null;
+    const over = G.strokes - G.hole.par;
+    if (over <= -2 || (!s.putt && from > 5) || from > 9) return 'roar';
+    if (over === -1 || (over <= 0 && from > 2.7)) return 'pump';
+    return over >= 2 ? 'sag' : null;
+  }
+  if (ev !== 'rest') return null;
+  const went = dist(G.shotStart.x, G.shotStart.y, G.ball.x, G.ball.y);
+  const left = pin ? dist(G.ball.x, G.ball.y, pin.x, pin.y) : 99;
+  if (s.putt) return from < 2.7 && from > 0.5 ? 'sag' : left > Math.max(2.4, from * 0.35) ? 'sag' : null; // (a short one missed, or a poor lag)
+  // thinned, topped, shanked or hardly moved
+  if (r.power > 0.6 && (r.contact < 0.62 || went < G.club.carry * 0.55) && left > 12) return bad();
+  if (G.mode === 'range') return r.contact >= 0.97 && r.power > 0.85 && Math.random() < 0.3 ? 'pump' : null;
+  if (G.lie === 'bunker' || G.lie === 'deep') return bad();
+  if (from > 25 && left < Math.max(2.2, from * 0.028)) return left < 1.4 || Math.random() < 0.3 ? 'roar' : 'pump';
+  if (r.lie === 'tee' && G.hole.par > 3 && G.lie === 'fairway' && r.contact >= 0.93 && went > G.club.carry * 0.98) return Math.random() < 0.6 ? 'pump' : null;
+  return null;
+}
+/** …shown a beat after the ball's done, behind the result card. */
+function showMood(ev, after) {
+  const kind = moodFor(ev);
+  if (!kind) return;
+  const shot = G.shot;
+  if (!G.quick) hud.holdResult(after + 650); // (you see him first, then the card beside him)
+  if (G.quick) G.timer = Math.max(G.timer, after / 1000 + 2.5); // (with no card to wait for, time to see it)
+  setTimeout(() => {
+    if (G.shot === shot && !G.replay && G.view === '3d' && (G.state === 'settle' || G.state === 'holed')) shotView.cutToGolfer(kind);
+  }, after);
+}
+
 function onShotEvent(ev, now) {
   const s = G.shot;
   switch (ev) {
@@ -444,9 +487,11 @@ function onShotEvent(ev, now) {
       sfx.splash();
       shotView.waterFx(s.sim);
       penalty('Water Hazard');
+      showMood(ev, 1200);
       break;
     case 'ob':
       penalty('Out of Bounds');
+      showMood(ev, 1000);
       break;
     case 'holed': {
       sfx.cup();
@@ -454,6 +499,7 @@ function onShotEvent(ev, now) {
         setTimeout(sfx.chime, 250);
         hud.toast('In the Hole!', 'good', 1800);
         rangeResult({ banner: 'Holed It!' });
+        showMood(ev, 1300);
         break;
       }
       G.state = 'holed';
@@ -471,6 +517,7 @@ function onShotEvent(ev, now) {
         next: 'Continue',
         delay: 1700,
       });
+      showMood(ev, 1500);
       G.after = () => {
         G.scores[G.holeIdx] = G.strokes;
         G.state = 'done';
@@ -493,6 +540,7 @@ function onShotEvent(ev, now) {
       G.lie = lieAt(G.hole, G.ball.x, G.ball.y); // so the 3D ball settles into its new lie
       if (G.mode === 'range') {
         rangeResult({});
+        showMood(ev, 700);
         break;
       }
       noteRecords(false);
@@ -508,6 +556,7 @@ function onShotEvent(ev, now) {
       G.state = 'settle';
       G.timer = 0.9;
       G.after = prepareShot;
+      showMood(ev, 900);
       // stopped inside two feet: tap it in straight from the card
       $('repTap').classList.toggle('hidden', !(G.lie === 'green' && toPin < TAP_IN));
       break;
@@ -908,6 +957,19 @@ $('optTime').addEventListener('change', (e) => {
   savePref('pureSwing.timeOfDay', G.timeOfDay);
   shotView.setTime(G.timeOfDay);
 });
+// the speed meter: frames a second, and what they're being drawn with
+const speed = { on: false, n: 0, at: 0, worst: 0, last: 0 };
+const setSpeed = (on) => {
+  Object.assign(speed, { on, n: 0, at: performance.now(), worst: 0, last: 0 });
+  $('fps').classList.toggle('hidden', !on);
+  $('optFps').setAttribute('aria-checked', String(on));
+  $('optFps').querySelector('span').textContent = `Speed Meter: ${on ? 'On' : 'Off'}`;
+};
+setSpeed(pref('pureSwing.fps', '0', (v) => v === '1') === '1' || /[?&]fps/.test(location.search));
+$('optFps').addEventListener('click', () => {
+  setSpeed(!speed.on);
+  savePref('pureSwing.fps', speed.on ? '1' : '0');
+});
 // graphics: Auto (suits the device, then follows the frame rate) or a fixed level
 G.graphics = pref('pureSwing.graphics', 'auto', (v) => v in SETTINGS);
 const showGraphics = () => {
@@ -1012,10 +1074,18 @@ $('repTap').addEventListener('click', () => {
   tapIn();
 });
 $('pad').addEventListener('pointerdown', () => setReading(false));
+/** A practice swing, for the feel of it: no ball, no stroke. Starting the real one breaks it off. */
+function practiceSwing() {
+  if (G.state !== 'aim' || G.replay || !shotView.golfer.startPractice()) return;
+  setTimeout(() => shotView.golfer.practising && G.state === 'aim' && sfx.swoosh(), 3220);
+}
+$('pracBtn').addEventListener('click', practiceSwing);
 /** Buttons that come and go: read the green (lining up a putt), replay (until the next swing). */
 function updateButtons() {
   const putting = G.state === 'aim' && G.club?.putter && G.mode !== 'range' && !G.replay && G.view === '3d';
   $('readBtn').classList.toggle('hidden', !putting);
+  $('pracBtn').classList.toggle('hidden', !(G.state === 'aim' && G.club && !G.club.putter && !G.replay && !G.quickFire && !G.flyby && G.view === '3d' && shotView.golfer.shown));
+  $('pracBtn').classList.toggle('busy', shotView.golfer.practising);
   const nearPin = G.state === 'aim' && G.mode !== 'range' && !G.replay && G.view === '3d' && G.hole && (G.club?.putter || dist(G.ball.x, G.ball.y, G.hole.pin.x, G.hole.pin.y) < 25);
   $('pinBtn').classList.toggle('hidden', !nearPin);
   $('tapBtn').classList.toggle('hidden', !canTapIn());
@@ -1603,6 +1673,21 @@ function update(dt, now) {
   updateCamera(dt);
 }
 
+function showSpeed(now) {
+  if (!speed.on) return;
+  speed.n++;
+  if (speed.last) speed.worst = Math.max(speed.worst, now - speed.last);
+  speed.last = now;
+  const t = now - speed.at;
+  if (t < 500) return;
+  const fps = Math.round((speed.n * 1000) / t);
+  const S = shotView.stage;
+  $('fpsNum').textContent = fps;
+  $('fps').dataset.how = fps >= 50 ? 'good' : fps >= 30 ? 'ok' : 'bad';
+  $('fpsMore').innerHTML = `slowest ${Math.round(speed.worst)} ms<br>${LEVELS[shotView.level]?.label} · ${Math.round((S.mode === 'kept' ? 1 : S.moving) * 100)}% sharp<br>${shotView.chip.name.replace(/[<&]/g, '')}`;
+  Object.assign(speed, { n: 0, at: now, worst: 0 });
+}
+
 let last = performance.now();
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
@@ -1615,6 +1700,7 @@ function loop(now) {
     shotView.update(dt, now, G, swingState(now));
     shotView.render();
   }
+  showSpeed(now);
   hud.setWindView(G.view === '3d' && shotView.hole ? shotView.viewHeading() : 0);
   pad.draw(now);
   requestAnimationFrame(loop);
@@ -1717,6 +1803,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') G.aim += rad(e.shiftKey ? 3 : 0.5);
   else if (e.key === 'ArrowUp') changeClub(-1);
   else if (e.key === 'ArrowDown') changeClub(1);
+  else if ((e.key === 'p' || e.key === 'P') && !e.ctrlKey && !e.metaKey) practiceSwing();
   else return;
   e.preventDefault();
 });
@@ -1997,12 +2084,29 @@ document.addEventListener('pointerdown', (e) => {
 applyCompact();
 hud.setSpin(0);
 
+/** Start a round once the course and the golfer are ready to be seen (at most a few seconds more). */
+async function whenReady(btn, go) {
+  if (btn.classList.contains('waiting')) return;
+  const b = btn.querySelector('b');
+  const name = b.textContent;
+  if (!document.body.classList.contains('course-ready')) {
+    btn.classList.add('waiting');
+    b.textContent = 'Getting Ready…';
+    await Promise.race([shotView.whenReady, new Promise((ok) => setTimeout(ok, 20000))]);
+    btn.classList.remove('waiting');
+    b.textContent = name;
+  }
+  go();
+}
 $('startBtn').addEventListener('click', () => {
   sfx.initAudio();
+  whenReady($('startBtn'), startDemo);
+});
+const startDemo = () => {
   useCourse('demo');
   G.scores = [];
   startHole(0);
-});
+};
 // your bests (this browser only)
 function showBests() {
   $('bestsBody').innerHTML = bestsHTML();
@@ -2018,10 +2122,13 @@ $('bestsClear').addEventListener('click', () => {
 // the coastal nine: a work in progress, played the same way
 $('coastBtn').addEventListener('click', () => {
   sfx.initAudio();
+  whenReady($('coastBtn'), startCoast);
+});
+function startCoast() {
   useCourse('coast');
   G.scores = [];
   startHole(0);
-});
+}
 // the realistic golfer: a work in progress, switched on and off from the title screen
 const showReal = () => {
   const on = golferKind() === 'real';
@@ -2040,12 +2147,15 @@ const showOutfit = () => {
   const builds = Object.entries(BUILDS)
     .map(([n, b]) => `<button class="choice" role="radio" aria-checked="${n === build()}" data-build="${n}" data-note="About ${b.lb} lb">${n}</button>`)
     .join('');
-  $('outfitRows').innerHTML = `<div class="fit-row" role="radiogroup" aria-label="Build"><span><b>Build</b><small>About ${BUILDS[build()].lb} lb</small></span><div>${builds}</div></div>` + OUTFIT.map((p) => `<div class="fit-row" role="radiogroup" aria-label="${p.name}"><span><b>${p.name}</b><small>${on[p.id]}</small></span><div>${Object.entries(p.colors)
-    .map(([n, c]) => `<button role="radio" aria-checked="${n === on[p.id]}" aria-label="${n}" data-piece="${p.id}" data-color="${n}" style="--c:${c}"></button>`)
+  $('outfitRows').innerHTML = `<div class="fit-row" role="radiogroup" aria-label="Build"><span><b>Build</b><small>About ${BUILDS[build()].lb} lb</small></span><div>${builds}</div></div>` + OUTFIT.map((p) => `<div class="fit-row" role="radiogroup" aria-label="${p.name}"><span><b>${p.name}</b><small>${on[p.id]}</small></span><div>${(p.choices ? p.choices.map((n) => [n]) : Object.entries(p.colors))
+    .map(([n, c]) => `<button role="radio" aria-checked="${n === on[p.id]}" data-piece="${p.id}" data-color="${n}" ${c ? `aria-label="${n}" style="--c:${c}"></button>` : `class="choice">${n}</button>`}`)
     .join('')}</div></div>`).join('');
 };
 const setDressing = (on) => {
-  if (on) showOutfit();
+  if (on) {
+    showOutfit();
+    $('outfitRows').querySelector('[aria-label="Stripe Color"]').classList.toggle('off', outfit().stripes === 'Plain');
+  }
   $('outfit').classList.toggle('hidden', !on);
   document.body.classList.toggle('dressing', on);
   shotView.dressing = on;
@@ -2060,6 +2170,8 @@ $('outfitRows').addEventListener('click', (e) => {
   const row = b.closest('.fit-row');
   for (const o of row.querySelectorAll('button')) o.setAttribute('aria-checked', String(o === b));
   row.querySelector('small').textContent = b.dataset.color || b.dataset.note;
+  // (the stripes' colour only matters with stripes on)
+  if (b.dataset.piece === 'stripes') $('outfitRows').querySelector('[aria-label="Stripe Color"]').classList.toggle('off', b.dataset.color === 'Plain');
 });
 // Quick tutorial: shown the first time the game is opened, and from the title screen.
 const TUT_KEY = 'pureSwing.tutorialSeen';
@@ -2081,8 +2193,11 @@ if (!seenTutorial) tutorial.show();
 
 $('rangeBtn').addEventListener('click', () => {
   sfx.initAudio();
-  startRange();
+  whenReady($('rangeBtn'), startRangeNow);
 });
+function startRangeNow() {
+  startRange();
+}
 // Menu: back to the title screen to switch between the course and the range.
 // Go to Hole: jump straight to any hole of the course being played (to try a hole without playing the
 // ones before it). A round with holes skipped isn't counted among your best rounds.
@@ -2199,6 +2314,10 @@ pickClub();
 autoAim();
 shotView.placeBall(G);
 setView('3d');
+$('noChip').classList.toggle('hidden', shotView.chip.kind !== 'none');
+shotView.prepare().then(() => {
+  document.body.classList.add('course-ready');
+});
 
 // Handy for tuning from the browser console.
 window.__golf = { G, pad, renderer, startHole, startRange, shotView, prepareShot, takeShot, startReplay, endReplay, step: (dt, now) => { update(dt, now); shotView.update(dt, now, G, swingState(now)); } };

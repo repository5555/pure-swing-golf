@@ -635,6 +635,13 @@ function drawTrajectory(c, shot, launch) {
 }
 
 let resultPending = 0;
+let resultShow = null;
+/** Keep the result card back for ms from now (if it's still to come). */
+export function holdResult(ms) {
+  if (!resultPending || !resultShow) return;
+  clearTimeout(resultPending);
+  resultPending = setTimeout(resultShow, ms);
+}
 /**
  * Open the full result card once the ball has stopped.
  * { banner, bad, eyebrow, outcome: [[label, value, unit]], next } — closed with ✕ / Next / Esc.
@@ -656,6 +663,7 @@ export function showResult({ banner = '', bad = false, eyebrow, outcome = [], ne
     .join('');
   $('repNext').textContent = next;
   clearTimeout(resultPending);
+  resultShow = null;
   if (quickResults) {
     // a beat to watch the ball settle, then on (penalties still get a word)
     resultPending = setTimeout(() => {
@@ -665,14 +673,15 @@ export function showResult({ banner = '', bad = false, eyebrow, outcome = [], ne
     return;
   }
   // A short beat so you see the ball settle first.
-  resultPending = setTimeout(() => {
+  resultShow = () => {
     resultPending = 0;
     const el = $('report');
     el.classList.remove('hidden', 'pop');
     void el.offsetWidth;
     el.classList.add('pop');
     $('repNext').focus({ preventScroll: true });
-  }, delay);
+  };
+  resultPending = setTimeout(resultShow, delay);
 }
 
 /** True while the result card is showing (or about to). */

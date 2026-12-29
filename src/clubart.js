@@ -302,6 +302,20 @@ function headFor(club) {
   return r.heads.get(kind);
 }
 
+/** Make every kind of head, and the graphics programs that draw them, while there's time: not as a club's picked. */
+export async function warmClubs(rest) {
+  const r = setup();
+  const all = new THREE.Group();
+  for (const id of ['DR', '3W', '7I', 'SW', 'PT']) {
+    const h = headFor({ id, putter: id === 'PT' });
+    if (!h.parent) all.add(h);
+    await rest();
+  }
+  all.add(ballMesh());
+  await r.renderer.compileAsync(all, r.camera, r.scene);
+  all.clear();
+}
+
 function ballMesh() {
   const r = setup();
   if (!r.ball) {

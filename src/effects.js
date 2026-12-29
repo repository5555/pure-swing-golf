@@ -293,6 +293,11 @@ export class Effects {
     this._v = new THREE.Vector3();
   }
 
+  /** Everything that flies about (as against marks left on the ground). */
+  get moving() {
+    return [this.points, this.chunks, ...this.rings.map((r) => r.m)];
+  }
+
   /** A new hole: clear everything (its marks live in the hole's group, which the view empties). */
   setGround(group, hAt) {
     this.group = group;

@@ -20,36 +20,51 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./src/audio.js": "./src/audio.js?v=my7cm23d",
-        "./src/ballart.js": "./src/ballart.js?v=my7cm23d",
-        "./src/bests.js": "./src/bests.js?v=my7cm23d",
-        "./src/cloth.js": "./src/cloth.js?v=my7cm23d",
-        "./src/clubart.js": "./src/clubart.js?v=my7cm23d",
-        "./src/course.js": "./src/course.js?v=my7cm23d",
-        "./src/effects.js": "./src/effects.js?v=my7cm23d",
-        "./src/eztree.js": "./src/eztree.js?v=my7cm23d",
-        "./src/fabric.js": "./src/fabric.js?v=my7cm23d",
-        "./src/figure.js": "./src/figure.js?v=my7cm23d",
-        "./src/golfer.js": "./src/golfer.js?v=my7cm23d",
-        "./src/grass.js": "./src/grass.js?v=my7cm23d",
-        "./src/hud.js": "./src/hud.js?v=my7cm23d",
-        "./src/main.js": "./src/main.js?v=my7cm23d",
-        "./src/physics.js": "./src/physics.js?v=my7cm23d",
-        "./src/physique.js": "./src/physique.js?v=my7cm23d",
-        "./src/quality.js": "./src/quality.js?v=my7cm23d",
-        "./src/render.js": "./src/render.js?v=my7cm23d",
-        "./src/shot.js": "./src/shot.js?v=my7cm23d",
-        "./src/skies.js": "./src/skies.js?v=my7cm23d",
-        "./src/swing.js": "./src/swing.js?v=my7cm23d",
-        "./src/terrain.js": "./src/terrain.js?v=my7cm23d",
-        "./src/tour.js": "./src/tour.js?v=my7cm23d",
-        "./src/trees.js": "./src/trees.js?v=my7cm23d",
-        "./src/tutorial.js": "./src/tutorial.js?v=my7cm23d",
-        "./src/util.js": "./src/util.js?v=my7cm23d",
-        "./src/view3d.js": "./src/view3d.js?v=my7cm23d",
-        "./src/world.js": "./src/world.js?v=my7cm23d"
+        "./src/audio.js": "./src/audio.js?v=my820v5w",
+        "./src/ballart.js": "./src/ballart.js?v=my820v5w",
+        "./src/bests.js": "./src/bests.js?v=my820v5w",
+        "./src/cloth.js": "./src/cloth.js?v=my820v5w",
+        "./src/clubart.js": "./src/clubart.js?v=my820v5w",
+        "./src/course.js": "./src/course.js?v=my820v5w",
+        "./src/effects.js": "./src/effects.js?v=my820v5w",
+        "./src/eztree.js": "./src/eztree.js?v=my820v5w",
+        "./src/fabric.js": "./src/fabric.js?v=my820v5w",
+        "./src/figure.js": "./src/figure.js?v=my820v5w",
+        "./src/golfer.js": "./src/golfer.js?v=my820v5w",
+        "./src/grass.js": "./src/grass.js?v=my820v5w",
+        "./src/hud.js": "./src/hud.js?v=my820v5w",
+        "./src/main.js": "./src/main.js?v=my820v5w",
+        "./src/physics.js": "./src/physics.js?v=my820v5w",
+        "./src/physique.js": "./src/physique.js?v=my820v5w",
+        "./src/quality.js": "./src/quality.js?v=my820v5w",
+        "./src/render.js": "./src/render.js?v=my820v5w",
+        "./src/shot.js": "./src/shot.js?v=my820v5w",
+        "./src/skies.js": "./src/skies.js?v=my820v5w",
+        "./src/stage.js": "./src/stage.js?v=my820v5w",
+        "./src/swing.js": "./src/swing.js?v=my820v5w",
+        "./src/teebits.js": "./src/teebits.js?v=my820v5w",
+        "./src/terrain.js": "./src/terrain.js?v=my820v5w",
+        "./src/tour.js": "./src/tour.js?v=my820v5w",
+        "./src/trees.js": "./src/trees.js?v=my820v5w",
+        "./src/tutorial.js": "./src/tutorial.js?v=my820v5w",
+        "./src/util.js": "./src/util.js?v=my820v5w",
+        "./src/view3d.js": "./src/view3d.js?v=my820v5w",
+        "./src/world.js": "./src/world.js?v=my820v5w"
       }
     }
+  </script>
+  <script>
+    // his files, asked for before anything else: he's what you look at
+    (() => {
+      let kind = '';
+      try { kind = localStorage.getItem('pureSwing.golfer') === 'real' ? '_real' : ''; } catch {}
+      const v = (document.querySelector('script[type=importmap]').textContent.match(/\?v=(\w+)/) || [])[1];
+      window.__early = {};
+      for (const f of [`golfer${kind}.glb`, `golfer${kind}_putt.glb`]) {
+        window.__early[f] = fetch(`models/${f}${v ? `?v=${v}` : ''}`).then((r) => (r.ok ? r.arrayBuffer() : null));
+        window.__early[f].catch(() => {});
+      }
+    })();
   </script>
   <style>
     :root {
@@ -355,6 +370,10 @@
     #flySkip { position: absolute; right: calc(var(--safe-r) + 16px); top: calc(9vh + 16px); font: 700 14px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase;
       color: var(--cream); background: rgba(0,0,0,0.45); border: 1px solid rgba(255,255,255,0.15); padding: 10px 14px; border-radius: 999px; }
     body.replaying #topRight { visibility: hidden; }
+    #pracBtn { display: flex; align-items: center; justify-content: center; gap: 7px; align-self: flex-start; padding: 10px 14px; font: 700 15px/1 var(--cond); letter-spacing: 0.03em; transition: opacity 0.2s; }
+    #pracBtn svg { width: 18px; height: 18px; }
+    #pracBtn.busy { opacity: 0.45; }
+    #pracBtn.hidden { display: none; }
     #readBtn { display: flex; align-items: center; justify-content: center; gap: 7px; align-self: flex-start; padding: 10px 14px; font: 700 15px/1 var(--cond); letter-spacing: 0.03em; }
     #readBtn svg { width: 19px; height: 19px; }
     #readBtn.on { background: var(--flag); color: var(--ink); border-color: var(--flag); }
@@ -521,6 +540,10 @@
       transition: opacity 0.35s;
     }
     .overlay.hidden { opacity: 0; pointer-events: none; }
+    /* the golfer's taking it well (or badly): the card keeps clear of him */
+    .reacting #report { background: none; place-items: center end; padding-right: max(12px, 7vw); }
+    .reacting #bottomLeft, .reacting #pad { opacity: 0; pointer-events: none; }
+    @media (orientation: portrait) { .reacting #report { place-items: end center; padding-right: 12px; padding-bottom: calc(14px + var(--safe-b, 0px)); } }
     .sheet { width: min(460px, 100%); padding: 22px 20px 20px; border-radius: 14px; background: #101b16; border: 1px solid rgba(255,255,255,0.1); box-shadow: 0 20px 60px rgba(0,0,0,0.45); }
     .sheet h1 { font-family: var(--cond); font-weight: 700; font-size: 40px; line-height: 1; }
     .sheet .sub { color: var(--muted); margin-top: 6px; font-size: 14px; }
@@ -575,6 +598,18 @@
       background: var(--flag); color: #111a14; padding: 13px 16px 13px 18px; border-radius: 3px;
       box-shadow: 0 10px 30px rgba(0,0,0,0.3); transition: transform 0.12s, background 0.12s;
     }
+    #fps { position: fixed; left: calc(10px + var(--safe-l)); top: calc(10px + var(--safe-t)); z-index: 60; pointer-events: none; padding: 7px 10px 8px; border-radius: 9px; background: rgba(10, 18, 14, 0.72); color: var(--cream); font: 600 11.5px/1.3 var(--cond); letter-spacing: 0.03em; max-width: 190px; }
+    @media (min-width: 700px) { #fps { top: calc(80px + var(--safe-t)); } }
+    @media (max-width: 699px) { #fps { top: calc(136px + var(--safe-t)); } }
+    .fit-row.off { display: none; }
+    #fps.hidden, #noChip.hidden { display: none; }
+    #fps b { font: 800 24px/1 var(--cond); margin-right: 5px; font-variant-numeric: tabular-nums; }
+    #fps[data-how='good'] b { color: var(--good); }
+    #fps[data-how='ok'] b { color: var(--ok); }
+    #fps[data-how='bad'] b { color: var(--bad); }
+    #fps span { display: block; margin-top: 3px; color: var(--muted); }
+    #noChip { margin: 0 0 10px; padding: 9px 12px; border-radius: 10px; background: rgba(224, 83, 58, 0.18); border: 1px solid rgba(224, 83, 58, 0.5); font: 500 13px/1.4 var(--sans); color: var(--cream); }
+    .menu-play.waiting, .menu-item.waiting { opacity: 0.75; cursor: progress; }
     .menu-play:hover { background: #ffd145; }
     /* the coastal nine: there, but quieter than the demo */
     .menu-row .menu-item.menu-wip { border-style: dashed; background: none; opacity: 0.82; }
@@ -599,6 +634,7 @@
       border-radius: 14px; background: rgba(12,22,17,0.92); border: 1px solid rgba(255,255,255,0.1);
     }
     #outfit.hidden { display: none; }
+    @media (max-width: 699px) and (orientation: portrait) { #outfit { max-height: 50%; scrollbar-width: none; } }
     .fit-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
     .fit-head h2 { font: italic 800 26px/1 var(--cond); text-transform: uppercase; }
     #outfitDone { padding: 9px 20px; border-radius: 8px; font: 700 17px/1 var(--cond); background: var(--flag); color: var(--ink); }
@@ -770,6 +806,7 @@
     </div>
   </div>
 
+  <div id="fps" class="hidden" aria-hidden="true"><b id="fpsNum">–</b><small>frames a second</small><span id="fpsMore"></span></div>
   <div id="topRight" class="hud">
     <div id="wind" class="card" title="Wind">
       <div id="windDial">
@@ -781,6 +818,7 @@
       <div class="opt-group" id="optHoleGroup"><label for="optHole">Go to Hole</label><select id="optHole"></select></div>
       <button id="optSound" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path class="snd-on" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path class="snd-off" d="m16 9 6 6M22 9l-6 6"/></svg><span>Sound On</span></button>
       <button id="optSummary" role="menuitemcheckbox" aria-checked="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8.5h8M8 12.5h8M8 16.5h5"/></svg><span>Shot Summary: On</span></button>
+      <button id="optFps" role="menuitemcheckbox" aria-checked="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17a8.5 8.5 0 1 1 16 0M12 15l4-5"/></svg><span>Speed Meter: Off</span></button>
       <div class="opt-group"><label for="optTime">Time of Day</label><select id="optTime"></select></div>
       <div class="opt-group"><label for="optGraphics">Graphics</label><select id="optGraphics"></select></div>
       <div class="opt-group"><label for="optCam">Shot Camera</label><select id="optCam"></select></div>
@@ -856,6 +894,7 @@
   <div id="bottomLeft" class="hud">
     <div id="lieToast" class="card" aria-live="polite"><label>Lie</label><b id="lieToastName"></b><small id="lieToastCost"></small><small id="lieToastSlope"></small></div>
     <button id="tapBtn" class="card hidden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="18" rx="7" ry="2.5"/><circle cx="12" cy="10" r="3"/><path d="M12 13v3"/></svg><span>Tap In</span></button>
+    <button id="pracBtn" class="card hidden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 9.5A8 8 0 0 1 19 8M19.5 14.5A8 8 0 0 1 5 16"/><path d="M19.5 3.5V8H15M4.5 20.5V16H9"/></svg><span>Practice Swing</span></button>
     <button id="readBtn" class="card hidden" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Read Green</span></button>
     <button id="pinBtn" class="card hidden" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22V3"/><path d="M6 4h11l-3 3.5 3 3.5H6"/></svg><span>Pull Pin</span></button>
     <div id="spinCtl" class="card">
@@ -922,6 +961,7 @@
         </div>
       </div>
       <nav class="menu-list">
+        <p id="noChip" class="hidden"><b>This browser isn’t using your graphics chip,</b> so the game will be very slow. In the browser’s Settings, search “graphics acceleration”, turn it on and restart the browser.</p>
         <button id="resumeBtn" class="menu-item hidden"><span><b>Back to the Game</b></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         <button id="startBtn" class="menu-play"><span><b>Play the Demo</b><small>Three Holes · Par 12</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
         <div class="menu-row">
@@ -986,6 +1026,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=my7cm23d"></script>
+  <script type="module" src="src/main.js?v=my820v5w"></script>
 </body>
 </html>

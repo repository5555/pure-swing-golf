@@ -24,6 +24,40 @@ const CLOTH = {
   slacks: { repeat: 40, weave: 0.22, fuzz: 0.22, shine: 0.45, fleck: 0.1, tiles: 4 },
 };
 
+// the polo's stripes: how far apart (m), how much of that is stripe, and between which heights of the shirt they run
+export const STRIPES = {
+  Plain: [0, 0, 0, 0],
+  Pencil: [0.021, 0.2, 0.5, 1.497],
+  Classic: [0.05, 0.32, 0.5, 1.497],
+  Bold: [0.092, 0.5, 0.5, 1.48],
+  Chest: [0.05, 0.62, 1.225, 1.375],
+};
+/** Where each point of the shirt comes in the stripes: its height on the body, but on a sleeve how far down the arm. */
+function heights(mesh) {
+  const { position: P, skinIndex: I, skinWeight: W } = mesh.geometry.attributes;
+  const { bones, boneInverses } = mesh.skeleton;
+  const arms = ['Left', 'Right'].map((S) => {
+    const [up, fore] = ['Arm', 'ForeArm'].map((n) => {
+      const i = bones.findIndex((b) => b.name === 'mixamorig' + S + n);
+      return { i, at: new THREE.Vector3().setFromMatrixPosition(boneInverses[i].clone().invert()) };
+    });
+    return { of: new Set([up.i, fore.i]), at: up.at, dir: fore.at.clone().sub(up.at).normalize() };
+  });
+  const out = new Float32Array(P.count);
+  const p = new THREE.Vector3();
+  for (let k = 0; k < P.count; k++) {
+    p.fromBufferAttribute(P, k);
+    let v = p.y;
+    for (const a of arms) {
+      let w = 0;
+      for (let j = 0; j < 4; j++) if (a.of.has(I.getComponent(k, j))) w += W.getComponent(k, j);
+      if (w > 0) v += (a.at.y - 0.02 - p.clone().sub(a.at).dot(a.dir) - v) * Math.min(1, w * 1.6);
+    }
+    out[k] = v;
+  }
+  mesh.geometry.setAttribute('stripeAt', new THREE.BufferAttribute(out, 1));
+}
+
 let weaveMap = null;
 /** A small tile of knitted cloth: which way each bit of thread leans (r, g), and light and dark flecks (b). */
 function weave() {
@@ -205,6 +239,8 @@ function directions(geo) {
 export class Fabric {
   constructor(folds, meshes, bone) {
     this.uFold = { value: new THREE.Vector2() };
+    this.uStripe = { value: new THREE.Vector4() };
+    this.uStripeColor = { value: new THREE.Color() };
     this.uHang = { value: HANGS.map(() => new THREE.Vector3()) };
     this.hangs = HANGS.map((h, i) => ({ ...h, bone: bone(h.bone), out: this.uHang.value[i], x: new THREE.Vector3(), v: new THREE.Vector3(), p: new THREE.Vector3(), pv: new THREE.Vector3(), seen: false }));
     this.textures = [];
@@ -216,6 +252,12 @@ export class Fabric {
   /** The cloth has its final shape (his build has been settled): find which way its threads run. */
   fitted() {
     for (const mesh of this.meshes) directions(mesh.geometry);
+  }
+
+  /** Stripes round his shirt: a pattern from STRIPES, and a colour. */
+  stripe(name, color) {
+    this.uStripe.value.set(...(STRIPES[name] || STRIPES.Plain));
+    this.uStripeColor.value.set(color);
   }
 
   dress(mesh, folds) {
@@ -234,6 +276,12 @@ export class Fabric {
       this.textures.push(tex);
       uniforms.uCrease = { value: tex };
     }
+    const striped = mat.name === 'shirt';
+    if (striped) {
+      heights(mesh);
+      uniforms.uStripe = this.uStripe;
+      uniforms.uStripeColor = this.uStripeColor;
+    }
     const move = (sh) => {
       Object.assign(sh.uniforms, uniforms);
       if (!part) return;
@@ -250,6 +298,19 @@ export class Fabric {
     mat.onBeforeCompile = (sh) => {
       move(sh);
       lightShader(sh);
+      if (striped) {
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float stripeAt;\nvarying float vStripe;').replace('#include <begin_vertex>', 'vStripe = stripeAt;\n#include <begin_vertex>');
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vStripe;\nuniform vec4 uStripe;\nuniform vec3 uStripeColor;').replace('#include <map_fragment>', `
+          if ( uStripe.x > 0.0 ) {
+            // (smooth at the edges, and an even tint once they're too fine to see)
+            float soft = max( fwidth( vStripe ) / uStripe.x * 1.4, 0.004 );
+            float band = 1.0 - smoothstep( uStripe.y - soft, uStripe.y + soft, abs( fract( vStripe / uStripe.x ) - 0.5 ) * 2.0 );
+            band = mix( band, uStripe.y, smoothstep( 0.5, 1.4, soft ) );
+            band *= smoothstep( uStripe.z - 0.001, uStripe.z + 0.001, vStripe ) * ( 1.0 - smoothstep( uStripe.w - 0.001, uStripe.w + 0.001, vStripe ) );
+            diffuseColor.rgb = mix( diffuseColor.rgb, uStripeColor, band );
+          }
+          #include <map_fragment>`);
+      }
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
           uniform sampler2D uWeave;

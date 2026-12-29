@@ -1,32 +1,53 @@
-// Graphics quality. "Auto" (the default) starts at a level that suits the device and then follows the
-// real frame rate: down a level when frames keep coming too slowly, back up when there's plenty of room.
-// The player can also fix High, Medium or Low in the options.
+// Graphics quality. "Auto" (the default) starts at a level that suits the computer's graphics chip and then
+// follows the real frame rate: a little less sharp when frames come too slowly, then down a level; back up
+// when there's plenty of room. It remembers what worked, so the next visit starts there. The player can also
+// fix High, Medium or Low in the options.
 
 /**
  * What each level spends its frame time on:
- *  ratio / minRatio  pixels drawn per screen pixel (the most and least the frame-rate keeper may use)
- *  shadow            size of the sun's shadow picture round the golfer
- *  bloom             the soft glow round bright things
- *  refl              the water's mirror picture, as a share of the screen size
- *  grass             how many 3D grass blades round the ball (share of full)
- *  trees             yards within which trees are drawn in full 3D (further, as pictures)
+ *  ratio     pixels drawn per screen pixel, at most
+ *  least     the smallest share of that the frame-rate keeper may drop to while the camera moves
+ *  samples   edge smoothing
+ *  keep      keep the course behind the golfer while the camera's still (see stage.js); in how many
+ *            strips it's freshened, and how long (s) it rests between
+ *  shadow    size of the sun's shadow picture round the golfer
+ *  bloom     the soft glow round bright things
+ *  refl      the water's mirror picture, as a share of the screen size (0: none)
+ *  grass     how many 3D grass blades round the ball (share of full)
+ *  trees     yards within which trees are drawn in full 3D (further, as pictures)
  */
 export const LEVELS = {
-  high: { label: 'High', ratio: 1.75, minRatio: 1.3, shadow: 1024, bloom: true, refl: 0.5, grass: 1, trees: 45 },
-  medium: { label: 'Medium', ratio: 1.5, minRatio: 1.1, shadow: 1024, bloom: false, refl: 0.33, grass: 0.75, trees: 38 },
-  low: { label: 'Low', ratio: 1.1, minRatio: 0.8, shadow: 512, bloom: false, refl: 0.22, grass: 0.45, trees: 30 },
+  high: { label: 'High', ratio: 1.75, least: 0.7, samples: 4, keep: false, strips: 6, rest: 0, shadow: 1024, bloom: true, refl: 0.5, grass: 1, trees: 45 },
+  medium: { label: 'Medium', ratio: 1.5, least: 0.62, first: 0.9, samples: 4, keep: true, strips: 6, rest: 0, shadow: 1024, bloom: false, refl: 0.33, grass: 0.75, trees: 38 },
+  low: { label: 'Low', ratio: 1.1, least: 0.5, first: 0.8, samples: 4, keep: true, strips: 10, rest: 0.1, shadow: 1024, bloom: false, refl: 0.22, grass: 0.45, trees: 26 },
+  basic: { label: 'Basic', ratio: 1, least: 0.3, first: 0.5, samples: 0, keep: true, strips: 16, rest: 4, shadow: 512, bloom: false, refl: 0, grass: 0.2, trees: 14 },
 };
-export const ORDER = ['low', 'medium', 'high'];
+export const ORDER = ['basic', 'low', 'medium', 'high'];
 export const SETTINGS = { auto: 'Auto', high: 'High', medium: 'Medium', low: 'Low' };
 
+/** The graphics chip's name, tidied, and what kind it is: none (the processor's doing it all), basic, mobile or strong. */
+export function graphicsChip(gl) {
+  let raw = '';
+  try {
+    const x = gl.getExtension('WEBGL_debug_renderer_info');
+    raw = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
+  } catch {
+    /* the browser won't say */
+  }
+  const name = raw.replace(/^ANGLE \([^,]*,\s*/, '').replace(/\s*\(0x[^)]*\)/g, '').replace(/\s*(Direct3D|D3D|OpenGL|vs_|Vulkan).*$/i, '').replace(/\((R|TM)\)/gi, '').replace(/[,)]+$/, '').trim() || 'Unknown';
+  const kind = /swiftshader|basic render|llvmpipe|softpipe|software/i.test(raw) ? 'none' : /nvidia|geforce|quadro|rtx|gtx|radeon (rx|pro)|arc.{0,6}[ab]\d|apple m\d/i.test(raw) ? 'strong' : /intel|uhd|iris|radeon|vega/i.test(raw) ? 'basic' : /adreno|mali|powervr|apple/i.test(raw) ? 'mobile' : 'unknown';
+  return { name: kind === 'none' ? 'None (processor only)' : name, kind };
+}
+
 /** The level Auto starts at, from what the browser says about the device. */
-export function guessLevel() {
+export function guessLevel(chip = { kind: 'unknown' }) {
   const touch = !!window.matchMedia?.('(pointer: coarse)').matches;
-  const small = Math.min(screen.width, screen.height) < 820; // a phone rather than a tablet
   const mem = navigator.deviceMemory || 8; // GB (Chrome/Android only; others say nothing)
   const cores = navigator.hardwareConcurrency || 8;
-  if (mem <= 3 || cores <= 4) return 'low';
-  if (touch && small) return 'medium';
-  if (touch) return 'medium'; // tablets: start in the middle, Auto moves them up if they're quick
+  if (chip.kind === 'none') return 'basic';
+  if (mem <= 3 || cores <= 2) return 'low';
+  if (chip.kind === 'strong') return 'high';
+  if (chip.kind === 'basic') return cores <= 4 ? 'low' : 'medium';
+  if (touch || cores <= 4) return 'medium';
   return 'high';
 }
