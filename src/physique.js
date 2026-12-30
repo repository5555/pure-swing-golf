@@ -17,6 +17,15 @@ export const BUILDS = {
   Muscular: { lb: 205, out: 0.056, rise: 0.036, wide: [0.93, 0.87, 0.82, 0.83, 0.93, 1.1, 1.24, 1.29, 1.29, 1.24, 1.15], deep: [0.98, 0.94, 0.9, 0.9, 0.98, 1.11, 1.19, 1.18, 1.12, 1.1, 1.1], arm: [1.38, 1.22], leg: [1.0, 0.94, 0.89], belly: 0, jaw: 1.015 },
   Heavier: { lb: 230, out: 0.03, rise: 0.02, wide: [1.07, 1.08, 1.1, 1.11, 1.13, 1.15, 1.16, 1.16, 1.14, 1.16, 1.13], deep: [1.07, 1.07, 1.08, 1.12, 1.15, 1.13, 1.1, 1.07, 1.05, 1.12, 1.12], arm: [1.2, 1.1], leg: [1.1, 1.03, 0.97], belly: 0.07, jaw: 1.045 },
 };
+// …and Version 3's, against his own body, which is slight as it comes (and he's a little shorter)
+const BUILDS3 = {
+  Slim: { lb: 150, out: 0, rise: 0, wide: Array(11).fill(1), deep: Array(11).fill(1), arm: [1, 1], leg: [1, 1, 1], belly: 0, jaw: 1 },
+  Athletic: { lb: 170, out: 0.02, rise: 0.008, wide: [1.02, 1.02, 1.03, 1.05, 1.08, 1.11, 1.13, 1.13, 1.1, 1.06, 1.03], deep: [1.03, 1.03, 1.04, 1.05, 1.07, 1.09, 1.1, 1.08, 1.05, 1.04, 1.03], arm: [1.2, 1.12], leg: [1.06, 1.04, 1.03], belly: 0, jaw: 1 },
+  Muscular: { lb: 190, out: 0.042, rise: 0.016, wide: [1.04, 1.03, 1.05, 1.1, 1.17, 1.24, 1.28, 1.27, 1.22, 1.2, 1.12], deep: [1.06, 1.05, 1.06, 1.09, 1.15, 1.21, 1.23, 1.19, 1.12, 1.12, 1.1], arm: [1.45, 1.28], leg: [1.14, 1.1, 1.06], belly: 0, jaw: 1.015 },
+  Heavier: { lb: 215, out: 0.028, rise: 0.008, wide: [1.16, 1.2, 1.24, 1.26, 1.26, 1.24, 1.22, 1.19, 1.15, 1.16, 1.12], deep: [1.15, 1.18, 1.22, 1.26, 1.26, 1.22, 1.17, 1.12, 1.07, 1.12, 1.1], arm: [1.3, 1.15], leg: [1.18, 1.1, 1.06], belly: 0.05, jaw: 1.045 },
+};
+/** Whose body it is: his builds; tall: his height against Version 2's (what the heights here are for); tPose: modelled with his arms straight out. */
+export const BODIES = { real: { builds: BUILDS, tall: 1, tPose: false }, brian: { builds: BUILDS3, tall: 0.951, tPose: true } };
 export const USUAL = 'Athletic';
 
 /** Part of the way (k) from one build to another. */
@@ -37,7 +46,8 @@ const middle = (y) => 0.027 - 0.04 * smooth((y - 1.3) / 0.25);
 
 export class Physique {
   /** clips: the captured swings (they carry the bones' lengths as well, so the shoulders are moved in them too). */
-  constructor(scene, clips) {
+  constructor(scene, clips, body = BODIES.real) {
+    this.body = body;
     this.meshes = [];
     scene.traverse((o) => {
       if (!o.isSkinnedMesh) return;
@@ -77,8 +87,10 @@ export class Physique {
 
   shape(B, p, w, out) {
     // the trunk
-    const { x, y, z } = p;
-    out.set(x * along(B.wide, y), y, z);
+    const { x, z } = p;
+    const { tall, tPose } = this.body;
+    const y = p.y / tall;
+    out.set(x * along(B.wide, y), p.y, z);
     const mid = middle(y);
     out.z = mid + (z - mid) * along(B.deep, y);
     out.y += B.rise * smooth((Math.abs(x) - 0.05) / 0.11) * smooth((y - 1.33) / 0.1); // (the top of his shoulders and back)
@@ -98,8 +110,9 @@ export class Physique {
     this.sides.forEach((s, i) => {
       if (w.arm[i] > 0) {
         const q = _p.copy(p);
-        const down = smooth((s.up.y - y) / (s.up.y - s.fore.y)); // 0 at the shoulder, 1 at the elbow
-        const toHand = smooth((s.fore.y - y) / (s.fore.y - s.hand.y));
+        // 0 at the shoulder, 1 at the elbow; and on to the wrist
+        const down = smooth(tPose ? (Math.abs(x) - Math.abs(s.up.x)) / Math.abs(s.fore.x - s.up.x) : (s.up.y - y) / (s.up.y - s.fore.y));
+        const toHand = smooth(tPose ? (Math.abs(x) - Math.abs(s.fore.x)) / Math.abs(s.hand.x - s.fore.x) : (s.fore.y - y) / (s.fore.y - s.hand.y));
         // (a touch slimmer inside his sleeves, so his arm never shows through them when it's raised)
         const inside = w.skin ? 1 - 0.24 * (1 - smooth((down - 0.52) / 0.24)) : 1;
         if (toHand <= 0) Physique.girth(q, s.up, s.fore, (1 + (B.arm[0] - 1) * (1 - 0.3 * down)) * inside);
@@ -108,11 +121,11 @@ export class Physique {
       }
       if (w.leg[i] > 0) {
         const q = _p.copy(p);
-        const low = smooth((s.knee.y - y) / 0.2); // 0 at the knee, 1 at the calf
-        const high = smooth((y - s.knee.y) / 0.25);
-        let k = y > s.knee.y ? B.leg[1] + (B.leg[0] - B.leg[1]) * high : B.leg[1] + (B.leg[2] - B.leg[1]) * low;
-        k += (1 - k) * (1 - smooth((y - 0.1) / 0.13)) * 0.75; // the cuffs keep nearly their width, to clear his shoes
-        Physique.girth(q, y > s.knee.y ? s.hip : s.knee, y > s.knee.y ? s.knee : s.foot, k);
+        const low = smooth((s.knee.y - p.y) / 0.2); // 0 at the knee, 1 at the calf
+        const high = smooth((p.y - s.knee.y) / 0.25);
+        let k = p.y > s.knee.y ? B.leg[1] + (B.leg[0] - B.leg[1]) * high : B.leg[1] + (B.leg[2] - B.leg[1]) * low;
+        k += (1 - k) * (1 - smooth((p.y - 0.1) / 0.13)) * 0.75; // the cuffs keep nearly their width, to clear his shoes
+        Physique.girth(q, p.y > s.knee.y ? s.hip : s.knee, p.y > s.knee.y ? s.knee : s.foot, k);
         out.addScaledVector(q, w.leg[i]);
       }
     });

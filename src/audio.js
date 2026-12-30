@@ -530,6 +530,16 @@ export function tree() {
   }
 }
 
+/** Off bare rock: a hard, high crack with a little of the cliff behind it. */
+export function rock(speed = 10) {
+  if (!ac) return;
+  const t = ac.currentTime;
+  const a = clamp(speed / 18, 0.1, 1);
+  mode(t, 1900 * rnd(0.92, 1.08), 0.35 * a, 0.018, { fEnd: 1500, wet: 0.3 });
+  mode(t, 820, 0.25 * a, 0.03, { fEnd: 600, wet: 0.3 });
+  noise(t, { type: 'bandpass', f: 3400, q: 0.8, peak: 0.22 * a, decay: 0.02, wet: 0.3 });
+}
+
 /** Into the water: a deep plop, then spray and droplets. */
 export function splash() {
   if (!ac) return;

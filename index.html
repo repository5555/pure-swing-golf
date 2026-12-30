@@ -20,50 +20,54 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./src/acts.js": "./src/acts.js?v=my9iy296",
-        "./src/audio.js": "./src/audio.js?v=my9iy296",
-        "./src/ballart.js": "./src/ballart.js?v=my9iy296",
-        "./src/bests.js": "./src/bests.js?v=my9iy296",
-        "./src/cloth.js": "./src/cloth.js?v=my9iy296",
-        "./src/clubart.js": "./src/clubart.js?v=my9iy296",
-        "./src/course.js": "./src/course.js?v=my9iy296",
-        "./src/effects.js": "./src/effects.js?v=my9iy296",
-        "./src/eztree.js": "./src/eztree.js?v=my9iy296",
-        "./src/fabric.js": "./src/fabric.js?v=my9iy296",
-        "./src/figure.js": "./src/figure.js?v=my9iy296",
-        "./src/golfer.js": "./src/golfer.js?v=my9iy296",
-        "./src/grass.js": "./src/grass.js?v=my9iy296",
-        "./src/hud.js": "./src/hud.js?v=my9iy296",
-        "./src/main.js": "./src/main.js?v=my9iy296",
-        "./src/moves.js": "./src/moves.js?v=my9iy296",
-        "./src/physics.js": "./src/physics.js?v=my9iy296",
-        "./src/physique.js": "./src/physique.js?v=my9iy296",
-        "./src/quality.js": "./src/quality.js?v=my9iy296",
-        "./src/render.js": "./src/render.js?v=my9iy296",
-        "./src/scenes.js": "./src/scenes.js?v=my9iy296",
-        "./src/shot.js": "./src/shot.js?v=my9iy296",
-        "./src/skies.js": "./src/skies.js?v=my9iy296",
-        "./src/stage.js": "./src/stage.js?v=my9iy296",
-        "./src/swing.js": "./src/swing.js?v=my9iy296",
-        "./src/teebits.js": "./src/teebits.js?v=my9iy296",
-        "./src/terrain.js": "./src/terrain.js?v=my9iy296",
-        "./src/tour.js": "./src/tour.js?v=my9iy296",
-        "./src/trees.js": "./src/trees.js?v=my9iy296",
-        "./src/tutorial.js": "./src/tutorial.js?v=my9iy296",
-        "./src/util.js": "./src/util.js?v=my9iy296",
-        "./src/view3d.js": "./src/view3d.js?v=my9iy296",
-        "./src/world.js": "./src/world.js?v=my9iy296"
+        "./src/acts.js": "./src/acts.js?v=my9qe4kb",
+        "./src/audio.js": "./src/audio.js?v=my9qe4kb",
+        "./src/ballart.js": "./src/ballart.js?v=my9qe4kb",
+        "./src/bests.js": "./src/bests.js?v=my9qe4kb",
+        "./src/cloth.js": "./src/cloth.js?v=my9qe4kb",
+        "./src/clubart.js": "./src/clubart.js?v=my9qe4kb",
+        "./src/course.js": "./src/course.js?v=my9qe4kb",
+        "./src/effects.js": "./src/effects.js?v=my9qe4kb",
+        "./src/eztree.js": "./src/eztree.js?v=my9qe4kb",
+        "./src/fabric.js": "./src/fabric.js?v=my9qe4kb",
+        "./src/figure.js": "./src/figure.js?v=my9qe4kb",
+        "./src/golfer.js": "./src/golfer.js?v=my9qe4kb",
+        "./src/grass.js": "./src/grass.js?v=my9qe4kb",
+        "./src/hair.js": "./src/hair.js?v=my9qe4kb",
+        "./src/hud.js": "./src/hud.js?v=my9qe4kb",
+        "./src/main.js": "./src/main.js?v=my9qe4kb",
+        "./src/moves.js": "./src/moves.js?v=my9qe4kb",
+        "./src/physics.js": "./src/physics.js?v=my9qe4kb",
+        "./src/physique.js": "./src/physique.js?v=my9qe4kb",
+        "./src/quality.js": "./src/quality.js?v=my9qe4kb",
+        "./src/render.js": "./src/render.js?v=my9qe4kb",
+        "./src/scenes.js": "./src/scenes.js?v=my9qe4kb",
+        "./src/shot.js": "./src/shot.js?v=my9qe4kb",
+        "./src/show.js": "./src/show.js?v=my9qe4kb",
+        "./src/skies.js": "./src/skies.js?v=my9qe4kb",
+        "./src/stage.js": "./src/stage.js?v=my9qe4kb",
+        "./src/swing.js": "./src/swing.js?v=my9qe4kb",
+        "./src/teebits.js": "./src/teebits.js?v=my9qe4kb",
+        "./src/terrain.js": "./src/terrain.js?v=my9qe4kb",
+        "./src/tour.js": "./src/tour.js?v=my9qe4kb",
+        "./src/trees.js": "./src/trees.js?v=my9qe4kb",
+        "./src/tutorial.js": "./src/tutorial.js?v=my9qe4kb",
+        "./src/util.js": "./src/util.js?v=my9qe4kb",
+        "./src/view3d.js": "./src/view3d.js?v=my9qe4kb",
+        "./src/world.js": "./src/world.js?v=my9qe4kb"
       }
     }
   </script>
   <script>
     // his files, asked for before anything else: he's what you look at
     (() => {
-      let kind = '';
-      try { kind = localStorage.getItem('pureSwing.golfer') === 'real' ? '_real' : ''; } catch {}
+      let kind = '_brian';
+      try { kind = { stick: null, classic: '', real: '_real', brian: '_brian' }[localStorage.getItem('pureSwing.who') || 'brian']; } catch {}
       const v = (document.querySelector('script[type=importmap]').textContent.match(/\?v=(\w+)/) || [])[1];
       window.__early = {};
-      for (const f of [`golfer${kind}.glb`, `golfer${kind}_putt.glb`]) {
+      if (kind === null) return; // (the first one has no files)
+      kind ??= '_brian';
+      for (const f of [`golfer${kind}.glb`, `golfer${kind}_putt.glb`, ...(kind ? [`golfer${kind}_head.glb`] : [])]) {
         window.__early[f] = fetch(`models/${f}${v ? `?v=${v}` : ''}`).then((r) => (r.ok ? r.arrayBuffer() : null));
         window.__early[f].catch(() => {});
       }
@@ -594,15 +598,16 @@
     #soundToggle.muted { color: rgba(244,241,234,0.5); }
     .menu-main {
       position: absolute; left: calc(24px + var(--safe-l)); right: calc(24px + var(--safe-r)); bottom: calc(20px + var(--safe-b));
-      max-width: 420px; max-height: calc(100% - 70px - var(--safe-t)); overflow-y: auto;
+      max-width: 420px; max-height: calc(100% - 70px - var(--safe-t)); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(244,241,234,0.3) transparent;
+      box-sizing: content-box; padding-right: 16px; margin-right: -16px; /* (room for a scroll bar, if it ever needs one, clear of the words) */
     }
+    #showDark { position: fixed; inset: 0; background: #060b08; opacity: 0; pointer-events: none; transition: opacity 0.6s; }
+    #showDark.on { opacity: 1; }
     .wordmark { font-family: var(--cond); font-weight: 800; font-style: italic; text-transform: uppercase; line-height: 0.8; font-size: clamp(44px, min(19vw, 10vh), 112px); font-size: clamp(44px, min(19vw, 10dvh), 112px); letter-spacing: -0.015em; color: var(--cream); text-shadow: 0 2px 24px rgba(0,0,0,0.35); }
     .wordmark span { display: block; }
     .wordmark span + span { color: transparent; -webkit-text-stroke: 2px var(--cream); }
     .wordmark em { display: flex; align-items: center; gap: 12px; font-style: italic; font-weight: 700; font-size: 0.24em; letter-spacing: 0.55em; color: var(--flag); margin-top: 0.45em; }
     .wordmark em::before { content: ''; width: 1.6em; height: 3px; background: var(--flag); }
-    .tagline { font: 500 16px/1.3 var(--cond); color: rgba(244,241,234,0.78); margin-top: 14px; letter-spacing: 0.05em; }
-    .tagline b { color: var(--cream); font-weight: 700; }
     .menu-list { margin-top: 10px; display: flex; flex-direction: column; }
     .menu-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
     .menu-row .menu-item { border: 1px solid rgba(244,241,234,0.22); border-radius: 3px; padding: 10px 8px 9px 11px; background: rgba(5,12,9,0.35); }
@@ -630,19 +635,7 @@
     .menu-play:hover { background: #ffd145; }
     /* the coastal nine: there, but quieter than the demo */
     .menu-row .menu-item.menu-wip { border-style: dashed; background: none; opacity: 0.82; }
-    .menu-item.menu-wide { margin-top: 8px; width: 100%; border: 1px dashed rgba(244,241,234,0.22); border-radius: 3px; padding: 10px 12px 9px 11px; background: none; opacity: 0.82; }
-    .menu-item.menu-wide:hover { padding-left: 11px; background: rgba(244,241,234,0.08); }
-    .menu-item.menu-wide b { font-size: 17px; }
-    .menu-item.menu-wide small { font-size: 12.5px; }
-    .menu-item.menu-wide i { font-style: normal; }
-    .wip-switch { flex: none; position: relative; width: 38px; height: 22px; border-radius: 11px; background: rgba(244,241,234,0.22); transition: background 0.2s; }
-    .wip-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #f4f1ea; transition: transform 0.2s; }
-    .menu-wide[aria-checked="true"] { opacity: 1; }
-    .menu-wide[aria-checked="true"] .wip-switch { background: #5fae6b; }
-    .menu-wide[aria-checked="true"] .wip-switch::after { transform: translateX(16px); }
-    #outfitBtn.hidden { display: none; }
-    .real-row .menu-wide { margin-top: 0; }
-    .real-row:has(#outfitBtn.hidden) .menu-wide { grid-column: 1 / -1; }
+    .menu-row.one { grid-template-columns: 1fr; }
     /* his outfit: a panel under him (beside him on a wide screen), so each colour shows as it's picked */
     body.dressing #title { visibility: hidden; }
     #outfit {
@@ -652,9 +645,18 @@
     }
     #outfit.hidden { display: none; }
     @media (max-width: 699px) and (orientation: portrait) { #outfit { max-height: 50%; scrollbar-width: none; } }
-    .fit-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+    #outfit { padding-top: 0; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.3) transparent; }
+    .fit-head { display: flex; justify-content: space-between; align-items: center; margin: 0 -16px 4px; padding: 14px 16px 6px; position: sticky; top: 0; z-index: 1; background: rgb(12,22,17); }
     .fit-head h2 { font: italic 800 26px/1 var(--cond); text-transform: uppercase; }
     #outfitDone { padding: 9px 20px; border-radius: 8px; font: 700 17px/1 var(--cond); background: var(--flag); color: var(--ink); }
+    #whoPick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0 6px; }
+    #whoPick button { padding: 8px 4px 9px; border-radius: 8px; text-align: center; color: inherit; background: rgba(255,255,255,0.08); }
+    #whoPick b { display: block; font: 700 17px/1.1 var(--cond); }
+    #whoPick small { font-size: 12px; color: var(--muted); }
+    #whoPick button[aria-checked="true"] { background: var(--flag); color: var(--ink); }
+    #whoPick button[aria-checked="true"] small { color: inherit; opacity: 0.75; }
+    #whoPick.busy button[aria-checked="true"] { opacity: 0.6; }
+    .fit-note { padding: 8px 0 6px; font-size: 13px; color: var(--muted); }
     .fit-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid rgba(255,255,255,0.08); }
     .fit-row:first-child { border-top: 0; }
     .fit-row b { display: block; font: 700 17px/1.1 var(--cond); }
@@ -667,10 +669,11 @@
     .fit-row button::before { content: ''; width: 26px; height: 26px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.28); }
     .fit-row button[aria-checked="true"]::before { box-shadow: 0 0 0 2px #101b16, 0 0 0 4px var(--flag); }
     @media (min-width: 760px) {
-      #outfit { left: calc(56px + var(--safe-l)); right: auto; width: 400px; bottom: 48px; }
+      #outfit { left: calc(56px + var(--safe-l)); right: auto; width: 412px; bottom: 28px; max-height: calc(100% - 56px); }
     }
     @media (max-height: 520px) {
       #outfit { bottom: calc(10px + var(--safe-b)); max-height: calc(100% - 20px); padding: 9px 14px 5px; scrollbar-width: none; }
+      .fit-head { padding: 9px 16px 5px; }
       .fit-head h2 { font-size: 22px; }
       #outfitDone { padding: 7px 18px; }
       .fit-row { padding: 2px 0; }
@@ -725,6 +728,23 @@
       .menu-main { left: calc(56px + var(--safe-l)); bottom: 48px; }
       .menu-top { left: calc(56px + var(--safe-l)); top: 30px; right: 26px; }
     }
+    /* everything on the page at once, whatever the screen */
+    @media (max-height: 860px) {
+      .menu-row .menu-item small { display: none; }
+      .menu-row .menu-item { padding: 10px 8px 9px 11px; }
+      .menu-row.one .menu-item small { display: block; }
+      .menu-play { padding: 10px 16px 10px 18px; }
+      #resumeBtn { padding: 8px 2px; }
+      .level { margin-top: 10px; }
+    }
+    @media (max-height: 860px) and (min-width: 760px) { .menu-main { bottom: 28px; } .menu-top { top: 18px; } }
+    @media (max-height: 700px) { .menu-row.one .menu-item small { display: none; } .menu-row { gap: 6px; margin-top: 6px; } }
+    /* a phone on its side: the name beside the buttons' top, and all of it in two columns */
+    @media (max-height: 460px) and (min-width: 600px) {
+      .menu-main { bottom: 14px; max-width: 460px; max-height: calc(100% - 20px); }
+      .menu-main .wordmark { font-size: 34px; display: flex; align-items: baseline; gap: 8px; }
+      .menu-main .wordmark em { margin: 0; font-size: 15px; letter-spacing: 0.3em; }
+    }
     @media (max-height: 620px) {
       .menu-item small { display: none; }
       .menu-row .menu-item { padding: 9px 8px 8px 11px; }
@@ -732,7 +752,6 @@
       .menu-play b { font-size: 22px; }
       #resumeBtn { padding: 5px 2px; margin-bottom: 4px; }
       .menu-list { margin-top: 8px; }
-      .tagline { display: none; }
       .level { margin-top: 8px; }
       .level-head { display: none; }
       #levelPick { margin-top: 0; }
@@ -810,6 +829,7 @@
 <body>
   <canvas id="world"></canvas>
   <canvas id="view3d"></canvas>
+  <div id="showDark"></div>
 
   <div id="holeCard" class="hud card">
     <div class="hole-num"><small id="holeEyebrow">Hole</small><b id="holeNum">1</b></div>
@@ -972,7 +992,6 @@
     </div>
     <div class="menu-main">
       <h1 class="wordmark"><span>Pure</span><span>Swing</span><em>Golf</em></h1>
-      <p class="tagline"><b>Touch.</b> <b>Pull Down.</b> <b>Swing Up.</b> That’s the whole swing.</p>
       <div class="level">
         <div class="level-head"><span>Difficulty</span><span id="levelNote"></span></div>
         <div id="levelPick" role="radiogroup" aria-label="Difficulty">
@@ -985,6 +1004,9 @@
         <p id="noChip" class="hidden"><b>This browser isn’t using your graphics chip,</b> so the game will be very slow. In the browser’s Settings, search “graphics acceleration”, turn it on and restart the browser.</p>
         <button id="resumeBtn" class="menu-item hidden"><span><b>Back to the Game</b></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         <button id="startBtn" class="menu-play"><span><b>Play the Demo</b><small>Three Holes · Par 12</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
+        <div class="menu-row one">
+          <button id="golferBtn" class="menu-item"><span><b>Choose Your Golfer</b><small id="golferNow"></small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
+        </div>
         <div class="menu-row">
           <button id="rangeBtn" class="menu-item"><span><b>Driving Range</b><small>Practice Any Club</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
           <button id="tutorialBtn" class="menu-item"><span><b>Tutorial</b><small>Learn the Swing</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
@@ -992,10 +1014,6 @@
         <div class="menu-row">
           <button id="bestsBtn" class="menu-item"><span><b>Your Bests</b><small>Scores &amp; Records</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
           <button id="coastBtn" class="menu-item menu-wip"><span><b>Coastal Nine</b><small>Work in Progress</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
-        </div>
-        <div class="menu-row real-row">
-        <button id="realBtn" class="menu-item menu-wip menu-wide" role="switch" aria-checked="false"><span><b>Realistic Golfer</b><small>In Progress · <i id="realState">Off</i></small></span><span class="wip-switch" aria-hidden="true"></span></button>
-        <button id="outfitBtn" class="menu-item menu-wip hidden"><span><b>His Look</b><small>Build and Outfit</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         </div>
       </nav>
     </div>
@@ -1023,8 +1041,9 @@
     </div>
   </div>
 
-  <div id="outfit" class="hidden" role="dialog" aria-label="His look">
-    <div class="fit-head"><h2>His Look</h2><button id="outfitDone">Done</button></div>
+  <div id="outfit" class="hidden" role="dialog" aria-label="Choose your golfer">
+    <div class="fit-head"><h2>Your Golfer</h2><button id="outfitDone">Done</button></div>
+    <div id="whoPick" role="radiogroup" aria-label="Golfer"></div>
     <div id="outfitRows"></div>
   </div>
 
@@ -1047,6 +1066,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=my9iy296"></script>
+  <script type="module" src="src/main.js?v=my9qe4kb"></script>
 </body>
 </html>

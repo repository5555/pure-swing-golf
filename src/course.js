@@ -149,9 +149,11 @@ const NINE = [
     par: 3,
     seed: 73,
     line: [[458, 1746], [366, 1596]],
-    fairways: [{ s: [128, 156], widths: [9, 13] }],
+    fairways: [{ s: [144, 163], o: 33, widths: [8, 8] }],
     green: { rx: 15, ry: 12, rot: -0.2, slope: { x: 0.22, y: -0.18 } },
-    bunkers: [[160, -15, 6, 3.6, 0.7], [186, 7, 6.5, 3.2, 0.1], [170, 16, 5, 3.4, -0.5]],
+    bunkers: [[164, 18.5, 5.5, 3.3, -0.5], [196, -7, 5.5, 3, -0.1]],
+    // the green sits on a shelf cut into the hill: rough round it, then a ridge of bare rock at its back
+    shelf: { room: 8, rock: 2.6 },
     clear: 34,
     teeHeight: 2.5,
   },
@@ -258,7 +260,7 @@ function localize(def) {
     const widths = [];
     for (let i = 0; i < n; i++) {
       const sv = a + ((b - a) * i) / (n - 1);
-      pts.push(at(sv));
+      pts.push(at(sv, fw.o || 0));
       const k = (i / (n - 1)) * (fw.widths.length - 1);
       const j = Math.min(fw.widths.length - 2, Math.floor(k));
       widths.push(fw.widths[j] + (fw.widths[j + 1] - fw.widths[j]) * (k - j));
@@ -296,6 +298,7 @@ function localize(def) {
     fairways: fairways.map((fw) => ({ line: fw.line.map(sh), widths: fw.widths })),
     green: { cx: sh([gx, gy])[0], cy: sh([gx, gy])[1], rx: g.rx, ry: g.ry, rot: g.rot, seed: def.seed },
     slope: g.slope,
+    shelf: def.shelf,
     bunkers: bunkers.map((b) => ({ ...b, cx: sh([b.cx, b.cy])[0], cy: sh([b.cx, b.cy])[1] })),
     water: [],
   };

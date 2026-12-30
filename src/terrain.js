@@ -314,6 +314,38 @@ export function buildTerrain(hole) {
   const tBase = clear(tn.roll * 0.25 + settle(tn.broad, t.x, t.y) + 0.4 + lift, t.x, t.y, lift);
 
   const field = new Float32Array(W * H);
+  /**
+   * A green cut into a hillside: level with it all round for a few yards of rough, then up. Behind it (away from the
+   * tee) that's a ridge of rock, too steep to roll up; towards the tee, an easy bank. Only ever cuts ground away.
+   */
+  const carveShelf = () => {
+    const { room, rock } = hole.shelf;
+    const FAR = 40;
+    // how far outside the green each spot is (yd)
+    const out = new Float32Array(W * H).fill(FAR);
+    const on = mask((c) => c.fill(hole.greenPath), 0);
+    for (let k = 0; k < out.length; k++) if (on[k] > 0.5) out[k] = 0;
+    const D = Math.SQRT2;
+    const step = (k, q, d) => out[q] + d < out[k] && (out[k] = out[q] + d);
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) for (const [o, d] of [[-1, 1], [-W, 1], [-W - 1, D], [-W + 1, D]]) step(y * W + x, y * W + x + o, d);
+    for (let y = H - 2; y > 0; y--) for (let x = W - 2; x > 0; x--) for (const [o, d] of [[1, 1], [W, 1], [W + 1, D], [W - 1, D]]) step(y * W + x, y * W + x + o, d);
+    const l = Math.hypot(g.cx - hole.tee.x, g.cy - hole.tee.y) || 1;
+    const [fx, fy] = [(g.cx - hole.tee.x) / l, (g.cy - hole.tee.y) / l];
+    for (let k = 0; k < out.length; k++) {
+      const d = out[k];
+      if (d >= FAR) continue;
+      const x = x0 + (k % W);
+      const y = y0 + Math.floor(k / W);
+      const r = Math.hypot(x - g.cx, y - g.cy) || 1;
+      const back = smooth(0.05, 0.42, ((x - g.cx) * fx + (y - g.cy) * fy) / r); // 1 behind the green, 0 in front of it
+      const foot = room + (fbm(x / 7, y / 7, s + 131) - 0.5) * 5 * back;
+      const past = Math.max(0, d - foot);
+      const wall = past * rock * (0.75 + 0.5 * fbm(x / 3.5, y / 3.5, s + 137));
+      const bank = Math.max(0, d - 3) * 0.3;
+      const cap = greenZ(x, y) + Math.min(d, foot) * 0.03 + bank + (wall - bank) * back;
+      if (field[k] > cap) field[k] = cap;
+    }
+  };
   const pondHold = new Float32Array(W * H);
   const cliffs = new Float32Array(W * H); // the property's cliffs and sea: left just as they are
   for (let j = 0; j < H; j++) {
@@ -421,6 +453,7 @@ export function buildTerrain(hole) {
       }
     }
   }
+  if (hole.shelf) carveShelf();
   // Bunkers face the shot: each tilts up towards the green (a fairway bunker: away from the tee), so from
   // the fairway you see a face of sand rising to a raised turf lip, and the near side is low and open.
   const face = new Float32Array(field.length).fill(-2);

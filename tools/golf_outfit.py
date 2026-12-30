@@ -824,7 +824,7 @@ def cap_line(f):
     return table([(0, 0.030), (0.25, 0.026), (0.5, 0.012), (0.75, -0.010), (1, -0.024)], f)[0]
 
 
-def cap(head, brow_z, centre):
+def cap(head, brow_z, centre, badge=0.080):
     """A six-panel golf cap fitted over the skull, with a curved bill. Returns (cap, emblem)."""
     T = tree(head)
     na, nb = 72, 16
@@ -919,7 +919,7 @@ def cap(head, brow_z, centre):
     o = make('Cap', vs, fs)
     # a small original emblem on the front: a flag on its pin
     CT = tree(o)
-    z = brow_z + 0.080
+    z = brow_z + badge
     pts2 = {'pin': [(-0.0085, -0.014), (-0.0062, -0.014), (-0.0062, 0.017), (-0.0085, 0.017)],
             'flag': [(-0.0062, 0.017), (0.0125, 0.0105), (-0.0062, 0.0035)]}
     ev, ef = [], []

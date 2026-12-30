@@ -1577,6 +1577,7 @@ export class ShotView {
   /** Choosing his clothes (from the title screen): the camera comes round to the front. */
   set dressing(v) {
     this._dressing = !!v;
+    this.closeUp = false; // (his hat, hair or face: closer in)
     this.applyOffset();
   }
 
@@ -1585,8 +1586,8 @@ export class ShotView {
     const h = window.innerHeight;
     // On narrow screens the swing pad covers the right side: centre the picture in the space left of it.
     const pad = document.getElementById('pad');
-    if (this.onGolfer && this.fixed.live) this.camera.clearViewOffset();
-    else if (this.onGolfer) {
+    if (this.onGolfer && this.fixed.live && !this._title) this.camera.clearViewOffset();
+    else if (this.onGolfer && !this._title) {
       // clear of the result card: to the left of it, or above it on an upright phone
       if (h > w) this.camera.setViewOffset(w, h, 0, h * 0.19, w, h);
       else this.camera.setViewOffset(w, h, w * 0.17, 0, w, h);
@@ -2144,9 +2145,12 @@ export class ShotView {
     const D = 18;
     const wall = 5.5;
     const ground = Math.min(H(x, z), H(x - L / 2, z), H(x + L / 2, z), H(x, z - D / 2), H(x, z + D / 2));
-    const stone = new THREE.MeshLambertMaterial({ color: 0x6f6b63 });
-    const timber = new THREE.MeshLambertMaterial({ color: 0x5b4434 });
-    const roofM = new THREE.MeshLambertMaterial({ color: 0x3a3f42 });
+    // (a glow of its own colour: the side away from the sun was all but black)
+    const lit = (color, k) => new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: k });
+    const stone = lit(0x8a857b, 0.3);
+    const timber = lit(0x8a6a50, 0.34);
+    const trim = lit(0xe8e2d6, 0.4);
+    const roofM = lit(0x4d5458, 0.3);
     const glass = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
     const add = (geo, mat, px, py, pz) => {
       const mm = new THREE.Mesh(geo, mat);
@@ -2178,6 +2182,15 @@ export class ShotView {
         if (Math.abs(-L / 2 + 3 + k * 5.2 + 6) < 8) continue;
         add(new THREE.PlaneGeometry(2.6, 2.2), glass, -L / 2 + 3 + k * 5.2, 3.6, sd * (D / 2 + 0.05)).rotation.y = sd > 0 ? 0 : Math.PI;
       }
+    }
+    // …and the wing's two ends: tall windows under the gable, framed in white
+    for (const sd of [-1, 1]) {
+      const z1 = sd * ((D + 10) / 2 + 0.06);
+      for (const [px, py, w2, h2, m] of [[-6, 4.6, 9.4, 5.4, trim], [-8.9, 4.6, 2.5, 4.8, glass], [-6, 4.6, 2.5, 4.8, glass], [-3.1, 4.6, 2.5, 4.8, glass]])
+        add(new THREE.PlaneGeometry(w2, h2), m, px, py, z1 + (m === glass ? sd * 0.05 : 0)).rotation.y = sd > 0 ? 0 : Math.PI;
+      // (the end of its roof, boarded)
+      const end = new THREE.Shape([new THREE.Vector2(-7.6, 0), new THREE.Vector2(0, 6), new THREE.Vector2(7.6, 0)]);
+      add(new THREE.ShapeGeometry(end), timber, -6, 1 + wall + 2.05, sd * ((D + 13) / 2 + 0.05)).rotation.y = sd > 0 ? 0 : Math.PI;
     }
     // a chimney of stone
     add(new THREE.BoxGeometry(2.4, 6, 2.4), stone, 14, 1 + wall + 3.5, -3);
@@ -3278,18 +3291,20 @@ export class ShotView {
     const aim = this.shotAim;
     if (this.flyby || aim == null || !go.shown) return false;
     const was = go.mood;
-    if (!go.react(scene.act, t)) {
+    if (!scene.act) go.mood = null;
+    else if (!go.react(scene.act, t)) {
       go.mood = was;
       return false;
     }
-    const { A } = go.mood;
+    const A = go.mood?.A || {};
     if (A.cup) {
       // (at the hole: where that is, as he stands)
       const { x, y } = this.hole.pin;
       go.mood.cup = new THREE.Vector3(x, 0, y).sub(at).setY(0).applyAxisAngle(UP, -go.root.rotation.y).divideScalar(1.0936).setY(go.ballPos.y);
+      go.mood.hole = this.hAt(x, y); // (his fingers go right down inside it)
     }
     let roams = 0; // (how far he moves about, yards)
-    if (A.mid != null || (!live && !A.pre && !A.finish)) {
+    if (A.mid != null || (!live && A.rec && !A.pre && !A.finish)) {
       // (where he'll be, if that's not where he hits it from: a set time, or the middle of all of it unless he's off for a walk)
       const p = go.walked(A.mid || 0, new THREE.Vector3());
       if (A.mid == null) {
@@ -3313,8 +3328,26 @@ export class ShotView {
     let spot = null;
     for (const name of [...scene.views, 'quarter', 'front', 'back']) {
       view = VIEWS[name];
+      if (view.hole) {
+        // from just the other side of the hole: only if it's a sensible way off, and as close in as fills the picture with him
+        const pin = new THREE.Vector3(this.hole.pin.x, 0, this.hole.pin.y);
+        const to = pin.clone().sub(at).setY(0);
+        const far = to.length();
+        if (far < 3.5 || far > 17) continue;
+        to.divideScalar(far);
+        const across = new THREE.Vector3(-to.z, 0, to.x);
+        const p = pin.addScaledVector(to, 1.8).addScaledVector(across, to.dot(D) > 0 ? -0.75 : 0.75);
+        view = { ...view, d: far + 1.8, fov: Math.min(50, Math.max(15, (360 / Math.PI) * Math.atan((this.portrait ? 2.45 : 2.1) / (far + 1.8)))) };
+        p.y = this.hAt(p.x, p.z) + view.h;
+        // (nothing in the way: no rise in the green, no tree)
+        let clear = !this.treeBlocked(p.x, p.z, at.x, at.z, 0.7);
+        for (let k = 0.05; k < 0.95 && clear; k += 0.05) clear = this.hAt(p.x + (at.x - p.x) * k, p.z + (at.z - p.z) * k) + 0.1 < p.y + (at.y + 0.2 - p.y) * k;
+        if (!clear) continue;
+        spot = p;
+        break;
+      }
       // (an upright phone's picture is narrow: stand further off)
-      const d = view.d * (this.portrait ? 1.3 : 1) * (bends || (A.cup && this.portrait) ? 1.2 : 1) + roams * (this.portrait ? 1.1 : 0.3);
+      const d = view.d * (this.portrait ? 1.3 * (this._title ? this._tight || 1 : 1) : 1) * (bends || (A.cup && this.portrait) ? 1.2 : 1) + roams * (this.portrait ? 1.1 : this._title ? 1 : 0.3);
       const a = (view.th * Math.PI) / 180;
       const p = at.clone().addScaledVector(F, -d * Math.cos(a)).addScaledVector(D, d * Math.sin(a));
       if (this.treeBlocked(p.x, p.z, at.x, at.z, 0.7)) continue;
@@ -3332,6 +3365,22 @@ export class ShotView {
       spot = p;
       break;
     }
+    if (!spot && !A.pre) {
+      // (trees or hills in the way of all of those: anywhere round him that'll do, close in if need be. He's never skipped)
+      let best = -1e9;
+      const d0 = this.portrait ? 6.2 : 4.6;
+      for (const d of [d0, d0 * 0.72])
+        for (let k = 0; k < 16; k++) {
+          const a = 0.35 + k * 0.39;
+          const p = at.clone().addScaledVector(F, -d * Math.cos(a)).addScaledVector(D, d * Math.sin(a));
+          const g = this.hAt(p.x, p.z);
+          p.y = Math.max(g + 0.4, at.y + 1.3);
+          let rise = 0;
+          for (let u = 0.15; u < 0.9; u += 0.15) rise = Math.max(rise, this.hAt(p.x + (at.x - p.x) * u, p.z + (at.z - p.z) * u) - (p.y + (at.y + 0.3 - p.y) * u));
+          const good = -(this.treeBlocked(p.x, p.z, at.x, at.z, 0.15) ? 6 : 0) - rise * 4 - Math.max(0, g - at.y - 1) - k * 0.02 - (d < d0 ? 0.5 : 0);
+          if (good > best) [best, spot, view] = [good, p, { ...VIEWS.quarter, d, fov: this.portrait ? 40 : 38 }];
+        }
+    }
     if (!spot) {
       go.mood = was;
       return false;
@@ -3342,7 +3391,7 @@ export class ShotView {
     if (bends) this.fixed.pivot.addScaledVector(D, this.portrait ? 0.42 : live ? 0.2 : 0).y -= 0.12;
     // (upright phones have no room to spare to the side)
     // (and the recorded moves take him further about: well clear of the result card, then)
-    const aside = this.portrait ? 0 : A.pre ? 0 : live ? view.aside : A.cup ? 0.9 : 1.15;
+    const aside = this.portrait || this._title ? 0 : A.pre ? (view.hole || view === VIEWS.line ? view.aside : 0) : live ? view.aside : A.cup ? 0.9 : 1.15;
     if (aside) this.fixed.pivot.add(new THREE.Vector3(at.x - spot.x, 0, at.z - spot.z).normalize().cross(UP).multiplyScalar(aside));
     this.mode = 'fixed';
     this.chase = null;
@@ -3355,11 +3404,16 @@ export class ShotView {
 
   /** The start of a hole: he comes in and tees his ball up. False if there's no good view of it. */
   teeUp(G, scene) {
+    return this.stepUp(G, scene);
+  }
+  /** He's at his ball, wherever he was: and the camera on him, doing scene.act (null: nothing yet). False if there's no good view. */
+  stepUp(G, scene) {
     const D = right3(G.aim);
     this.setAddress(G.ball, G.aim);
     this.golfer.mood = null; // (done with the last shot, and wherever he'd wandered off to)
     // (fitted to this ground first: how he stands at the ball can change where he stands)
     this._ground = null;
+    this.golfer.root.rotation.y = Math.atan2(D.x, D.z); // (facing this shot, not the last one: where he'll walk to goes by it)
     for (let i = 0; i < 2; i++) {
       const gp = this.addressBall.clone().addScaledVector(D, -this.golfer.standOff);
       gp.y = this.hAt(gp.x, gp.z);
@@ -3375,8 +3429,8 @@ export class ShotView {
     const how = !this.onGolfer ? '' : this.fixed.live ? 'watching' : 'reacting';
     if (how === (this._framed ||= '')) return;
     if (this._framed) document.body.classList.remove(this._framed);
-    if (how) document.body.classList.add(how);
-    else {
+    if (how && !this._title) document.body.classList.add(how);
+    if (!how) {
       this.camera.fov = this.baseFov; // (a cut, not a zoom)
     }
     this._framed = how;
@@ -3522,8 +3576,8 @@ export class ShotView {
     this.addressBall = new THREE.Vector3(ball.x, this.hAt(ball.x, ball.y), ball.y);
   }
 
-  startShot() {
-    this.mode = 'flight';
+  startShot(stay = false) {
+    if (!stay) this.mode = 'flight'; // (stay: the camera's already where it's wanted)
     this.chase = null;
     this.userYaw = 0;
     this.userPitch = 0;
@@ -3670,6 +3724,7 @@ export class ShotView {
     this.golfer.narrow = this.portrait;
     // the picture behind him may be kept while the ball's at rest, and freshened unless he's in mid-swing
     // (what he does as his shot flies, he does whether or not the camera's stayed with him)
+    if (this.golfer.cheer && !this.onGolfer) this.golfer.react(null);
     if (this.golfer.mood && !this.onGolfer && (!this.golfer.mood.A.live || this.mode === 'address' || G.replay)) this.golfer.react(null);
     this.frameGolfer();
     // (…or stay with him once his shot's well away: its tracer's part of the background then)
@@ -3733,6 +3788,14 @@ export class ShotView {
     const fb = this.flyby;
     if (fb) {
       fb.t += dt;
+    }
+    if (fb?.at) {
+      // (somebody else is flying it: see show.js)
+      const c = fb.at(fb.t);
+      pos = c.pos.clone();
+      look = c.look.clone();
+      pos.y = Math.max(pos.y, this.hAt(pos.x, pos.z) + fb.floor);
+    } else if (fb) {
       // eased in and out: it lifts off gently and settles on the green
       const x = Math.min(1, fb.t / fb.T);
       // (even speed along the path, but for easing off the tee and onto the green)
@@ -3838,15 +3901,28 @@ export class ShotView {
       const w = Math.min(1, this.flightT / 0.5) * (putt ? 0.8 : 0.55);
       look = lead.clone().lerp(this.ball.position, w);
     }
-    if (this.titleCam && this.mode === 'address') {
+    if (this.titleCam && !fb && this.onGolfer) {
+      // (drifting round him, slowly)
+      const a = Math.sin((this.fixed.t = (this.fixed.t ?? 0) + dt) * 0.12) * 0.22;
+      pos.sub(this.fixed.pivot).applyAxisAngle(UP, a).add(this.fixed.pivot);
+    }
+    if (this.titleCam && !fb && this.mode === 'address') {
       // Title screen: a slow drift round the golfer, from face-on towards down the line.
       this.titleT = (this.titleT || 0) + dt;
       // Low, behind and to the ball side, looking past the golfer down the hole; swings slowly to and fro.
       const a = this._dressing ? -0.25 + Math.sin(this.titleT * 0.35) * 0.6 : -1.15 + Math.sin(this.titleT * 0.09) * 0.35;
       const R = this._dressing ? 4.4 * (this._tight || 1) : window.innerHeight > window.innerWidth ? 6.4 : 4.6; // further back on a phone, so the golfer fits above the menu
       const ctr = base.clone().addScaledVector(D, -this.golfer.standOff).addScaledVector(UP, 0.95);
+      const face = this._dressing && this.closeUp && this.golfer.faceAt(new THREE.Vector3());
       pos = ctr.clone().addScaledVector(D, Math.cos(a) * R).addScaledVector(F, Math.sin(a) * R).addScaledVector(UP, -0.4);
       look = ctr.clone().addScaledVector(F, this._dressing ? 0 : 2.5).addScaledVector(UP, -0.05);
+      if (face) {
+        // (round to the side and a little behind him, and back: hair's seen from everywhere)
+        const b = -0.75 + Math.sin(this.titleT * 0.4) * 1.35;
+        const near = (0.62 * (this._tight || 1)) / Math.tan((this.camera.fov * Math.PI) / 360);
+        pos = face.clone().addScaledVector(D, Math.cos(b) * near).addScaledVector(F, Math.sin(b) * near).addScaledVector(UP, 0.1);
+        look = face;
+      }
     }
     // The player can drag the camera round: about the ball when chasing it, about the golfer behind him.
     if (!fb && (this.userYaw || this.userPitch) && (this.mode === 'chase' || this.mode === 'flight' || this.mode === 'fixed')) {
@@ -3862,8 +3938,10 @@ export class ShotView {
     // never let the camera end up inside a hill
     const lowCam = this.mode === 'pov' ? 0.12 : this.mode === 'read' ? 0.1 : this.mode === 'fixed' && this.fixed.name === 'cup' ? 0.05 : this.mode === 'fixed' && (this.fixed.name === 'hole' || this.fixed.frame) ? 0.3 : 0.5;
     pos.y = Math.max(pos.y, this.hAt(pos.x, pos.z) + lowCam);
-    const kRate = this.titleCam ? 1.5 : this.mode === 'land' ? 5 : this.mode === 'chase' ? 14 : this.mode === 'pov' ? 40 : this.mode === 'fixed' ? 10 : this.mode === 'read' ? 3 : this.mode === 'flight' ? (putt ? 3.2 : 9) : 6;
+    const kRate = this.titleCam ? (this._dressing ? 3 : 1.5) : this.mode === 'land' ? 5 : this.mode === 'chase' ? 14 : this.mode === 'pov' ? 40 : this.mode === 'fixed' ? 10 : this.mode === 'read' ? 3 : this.mode === 'flight' ? (putt ? 3.2 : 9) : 6;
     const k = this.snapCamera || fb ? 1 : 1 - Math.exp(-dt * kRate);
+    this.snapped = this.snapCamera || (!!fb && !this._flew);
+    this._flew = !!fb;
     this.snapCamera = false;
     this.camPos.lerp(pos, k);
     this.camLook.lerp(look, k);
@@ -3896,10 +3974,11 @@ export class ShotView {
     if (this.mode === 'fixed') targetFov = this.fixed.fov ? this.fixed.fov : this.fixed.name === 'cup' ? Math.max(this.baseFov, 74) : this.fixed.name === 'hole' ? this.baseFov * 0.8 : this.fixed.frame ? (G.shot?.phase === 'flight' || !G.shot ? this.baseFov * 0.72 : Math.min(this.baseFov * 1.1, Math.max(this.baseFov * 0.56, this.fixed.fitFov || 0))) : this.baseFov; // (easing in once it's down, as far as keeps ball and flag in)
     if (this.mode === 'read') targetFov = this.baseFov * 0.85;
     if (fb) targetFov = this.portrait ? 62 : 48;
+    if (this._title && (fb || this.onGolfer) && this.snapped) this.camera.fov = targetFov; // (cuts, not zooms)
     // in the cup the flagstick would be right in your face; reading, the golfer steps away
     const cupCam = this.mode === 'fixed' && this.fixed.name === 'cup';
     // pulled (for a putt), or out of the way of the camera down in the cup
-    if (this.stick) this.stick.visible = this.flag.visible = this.ferrule.visible = !cupCam && !G.pinOut && !this.golfer.mood?.A.cup;
+    if (this.stick) this.stick.visible = this.flag.visible = this.ferrule.visible = !cupCam && !G.pinOut && !G.tap && !this.golfer.mood?.A.cup;
     const here = this.mode !== 'read';
     // (darker turf round the golfer's feet, in the ground and grass shaders: none while they're away)
     SURF.uContact.value.set(this.golfer.root.position.x, this.golfer.root.position.z, here && this.golfer.shown ? 0.4 : 0); // (nor before he's arrived)
@@ -3924,6 +4003,7 @@ export class ShotView {
       if (sets) this.ball.position.copy(this.tee.position).y += BALL_R;
     }
     if (M?.A.ball && M.t >= M.A.grab) this.golfer.fingertips(this.ball.position); // (out of the hole, and in his hand)
+    this.golfer.chinUp(this._dressing && this.titleCam ? (this.closeUp ? 1 : 0.55) : 0, dt);
     this.golfer.detail(this.camera);
 
     // Keep the ball at least ~3 px on screen so it can be followed.
@@ -3935,8 +4015,11 @@ export class ShotView {
 
     // Slope dots: shown while lining up and rolling a putt (brighter and bigger when reading the green).
     if (this.slope) {
-      const want = G.club.putter && (G.state === 'aim' || G.state === 'moving') ? (this.mode === 'read' ? 1 : 0.85) : 0;
+      // (only while you're lining one up yourself: never in a cutscene, a replay, a tap-in or behind the menu)
+      const film = this._title || this.onGolfer || !!fb || !!G.tap || !!G.replay;
+      const want = G.club.putter && G.state === 'aim' && !film ? (this.mode === 'read' ? 1 : 0.85) : 0;
       const sl = this.slope;
+      if (film) sl.alpha = 0;
       sl.alpha += (want - sl.alpha) * Math.min(1, dt * 4);
       sl.mesh.visible = sl.alpha > 0.01;
       sl.mat.uniforms.uAlpha.value = sl.alpha;

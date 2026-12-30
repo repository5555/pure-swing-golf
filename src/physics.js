@@ -59,6 +59,9 @@ export const SURF = {
   bunker: { e: 0.05, mu: 0.8, damp: 0.25, soft: 0.04, bite: 0, roll: 28 },
 };
 
+// ground steeper than this (rise over run) is rock: nothing grassed is (see terrain.js)
+const ROCK = 0.85;
+
 const mphToMs = (v) => v * 0.44704;
 
 function aero(S, sp) {
@@ -256,6 +259,24 @@ export function simulateShot(o) {
   // ── Flight ──
   // (heights in the flight are measured from the ground the ball is struck from; gz is the ground under it)
   const gz = o.ground ? (q) => o.ground(q[0] / YD, -q[1] / YD) * YD : () => 0;
+  // Rock: ground too steep for grass (a cliff, a ridge). A ball doesn't climb it, it comes back off it, and it doesn't
+  // stop on it either. Returns the way out of it (a unit vector, z up) and how steep, or null.
+  const rock = (q, least = ROCK) => {
+    if (!o.groundGrad) return null;
+    const gr = o.groundGrad(q[0] / YD, -q[1] / YD);
+    const m = Math.hypot(gr.x, gr.y);
+    if (m < least) return null;
+    const l = Math.hypot(m, 1);
+    return { n: [-gr.x / l, gr.y / l, 1 / l], m };
+  };
+  /** Off rock: most of what it had into the face is lost, and some along it. */
+  const carom = (vv, n) => {
+    const into = vv[0] * n[0] + vv[1] * n[1] + vv[2] * n[2];
+    if (into >= 0) return vv;
+    return vv.map((c, i) => (c - into * n[i]) * 0.78 - 0.42 * into * n[i]);
+  };
+  let knocks = 0;
+  let tumbled = 0; // (how long it has been on its way down a cliff, s)
   const flightFrom = out.t.length;
   if (o.speed > 0 && o.launchDeg > 0) {
     push(0, p, true);
@@ -274,6 +295,19 @@ export function simulateShot(o) {
       const nv = v.map((c, i) => c + (dt / 6) * (a1[i] + 2 * a2[i] + 2 * a3[i] + a4[i]));
       w *= Math.exp(-SPIN_DECAY * dt);
       const above = np[2] - gz(np);
+      const face = above <= 0 && knocks < 12 ? rock(np) : null;
+      if (face && o.surface(np[0] / YD, -np[1] / YD) !== 'water') {
+        // off the rock, and on from where it was just before it
+        const hit = Math.hypot(...nv);
+        v = carom(nv, face.n);
+        w *= 0.25;
+        knocks++;
+        t += dt;
+        if (hit > 1) out.events.push({ t, type: 'rock', speed: hit });
+        push(t, p, true);
+        nextSample = t + PHYS.sampleDt;
+        continue;
+      }
       if (above <= 0 && nv[2] < 0) {
         // interpolate to the moment of touchdown
         const was = p[2] - gz(p);
@@ -354,8 +388,7 @@ export function simulateShot(o) {
     const gr = o.groundGrad(q[0] / YD, -q[1] / YD);
     const m = Math.hypot(gr.x, gr.y);
     if (m < 0.004) return null;
-    const k = m > 0.5 ? 0.5 / m : 1;
-    const a = (5 / 7) * GRAV * k;
+    const a = ((5 / 7) * GRAV) / Math.hypot(1, m);
     return [-a * gr.x, a * gr.y];
   };
   let s = w * (o.launchDeg > 0 ? 1 : 0); // backspin (rad/s) about the horizontal axis
@@ -364,8 +397,9 @@ export function simulateShot(o) {
     v = [o.rollSpeed * dirE, o.rollSpeed * dirN, 0];
     s = -o.rollSpeed / R;
   }
-  let airborne = p[2] > 0.001 || v[2] < 0;
-  let rolling = !airborne && o.rollSpeed != null;
+  // (up or down: just off a rock face it can be on its way up. It's always one or the other, never left hanging)
+  let airborne = p[2] > 0.001 || v[2] !== 0;
+  let rolling = !airborne;
   let landed = false;
   let impacts = 0;
   const gdt = 1 / 480;
@@ -379,7 +413,21 @@ export function simulateShot(o) {
     }
     if (airborne) {
       v[2] -= GRAV * gdt;
+      const was = p;
       p = p.map((c, i) => c + v[i] * gdt);
+      // (heights here are from the ground under it: on rock, that's no longer near enough level to do)
+      const face = rock(p);
+      if (face) {
+        p[2] -= gz(p) - gz(was);
+        if (p[2] <= 0 && knocks < 40 && o.surface(p[0] / YD, -p[1] / YD) !== 'water') {
+          const hit = Math.hypot(...v);
+          v = carom(v, face.n);
+          p = [was[0], was[1], Math.max(was[2], 0.002)];
+          s = 0;
+          knocks++;
+          if (hit > 1) out.events.push({ t, type: 'rock', speed: hit });
+        }
+      }
       if (p[2] <= 0) {
         p[2] = 0;
         const s2 = o.surface(p[0] / YD, -p[1] / YD);
@@ -441,7 +489,27 @@ export function simulateShot(o) {
     } else if (rolling) {
       const sf = SURF[surf] || SURF.rough;
       const acc = surf === 'green' ? pull(p) : fall(p);
-      if (acc) {
+      const off = o.tumble && surf === 'rough' ? o.tumble(p[0] / YD, -p[1] / YD) : null;
+      if (off) {
+        v[0] += off.x * 5 * gdt;
+        v[1] -= off.y * 5 * gdt;
+        // (caught in a cleft: it works loose and goes on down)
+        if ((tumbled += gdt) > 2.5) v = [off.x * 7, -off.y * 7, v[2]];
+      }
+      // rolling into a rock face: back off it
+      const face = surf === 'green' || (off && tumbled > 2.5) ? null : rock(p, ROCK * 0.7);
+      if (face && face.m > ROCK) {
+        const l = Math.hypot(face.n[0], face.n[1]);
+        const [nx, ny] = [face.n[0] / l, face.n[1] / l];
+        const into = v[0] * nx + v[1] * ny;
+        if (into < 0) {
+          v[0] -= 1.42 * into * nx;
+          v[1] -= 1.42 * into * ny;
+          s = -Math.hypot(v[0], v[1]) / R;
+          if (into < -1 && knocks++ < 40) out.events.push({ t, type: 'rock', speed: -into });
+        }
+      }
+      if (acc && !(off && tumbled > 2.5)) {
         v[0] += acc[0] * gdt;
         v[1] += acc[1] * gdt;
       }
@@ -473,7 +541,8 @@ export function simulateShot(o) {
       // off the green, grass holds a slow ball harder than a moving one, so a ball creeping down a
       // slope settles instead of trickling on for ages
       const hold = surf === 'green' ? 1 : 1 + 0.8 * Math.max(0, 1 - sp / 0.6);
-      const dec = (sf.roll * hold + PHYS.skidDrag * fast * fast * (surf === 'green' ? 0.5 : 1)) * gdt;
+      const drag = face || off ? Math.min(1.4, sf.roll) : sf.roll * hold; // (bare rock hardly slows it)
+      const dec = (drag + PHYS.skidDrag * fast * fast * (surf === 'green' ? 0.5 : 1)) * gdt;
       if (sp <= dec) {
         const slopeA = acc ? Math.hypot(acc[0], acc[1]) : 0;
         if (Math.hypot(p[0] - pin[0], p[1] - pin[1]) < PHYS.cupR) {
@@ -483,7 +552,7 @@ export function simulateShot(o) {
           push(t + 0.15, [pin[0], pin[1], 0]);
           return out;
         }
-        if (slopeA < sf.roll * (surf === 'green' ? 0.9 : 1.6)) {
+        if (!off && !(face && slopeA > drag) && slopeA < sf.roll * (surf === 'green' ? 0.9 : 1.6)) {
           out.events.push({ t, type: 'rest' });
           out.end = t;
           push(t, p);

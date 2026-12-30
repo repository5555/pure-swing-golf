@@ -13,6 +13,9 @@ export const VIEWS = {
   low: { th: 24, d: 4, h: 0.3, fov: 44, up: 1.4, aside: 0.5 },
   quarter: { th: 46, d: 4.8, h: 1.35, fov: 34, up: 1.1, aside: 0.35 },
   back: { th: -40, d: 5, h: 1.4, fov: 36, up: 1.2, aside: 0.3 },
+  // (over his shoulder, low, with the hole beyond him; and from just past the hole, looking back at him over it)
+  line: { th: 13, d: 4.3, h: 0.8, fov: 40, up: 0.95, aside: 0.62 },
+  overHole: { hole: true, h: 0.62, up: 0.85, aside: 0.45 },
   side: { th: 82, d: 10, h: 1.3, fov: 17, up: 1.0 },
   front: { th: 128, d: 9, h: 1.3, fov: 19, up: 1.0 },
 };
@@ -22,10 +25,14 @@ const FROM = {
   teeup2: ['quarter', 'side', 'front', 'low'],
   setup: ['behind', 'back', 'quarter'],
   setup2: ['behind', 'back', 'quarter'],
-  read: ['front', 'side', 'quarter'],
-  plumb: ['front', 'side', 'quarter'],
-  watch: ['behind', 'quarter', 'far', 'low'],
-  steer: ['behind', 'far', 'back'],
+  read: ['overHole', 'line', 'front', 'quarter'],
+  plumb: ['line', 'overHole', 'front', 'quarter'],
+  drive1: ['quarter', 'low', 'behind', 'far'],
+  drive2: ['quarter', 'low', 'behind', 'far'],
+  drive4: ['quarter', 'low', 'behind', 'far'],
+  strut: ['behind', 'low', 'quarter', 'far'],
+  goLeft: ['behind', 'far', 'low'],
+  goRight: ['behind', 'far', 'low'],
   pickup: ['behind', 'quarter', 'back', 'far'],
   spin: ['behind', 'far', 'quarter'],
   turn: ['behind', 'far', 'back'],
@@ -35,10 +42,10 @@ const FROM = {
   stroll: ['behind', 'far', 'back'],
   stare: ['behind', 'far', 'back'],
   what: ['behind', 'far', 'quarter'],
-  wave: ['quarter', 'side', 'far'],
-  pump: ['quarter', 'side', 'front', 'low'],
-  fist: ['quarter', 'side', 'front', 'low'],
-  big: ['quarter', 'side', 'low', 'front'],
+  wave: ['front', 'side', 'quarter'],
+  pump: ['front', 'side', 'quarter'],
+  fist: ['front', 'side', 'quarter'],
+  big: ['front', 'side', 'quarter'],
   fetch: ['side', 'quarter', 'front'],
   miss: ['quarter', 'side', 'far'],
   crouch: ['side', 'quarter', 'far'],
@@ -72,24 +79,26 @@ const POOR = new Set(['bunker', 'deep', 'rough']);
 
 /**
  * As the ball leaves: { act, view, views, watch } for a full shot, watch: does the camera stay with him for it?
- * s = { contact, end (the lie it'll finish in, or 'water' / 'ob'), close (it'll stop by the hole), T (s in the air), often (0–1),
- *       tee (was it off a tee?), always (never go without) }
+ * s = { contact, end (the lie it'll finish in, or 'water' / 'ob'), great (a drive or an approach to be proud of), T (s in the air), often (0–1),
+ *       wide (-1: it's going well left of where he wanted it, 1: well right, 0: neither), tee (was it off a tee?), always (never go without) }
  */
 export function asItFlies(s, rnd = Math.random) {
   const pick = s.tee && s.T > 5.2 ? ['pickup'] : []; // (time enough to see him do it)
+  const wave = s.wide > 0 ? 'goLeft' : 'goRight'; // (back the way it should have gone)
   // (how likely he is to do anything, and what)
   const [p, acts] =
-    s.end === 'water' || s.end === 'ob' ? [0.9, ['despair', 'turn']]
+    s.end === 'water' || s.end === 'ob' ? [0.9, s.wide && s.contact >= 0.62 ? ['despair', 'turn', wave] : ['despair', 'turn']]
     : s.contact < 0.62 || s.end === 'deep' ? [0.8, ['spin', 'turn']]
-    : s.end === 'bunker' ? [0.7, ['spin', 'steer']]
-    : s.end === 'rough' ? [0.6, ['steer', 'steer', 'spin']]
-    : s.close || s.contact >= 0.95 ? [0.85, ['watch', ...pick]]
-    : [0.6, ['watch', 'steer', ...pick]];
+    : s.great ? [0.95, ['strut', ...pick, 'drive4', 'drive1']]
+    : s.wide ? [0.7, [wave, 'spin', 'drive2']]
+    : s.end === 'bunker' ? [0.6, ['spin', 'turn']]
+    : s.end === 'rough' ? [0.4, ['spin', 'drive2']]
+    : [0.5, ['drive1', 'drive2', ...pick, 'strut']];
   if (s.always) return { ...cast(acts, rnd, true), watch: s.T > 3 };
   const does = rnd() < p;
-  const watch = s.T > 3.6 && rnd() < s.often;
+  const watch = s.T > 3.6 && rnd() < s.often * (s.great ? 1.6 : 1); // (more often than not, for a good one)
   if (!does && !watch) return null;
-  return { ...cast(does ? acts : ['watch'], rnd), watch };
+  return { ...cast(does ? acts : ['drive1', 'drive2'], rnd), watch };
 }
 
 /**
@@ -131,17 +140,18 @@ export function worth(s, rnd = Math.random) {
   if (s.was === 'tee' && s.par > 3) {
     // a drive: it has to be long and in the fairway
     const yd = s.went * (0.98 + 0.04 * rnd());
-    if (s.lie === 'fairway' && yd >= 330) return [1, ['fist', 'pump']];
-    if (s.lie === 'fairway' && yd >= 300) return [0.95, ['pump']];
-    return s.picked ? null : [s.lie === 'fairway' && yd >= 275 ? 0.5 : 0.4, ['tee', 'tee2']];
+    // (300 is a huge one here, and helped by the wind or a hill; about as far as he can hit it is a good one too)
+    if (s.lie === 'fairway' && yd >= 300) return [1, ['fist', 'pump']];
+    if (greatOne({ ...s, tee: true, end: s.lie })) return [0.95, ['pump', 'wave']];
+    return s.picked ? null : [s.lie === 'fairway' ? 0.5 : 0.35, ['tee', 'tee2']];
   }
   // at the green: how close, for how far it came (from sand, it's a better one than it looks)
   const far = yds * (s.was === 'bunker' ? 2 : 1);
   if (left <= 3.2) return far >= 150 ? [1, ['fist', 'pump']] : far >= 95 ? [1, ['pump']] : far >= 55 ? [0.7, ['pump', 'wave']] : far >= 28 ? [0.5, ['wave']] : [0.12, ['wave']];
-  if (left <= 7) return far >= 150 ? [0.85, ['pump']] : far >= 95 ? [0.6, ['wave', 'pump']] : far >= 55 ? [0.3, ['wave']] : null;
-  if (left <= 14 && far >= 120) return [0.45, ['wave']];
+  if (left <= 8) return far >= 140 ? [0.9, ['pump']] : far >= 95 ? [0.75, ['pump', 'wave']] : far >= 55 ? [0.3, ['wave']] : null;
+  if (left <= 16 && far >= 110) return [0.6, ['wave', 'pump']];
   if (s.was === 'tee') return s.picked ? null : [0.4, ['tee', 'tee2']];
-  return s.went > 60 ? [0.22, ['stroll']] : null;
+  return s.went > 60 ? [0.35, ['stroll']] : null;
 }
 
 /**
@@ -155,6 +165,17 @@ export function onceDone(s, rnd = Math.random) {
   if (s.always) return cast(it ? it[1] : [s.putt ? 'stare' : 'stroll'], rnd, true);
   // (the bigger the moment, the less it's left to chance: "sometimes" is 0.45)
   return it && rnd() < it[0] * Math.min(1, 0.5 + s.often + it[0] * 0.25) ? cast(it[1], rnd) : null;
+}
+
+/** A shot to be proud of, once it's known how it finishes: s as for asItFlies' and worth's, off: yards wide of where he wanted it. */
+export function greatOne(s) {
+  if (s.tee && s.par > 3) return s.end === 'fairway' && s.went >= (s.contact >= 0.92 ? s.reach * 0.95 : Math.min(300, s.reach * 1.06));
+  return s.from >= 50 && (s.end === 'green' || s.end === 'fringe') && s.left * 3 <= Math.min(18, s.from * 0.1);
+}
+/** Which side a shot's gone, if it's gone well wide: -1 left, 1 right, 0 neither. off: yards right of where it was meant to go. */
+export function wideOne({ off, end, from, tee, par }) {
+  if (end === 'green' || end === 'fringe' || (tee && par > 3 && (end === 'fairway' || end === 'firstcut'))) return 0;
+  return Math.abs(off) > (tee && par > 3 ? 13 : Math.max(7, from * 0.065)) ? Math.sign(off) : 0;
 }
 
 /** Before he hits one: { act, view, views } or null. s = { putt, from (yards), lie, often, always } */

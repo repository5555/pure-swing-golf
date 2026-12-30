@@ -163,8 +163,9 @@ function pores() {
  * Skin. Light goes a little way in and comes out redder, so a shadow's edge on it is soft and warm, not a hard
  * grey line; close up there are pores and creases, it isn't one even colour, and it shines unevenly.
  * repeat: how many tiles of pores across the texture (about one to 4 cm).
+ * uneven: how much its colour wanders (less for a photographed skin, which has its own).
  */
-export function skin(mat, repeat) {
+export function skin(mat, repeat, uneven = 1) {
   mat.onBeforeCompile = (sh) => {
     lightShader(sh, { skin: true });
     sh.uniforms.uPores = { value: pores() };
@@ -173,7 +174,7 @@ export function skin(mat, repeat) {
     f = swap(f, '#include <map_fragment>', `#include <map_fragment>
       vec4 pore = texture2D( uPores, vMapUv * ${repeat.toFixed(1)} );
       float blotch = texture2D( uPores, vMapUv * ${(repeat / 7).toFixed(2)} ).a - 0.5;
-      diffuseColor.rgb *= ( 1.0 + blotch * vec3( 0.2, 0.42, 0.42 ) ) * ( 0.86 + 0.18 * pore.b );`);
+      diffuseColor.rgb *= ( 1.0 + blotch * vec3( 0.2, 0.42, 0.42 ) * ${uneven.toFixed(2)} ) * ( 0.86 + 0.18 * pore.b );`);
     f = swap(f, '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp( roughnessFactor + blotch * 0.2 - ( pore.b - 0.6 ) * 0.12, 0.2, 1.0 );');
     if (mat.normalMap) f = swap(f, '#include <normal_fragment_maps>', swap(THREE.ShaderChunk.normal_fragment_maps, 'mapN.xy *= normalScale;', 'mapN.xy = mapN.xy * normalScale + ( pore.xy - 0.502 ) * 0.95;'));
     sh.fragmentShader = swap(f, '#include <lights_physical_pars_fragment>', swap(THREE.ShaderChunk.lights_physical_pars_fragment, 'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );', `
@@ -182,7 +183,7 @@ export function skin(mat, repeat) {
       vec3 skinGlow = max( 0.0, skinSoft * skinSoft - dotNL ) * vec3( 1.0, 0.38, 0.22 ) * directLight.color / max( 0.3, sunHere ) * ( 0.3 + 0.7 * sunHere );
       reflectedLight.directDiffuse += ( irradiance + skinGlow ) * BRDF_Lambert( material.diffuseColor );`));
   };
-  mat.customProgramCacheKey = () => `skin-${repeat}-${!!mat.normalMap}`;
+  mat.customProgramCacheKey = () => `skin-${repeat}-${uneven}-${!!mat.normalMap}`;
 }
 
 /** For a material with no shader changes of its own. */

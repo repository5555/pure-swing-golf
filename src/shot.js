@@ -1,6 +1,6 @@
 // Shots: turn the swing into launch conditions (ball speed, launch angle, spin, spin axis),
 // run the physics simulation once, then play the resulting timeline back frame by frame.
-import { surfaceAt, lieSurface } from './course.js';
+import { surfaceAt } from './course.js';
 import { buildTerrain } from './terrain.js';
 import { clamp, lerp, rad, dist, gauss } from './util.js';
 import { simulateShot, carryOf, SURF, YD } from './physics.js';
@@ -253,6 +253,56 @@ export function fullLaunch({ club, lie, swing, spin = 0, loft = 0, slope = null,
   return { speed, launchDeg: launch, spinRpm, axisDeg, h0: lie === 'tee' ? 0.03 : 0, flyer };
 }
 
+/** How the ground slows a putt, yard by yard along its line (m/s²): the fringe holds it more than the green does. */
+const drag = (hole, x, y) => (SURF[surfaceAt(hole, x, y)] || SURF.rough).roll;
+const STEP = 0.25; // yd
+
+/**
+ * The speed (m/s) that rolls a ball d yards along this line if it were all level, over whatever it crosses. (From the
+ * fringe that's a yard or two of fringe and then green: worked out as if it were all fringe, it went twice as far.)
+ */
+export function puttSpeed(hole, ball, heading, d) {
+  let e = 0;
+  for (let s = 0; s < d; s += STEP) {
+    const ds = Math.min(STEP, d - s);
+    e += drag(hole, ball.x + Math.sin(heading) * (s + ds / 2), ball.y - Math.cos(heading) * (s + ds / 2)) * ds;
+  }
+  return Math.sqrt(2 * e * YD);
+}
+
+/** …and the other way about: how far (yards) this speed would roll it on the level. */
+export function puttRoll(hole, ball, heading, v) {
+  let e = (v * v) / (2 * YD);
+  for (let s = 0; s < 200; s += STEP) {
+    const k = drag(hole, ball.x + Math.sin(heading) * (s + STEP / 2), ball.y - Math.cos(heading) * (s + STEP / 2));
+    if (e <= k * STEP) return s + e / k;
+    e -= k * STEP;
+  }
+  return 200;
+}
+
+/**
+ * Part way down a sea cliff, a ball doesn't stay: which way it tumbles (towards the sea), or null anywhere else.
+ * (On a ledge or a tuft it would stop where nobody could play it.)
+ */
+export function tumbleOf(hole) {
+  if (!hole.coastDist) return null;
+  const T = buildTerrain(hole);
+  return (x, y) => {
+    const d = hole.coastDist(x, y);
+    if (d > 24 || d < 0) return null;
+    const e = 2;
+    let gx = hole.coastDist(x + e, y) - hole.coastDist(x - e, y);
+    let gy = hole.coastDist(x, y + e) - hole.coastDist(x, y - e);
+    const l = Math.hypot(gx, gy);
+    if (l < 0.2) return null;
+    gx /= l;
+    gy /= l;
+    const top = T.heightAt(x + gx * (26 - d), y + gy * (26 - d));
+    return T.heightAt(x, y) < top - 3.5 ? { x: -gx, y: -gy } : null;
+  };
+}
+
 /**
  * Build a shot from the swing analysis: work out launch conditions, simulate, and
  * return a playback object for advance().
@@ -292,6 +342,7 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft
     greenGrad: buildTerrain(hole).greenGrad,
     groundGrad: buildTerrain(hole).groundGrad,
     ground: groundFrom(hole, ball),
+    tumble: tumbleOf(hole),
   };
 
   // a tap-in: straight in from inches, nothing on the green to turn it
@@ -302,10 +353,9 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft
   }
   let sim;
   if (club.putter) {
-    // Roll distance from the stroke, then the speed that rolls that far on this surface.
+    // Roll distance from the stroke, then the speed that rolls that far over what's in front of it.
     const d = powerToPutt(swing.power) * swing.paceMult * (0.9 + 0.1 * swing.contact) * (swing.strikeMult ?? 1);
-    const decel = (SURF[lieSurface(lie)] || SURF.green).roll;
-    sim = simulateShot({ ...common, speed: 0, launchDeg: 0, rollSpeed: Math.sqrt(2 * decel * d * YD) });
+    sim = simulateShot({ ...common, speed: 0, launchDeg: 0, rollSpeed: puttSpeed(hole, ball, common.heading, d) });
   } else {
     const L = fullLaunch({ club, lie, swing, spin, loft, slope, curveDeg });
     sim = simulateShot({

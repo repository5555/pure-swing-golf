@@ -14,8 +14,9 @@ import { Tour } from './tour.js';
 import { ACTS, keyed, linear } from './acts.js';
 import { Moves } from './moves.js';
 import { Fabric, loadFolds, STRIPES } from './fabric.js';
+import { Head, HAIR, BEARDS, HATS } from './hair.js';
 import { Blocks, light, skin } from './figure.js';
-import { BUILDS, Physique, USUAL } from './physique.js';
+import { BODIES, BUILDS, Physique, USUAL } from './physique.js';
 
 const YD = 1.0936; // yards per metre
 
@@ -138,6 +139,135 @@ function reach(arm, tPos, tQuat, pole = null, own = 0, calm = null) {
   const goal = pa.clone().addScaledVector(dir, dist);
   aimBone(arm.fore, nc.sub(nb), goal.sub(nb));
   arm.hand.quaternion.copy(arm.fore.getWorldQuaternion(_q[2]).invert().multiply(tQuat));
+  turnForearm(arm);
+  arm.hand.updateMatrixWorld(true);
+}
+
+/** Which way an elbow folds, in its upper arm's own space: from how he's modelled, arms out and his toes in front of him. */
+function foldOf(arm, legs, scene) {
+  const at = new Map();
+  scene.traverse((o) => o.isSkinnedMesh && o.skeleton.bones.forEach((b, i) => at.has(b) || at.set(b, o.skeleton.boneInverses[i].clone().invert())));
+  const bones = [arm.up, arm.fore, arm.hand, legs[0].foot, legs[0].toe];
+  if (bones.some((b) => !at.has(b))) return null;
+  const [up, fore, hand, foot, toe] = bones.map((b) => new THREE.Vector3().setFromMatrixPosition(at.get(b)));
+  const along = fore.clone().sub(up).normalize();
+  const fold = hand.sub(fore).normalize();
+  fold.addScaledVector(along, -fold.dot(along));
+  if (fold.length() < 0.2) fold.copy(toe.sub(foot).setY(0).normalize()).addScaledVector(along, -fold.dot(along)); // (modelled with it all but straight: that says nothing)
+  const q = new THREE.Quaternion();
+  at.get(arm.up).decompose(new THREE.Vector3(), q, new THREE.Vector3());
+  return fold.normalize().applyQuaternion(q.invert());
+}
+/** reach(), but with the elbow as a real one is: it only folds, one way, and the upper arm turns to suit. k: how much of that (0–1). */
+function reachFolded(arm, tPos, tQuat, k = 1) {
+  if (!arm.fold || k <= 0) return reach(arm, tPos, tQuat);
+  const q = arm.up.getWorldQuaternion(new THREE.Quaternion());
+  reach(arm, tPos, tQuat, arm.fold.clone().applyQuaternion(q).negate(), 1 - k);
+  // (turn the upper arm in its socket till the forearm is straight up its fold)
+  const a = arm.up.getWorldPosition(new THREE.Vector3());
+  const b = arm.fore.getWorldPosition(new THREE.Vector3());
+  const lower = arm.hand.getWorldPosition(new THREE.Vector3()).sub(b);
+  const along = b.sub(a).normalize();
+  const fold = arm.fold.clone().applyQuaternion(arm.up.getWorldQuaternion(q));
+  fold.addScaledVector(along, -fold.dot(along)).normalize();
+  lower.addScaledVector(along, -lower.dot(along));
+  const bent = lower.length() / arm.hand.position.length() / arm.up.matrixWorld.getMaxScaleOnAxis();
+  if (bent < 1e-3) return;
+  lower.normalize();
+  const turn = Math.atan2(new THREE.Vector3().crossVectors(fold, lower).dot(along), fold.dot(lower)) * k * smooth(clamp01(bent / 0.12));
+  const fore = arm.fore.getWorldQuaternion(new THREE.Quaternion());
+  arm.up.quaternion.copy(arm.up.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(q.premultiply(_q[0].setFromAxisAngle(along, turn))));
+  arm.up.updateMatrixWorld(true);
+  // (his forearm goes round with it, but still points at the same place)
+  arm.fore.quaternion.copy(arm.up.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(fore));
+  arm.fore.updateMatrixWorld(true);
+  arm.hand.quaternion.copy(arm.fore.getWorldQuaternion(_q[2]).invert().multiply(tQuat));
+  turnForearm(arm);
+  arm.hand.updateMatrixWorld(true);
+}
+
+/**
+ * How thick he is through the trunk, dressed: [half his width, half his depth, how far forward the middle is] (m) at each
+ * tenth of the way from his hips to his neck.
+ */
+function girthOf(scene, bone) {
+  const at = (n) => {
+    const b = bone(n);
+    let sk = null;
+    scene.traverse((o) => o.isSkinnedMesh && (sk ||= o.skeleton.bones.includes(b) ? o.skeleton : null));
+    return new THREE.Vector3().setFromMatrixPosition(sk.boneInverses[sk.bones.indexOf(b)].clone().invert());
+  };
+  const [hips, neck, arm] = ['Hips', 'Neck', 'LeftArm'].map(at);
+  const rows = Array.from({ length: 11 }, () => [0, -1, 1]);
+  let any = false;
+  scene.traverse((o) => {
+    if (!o.isSkinnedMesh || (o.material.name !== 'shirt' && o.material.name !== 'slacks')) return;
+    const P = o.geometry.attributes.position;
+    for (let i = 0; i < P.count; i++) {
+      const k = Math.round(((P.getY(i) - hips.y) / (neck.y - hips.y)) * 10);
+      const x = Math.abs(P.getX(i));
+      if (k < 0 || k > 10 || x > Math.abs(arm.x) * 0.95) continue;
+      any = true;
+      const r = rows[k];
+      const z = P.getZ(i) - (hips.z + ((neck.z - hips.z) * k) / 10);
+      r[0] = Math.max(r[0], x);
+      r[1] = Math.max(r[1], z);
+      r[2] = Math.min(r[2], z);
+    }
+  });
+  return any ? rows.map(([w, f, b]) => [w || 0.16, f > b ? (f - b) / 2 : 0.11, f > b ? (f + b) / 2 : 0]) : rows.map(() => [0.16, 0.11, 0]);
+}
+const ARM_R = [0.045, 0.036, 0.03]; // (how thick his arm is itself at the elbow, halfway along and near the wrist)
+/**
+ * Swing his elbow out, about the line from his shoulder to his hand, till the forearm's clear of his body: the hand stays
+ * where it is. was: { a, t } how far it was swung, and when, so it goes there smoothly; t: now; k: how much of it (0–1).
+ */
+function clearOf(arm, body, was, t, k = 1) {
+  const s = arm.up.getWorldPosition(new THREE.Vector3());
+  const e = arm.fore.getWorldPosition(new THREE.Vector3());
+  const h = arm.hand.getWorldPosition(new THREE.Vector3());
+  const axis = h.clone().sub(s).normalize();
+  const rel = e.clone().sub(s);
+  const q = new THREE.Quaternion();
+  const p = new THREE.Vector3();
+  const { hips, up, side, front, rows, size, long } = body;
+  // how far in (m) the arm would be, swung this far round
+  const inside = (a) => {
+    const el = rel.clone().applyQuaternion(q.setFromAxisAngle(axis, a)).add(s);
+    let worst = 0;
+    for (let i = 0; i < 3; i++) {
+      p.copy(el).lerp(h, i * 0.35).sub(hips);
+      const f = p.dot(up) / long;
+      if (f < -0.05 || f > 0.92) continue;
+      const k = clamp01(f) * 10;
+      const r = rows[Math.floor(k)], r2 = rows[Math.min(10, Math.floor(k) + 1)], u = k % 1;
+      const w = (r[0] + (r2[0] - r[0]) * u + ARM_R[i]) * size;
+      const d = (r[1] + (r2[1] - r[1]) * u + ARM_R[i]) * size;
+      const n = Math.hypot(p.dot(side) / w, (p.dot(front) - r[2] * size) / d);
+      if (n < 1) worst = Math.max(worst, ((1 - n) * Math.min(w, d)) / size);
+    }
+    return worst;
+  };
+  let best = 0;
+  if (inside(0) > 0.004) {
+    let low = Infinity;
+    for (let i = -9; i <= 9; i++) {
+      const a = i * 0.15;
+      const cost = inside(a) + Math.abs(a) * 0.012;
+      if (cost < low) [low, best] = [cost, a];
+    }
+  }
+  const dt = t - (was.t ?? -9);
+  if (dt >= 0 && dt < 0.12) best = was.a + Math.max(-5 * dt, Math.min(5 * dt, (best - was.a) * Math.min(1, dt * 9)));
+  was.a = best;
+  was.t = t;
+  best *= k;
+  if (Math.abs(best) < 0.002) return;
+  const hand = arm.hand.getWorldQuaternion(new THREE.Quaternion());
+  const turn = arm.up.getWorldQuaternion(new THREE.Quaternion()).premultiply(q.setFromAxisAngle(axis, best));
+  arm.up.quaternion.copy(arm.up.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(turn));
+  arm.up.updateMatrixWorld(true);
+  arm.hand.quaternion.copy(arm.fore.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(hand));
   turnForearm(arm);
   arm.hand.updateMatrixWorld(true);
 }
@@ -286,13 +416,18 @@ const VER = new URL(import.meta.url).searchParams.get('v');
 // Two looks, both moved by the same captured swings: the original mannequin and a realistic person,
 // a MetaHuman made for this game (tools/metahuman_golfer.py; a work in progress, off by default).
 const MODELS = {
+  stick: null, // (the first one: put together from simple shapes, see buildStandIn)
   classic: { drive: 'golfer.glb', putt: 'golfer_putt.glb' },
-  real: { drive: 'golfer_real.glb', putt: 'golfer_real_putt.glb', folds: true },
+  real: { drive: 'golfer_real.glb', putt: 'golfer_real_putt.glb', folds: true, head: 'golfer_real_head.glb', tone: '#834d42' },
+  // (a trial: Mixamo's Brian dressed for golf, see tools/brian_golfer.py)
+  brian: { drive: 'golfer_brian.glb', putt: 'golfer_brian_putt.glb', head: 'golfer_brian_head.glb', tone: '#b08274' },
 };
-const KIND_KEY = 'pureSwing.golfer';
-let KIND = 'classic';
+// (who's who on the Your Golfer page, in this order)
+export const GOLFERS = { stick: 'Version 1', classic: 'Version 2', real: 'Version 3', brian: 'Version 4' };
+const KIND_KEY = 'pureSwing.who';
+let KIND = 'brian';
 try {
-  if (localStorage.getItem(KIND_KEY) === 'real') KIND = 'real';
+  if (Object.hasOwn(MODELS, localStorage.getItem(KIND_KEY))) KIND = localStorage.getItem(KIND_KEY);
 } catch {
   /* storage blocked: keep the default */
 }
@@ -301,8 +436,13 @@ export const golferKind = () => KIND;
 // of folds and stitching times one plain colour, so recolouring it is free: nothing is downloaded or redrawn.
 // Add a colour to a list, or a piece with the names of its materials, and it appears in the outfit picker.
 export const OUTFIT = [
-  { id: 'cap', name: 'Hat', mats: ['cap'], colors: { White: '#eeeeee', Navy: '#1d2740', Black: '#1b1b1d', Red: '#a81f25', Green: '#1d4a35', Sky: '#7fb0d6' } },
-  { id: 'shirt', name: 'Polo', mats: ['shirt'], colors: { Blue: '#2f7cc0', White: '#ececec', Navy: '#222f4f', Red: '#b3262b', Green: '#2c6a4b', Pink: '#dc9aa6', Black: '#222225' } },
+  { id: 'skin', name: 'Skin', mats: [], colors: { Natural: '#c79c7c', Fair: '#efc9ad', Light: '#dfae8a', Golden: '#dba97c', Olive: '#c0906a', Tan: '#ab7a56', Brown: '#8e6146', 'Deep Brown': '#6f4937' } },
+  { id: 'hair', name: 'Hair', mats: [], choices: Object.keys(HAIR) },
+  { id: 'beard', name: 'Beard', mats: [], choices: Object.keys(BEARDS) },
+  { id: 'hairColor', name: 'Hair Color', mats: [], colors: { 'Dark Brown': '#3a281b', Black: '#29211b', Brown: '#5f4129', Blond: '#b08a55', Red: '#8a4522', Grey: '#8f8c88' } },
+  { id: 'hat', name: 'Hat', mats: [], choices: Object.keys(HATS) },
+  { id: 'cap', name: 'Hat Color', mats: ['cap'], colors: { White: '#eeeeee', Navy: '#1d2740', Black: '#1b1b1d', Red: '#a81f25', Green: '#1d4a35', Sky: '#7fb0d6' } },
+  { id: 'shirt', name: 'Polo', mats: ['shirt'], colors: { 'Light Blue': '#86b9e4', Blue: '#2f7cc0', White: '#ececec', Navy: '#222f4f', Red: '#b3262b', Green: '#2c6a4b', Pink: '#dc9aa6', Black: '#222225' } },
   { id: 'slacks', name: 'Slacks', mats: ['slacks'], colors: { Navy: '#222b40', Grey: '#74787e', Khaki: '#b8a585', White: '#dedcd6', Black: '#202022', Olive: '#565b45' } },
   { id: 'belt', name: 'Belt', mats: ['belt'], colors: { Black: '#1c1b1a', Brown: '#5a3824', White: '#e4e4e2', Navy: '#1f2a44' } },
   { id: 'shoes', name: 'Shoes', mats: ['shoes', 'laces'], colors: { White: '#eeeeee', Black: '#222224', Grey: '#8c9096', Brown: '#6b4630', Navy: '#26324d' } },
@@ -311,8 +451,9 @@ export const OUTFIT = [
 // stripes on the polo: which, and their colour (drawn by the cloth's own shader, see fabric.js: no picture to load)
 const POLO = OUTFIT.findIndex((p) => p.id === 'shirt');
 OUTFIT.splice(POLO + 1, 0, { id: 'stripes', name: 'Stripes', mats: [], choices: Object.keys(STRIPES) }, { id: 'stripe', name: 'Stripe Color', mats: [], colors: { White: '#ececec', Navy: '#1d2947', Black: '#1b1b1d', Red: '#b3262b', Sky: '#8fbfe0', Green: '#2c6a4b', Yellow: '#e6c04a' } });
-const OUTFIT_KEY = 'pureSwing.outfit';
-const WEARING = Object.fromEntries(OUTFIT.map((p) => [p.id, p.choices?.[0] ?? Object.keys(p.colors)[0]]));
+const OUTFIT_KEY = 'pureSwing.wearing';
+// (till they pick something else: a dark blue hat, a plain blue polo, olive slacks and the rest black, with a white glove)
+const WEARING = { skin: 'Natural', hair: 'Short', beard: 'Stubble', hairColor: 'Blond', hat: 'Fitted', cap: 'Navy', shirt: 'Blue', stripes: 'Plain', stripe: 'White', slacks: 'Olive', belt: 'Black', shoes: 'Black', glove: 'White' };
 try {
   const saved = JSON.parse(localStorage.getItem(OUTFIT_KEY) || '{}');
   for (const p of OUTFIT) if (p.choices ? p.choices.includes(saved[p.id]) : Object.hasOwn(p.colors, saved[p.id])) WEARING[p.id] = saved[p.id];
@@ -330,10 +471,12 @@ try {
   /* storage blocked: the usual build */
 }
 export const build = () => BUILD;
-export { BUILDS };
+/** The builds this golfer can have (none for the robot). */
+export const builds = () => BODIES[KIND]?.builds || {};
 // small parts whose shadows would never be seen on their own
-const MATT = new Set(['shirt', 'slacks', 'hair', 'haircap', 'cap', 'lids']);
-const NO_SHADOW = new Set(['eyes', 'laces', 'buckle', 'trim', 'belt', 'hair', 'haircap', 'lids']);
+const GLAD = new Set(['pump', 'fist', 'big', 'fetch', 'wave', 'stroll', 'tee', 'tee2']);
+const MATT = new Set(['shirt', 'slacks', 'hair', 'hairbase', 'haircap', 'cap', 'lids']);
+const NO_SHADOW = new Set(['eyes', 'laces', 'buckle', 'trim', 'belt', 'hair', 'hairbase', 'haircap', 'lids']);
 // the little untextured pieces: drawn together as one mesh, each keeping its own colour (see gather)
 const SMALL = ['belt', 'buckle', 'trim', 'laces', 'soles'];
 
@@ -687,7 +830,7 @@ export class Golfer {
     if (SHAFT_LOOK) for (const m of Object.values(SHAFT_LOOK)) if (m.envMap === old && old) m.envMap = tex;
   }
 
-  /** Switch between the mannequin ('classic') and the realistic golfer ('real'). */
+  /** Switch between the mannequin ('classic'), the realistic golfer ('real') and Brian ('brian'). */
   setKind(kind) {
     if (kind === KIND) return;
     KIND = kind;
@@ -696,7 +839,7 @@ export class Golfer {
     } catch {
       /* not saved; still switches for now */
     }
-    this.loadModel();
+    return this.loadModel();
   }
 
   /** Put on a colour: piece 'shirt', colour 'Navy' (see OUTFIT). Remembered for next time. */
@@ -732,11 +875,12 @@ export class Golfer {
   shapeUp() {
     const { physique, blocks, fabric } = this.m;
     if (physique) {
-      const B = BUILDS[BUILD];
+      const B = physique.body.builds[BUILD];
       physique.apply(B);
       blocks.size((B.wide[4] + B.deep[4]) / 2, B.wide[0], B.arm[0], B.leg[0]);
     }
     fabric?.fitted();
+    this.m.girth = null;
   }
 
   /** Colour each piece of the model's clothes. The badge on the hat stays readable on light and dark. */
@@ -744,6 +888,23 @@ export class Golfer {
     const mats = this.m?.mats;
     if (!mats) return;
     for (const p of OUTFIT) for (const n of p.mats) mats[n]?.color.set(p.colors[WEARING[p.id]]);
+    const { head } = this.m;
+    // his skin: the photographed one, turned to the colour picked
+    if (head) {
+      const c = new THREE.Color(1, 1, 1);
+      if (WEARING.skin !== 'Natural') {
+        const own = new THREE.Color(MODELS[KIND].tone);
+        c.set(OUTFIT.find((p) => p.id === 'skin').colors[WEARING.skin]);
+        const lum = (q) => 0.21 * q.r + 0.72 * q.g + 0.07 * q.b;
+        const k = lum(c) / lum(own);
+        // (half way to the plain lighter or darker of him, or his lips and cheeks lose their own colour; and the
+        // light he's in brightens him by about as much as the last figure takes off)
+        c.setRGB(c.r / own.r, c.g / own.g, c.b / own.b).lerp(new THREE.Color(k, k, k), 0.5).multiplyScalar(0.52);
+      }
+      for (const n of ['face', 'skin']) mats[n]?.color.copy(c);
+      mats.lids?.color.set(0x8a5a43).multiply(c);
+    }
+    head?.style(WEARING, new THREE.Color(OUTFIT.find((p) => p.id === 'hairColor').colors[WEARING.hairColor]));
     this.m.fabric?.stripe(WEARING.stripes, OUTFIT.find((p) => p.id === 'stripe').colors[WEARING.stripe]);
     if (mats.trim && mats.cap) {
       const { r, g, b } = mats.cap.color;
@@ -840,6 +1001,11 @@ export class Golfer {
   async loadModel() {
     const seq = (this.loadSeq = (this.loadSeq || 0) + 1);
     const files = MODELS[KIND];
+    if (!files) {
+      this.dropModel();
+      if (this.clubDef) this.setClub(this.clubDef);
+      return this.showStandIn();
+    }
     try {
       const [{ GLTFLoader }, { DRACOLoader }, { mergeGeometries }] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/DRACOLoader.js'), import('three/addons/utils/BufferGeometryUtils.js')]);
       const draco = new DRACOLoader().setDecoderPath(DRACO);
@@ -850,11 +1016,11 @@ export class Golfer {
         const early = await window.__early?.[f]?.catch(() => null);
         return early ? loader.parseAsync(early.slice(0), MODEL_DIR.href ?? String(MODEL_DIR)) : loader.loadAsync(url(f));
       };
-      const [main, putt, folds] = await Promise.all([get(files.drive), get(files.putt), files.folds ? loadFolds(url) : null]);
+      const [main, putt, folds, head] = await Promise.all([get(files.drive), get(files.putt), files.folds ? loadFolds(url) : null, files.head ? get(files.head) : null]);
       draco.dispose();
       if (seq !== this.loadSeq) return; // a newer switch is already loading
       this.dropModel();
-      this.useModel(main.scene, { drive: main.animations[0], putt: putt.animations[0] }, mergeGeometries, folds);
+      this.useModel(main.scene, { drive: main.animations[0], putt: putt.animations[0] }, mergeGeometries, folds, head?.scene);
       const m = this.m;
       m.body.visible = false;
       await this.warm?.(m.body);
@@ -873,7 +1039,7 @@ export class Golfer {
     }
   }
 
-  useModel(scene, clips, merge, folds) {
+  useModel(scene, clips, merge, folds, headwear) {
     const body = new THREE.Group(); // body space in metres, like the stand-in's
     body.scale.setScalar(YD);
     const holder = new THREE.Group();
@@ -889,6 +1055,9 @@ export class Golfer {
       lift = -o.geometry.boundingBox.min.y;
     });
     const bits = this.gather(scene, mats, merge);
+    let head = null; // his hat, hair and beard (the robot has his own)
+    if (headwear) scene.traverse((o) => o.isSkinnedMesh && o.material.name === 'face' && (head = o));
+    if (head) head = new Head(headwear, head, scene.getObjectByName('mixamorigHead'));
     const lids = this.addLids(scene, mats);
     scene.traverse((o) => {
       if (!o.isMesh) return;
@@ -896,15 +1065,17 @@ export class Golfer {
       const own = o.material.name === 'shirt' || o.material.name === 'slacks'; // (cloth has a shader of its own: see fabric.js)
       if (o.material.name === 'face' || o.material.name === 'skin') {
         o.material.roughness = 0.52;
-        skin(o.material, o.material.name === 'face' ? 12 : 37);
+        const face = o.material.name === 'face';
+        if (KIND === 'brian') skin(o.material, face ? 13 : 15, 0.3);
+        else skin(o.material, face ? 12 : 37);
       }
-      else if (!(own && o.material.normalMap)) light(o.material, { alone: !o.isSkinnedMesh });
+      else if (!(own && o.material.normalMap) && !o.material.name.startsWith('hair')) light(o.material, { alone: !o.isSkinnedMesh });
       o.receiveShadow = true;
       if (o.material.name === 'skin') o.material.side = THREE.DoubleSide; // (a pinhole in the crook of his elbow)
       o.castShadow = !NO_SHADOW.has(o.material.name);
       o.frustumCulled = false; // the skinned mesh moves well outside its rest-pose bounds
       for (const m of [].concat(o.material)) {
-        if (m.transparent) {
+        if (m.transparent && m.name !== 'hairbase') {
           // hair, eyebrows and lashes: cut out rather than blended, so they never sort wrongly
           m.transparent = false;
           m.alphaTest = 0.4;
@@ -935,7 +1106,7 @@ export class Golfer {
       });
     }
     this.m = {
-      body, holder, mixer, acts, mats, bits, lids, lift, k: 'drive', keys: {},
+      body, holder, mixer, acts, mats, bits, lids, head, lift, k: 'drive', keys: {},
       lh: bone('LeftHand'), rh: bone('RightHand'), lg: bone('LeftHandMiddle1'), rg: bone('RightHandMiddle1'),
       post: POSTURE.map(([n, a]) => ({ bone: bone(n), a })).filter((b) => b.bone),
       qx: new THREE.Quaternion(),
@@ -963,6 +1134,7 @@ export class Golfer {
     this.m.spine = ['Spine', 'Spine1', 'Spine2'].map(bone);
     this.m.neck = ['Neck', 'Head'].map(bone);
     this.m.legs = ['Left', 'Right'].map((S) => ({ up: bone(S + 'UpLeg'), knee: bone(S + 'Leg'), foot: bone(S + 'Foot'), toe: bone(S + 'ToeBase'), at: new THREE.Vector3(), q: new THREE.Quaternion(), toe0: null }));
+    for (const a of Object.values(this.m.arms)) a.fold = foldOf(a, this.m.legs, scene);
     for (const b of [this.m.hips, ...this.m.legs.flatMap((l) => [l.up, l.knee, l.foot, l.toe])]) this.m.touched.push({ bone: b, base: null });
     this.m.cache = {}; // per club: what doesn't change with the ground (see tourSwing)
     this.m.ground = null;
@@ -974,10 +1146,10 @@ export class Golfer {
     this.dress();
     this.m.scene = scene;
     this.m.blocks = new Blocks(scene);
-    this.m.physique = KIND === 'real' ? new Physique(scene, Object.values(acts).flat().map((a) => a.getClip())) : null;
+    this.m.physique = BODIES[KIND] ? new Physique(scene, Object.values(acts).flat().map((a) => a.getClip()), BODIES[KIND]) : null;
     this.shapeUp();
     this.m.fine = [];
-    scene.traverse((o) => o.isSkinnedMesh && ['eyes', 'hair', 'haircap'].includes(o.material.name) && this.m.fine.push({ o, eyes: o.material.name === 'eyes' }));
+    scene.traverse((o) => o.isSkinnedMesh && ['eyes', 'haircap'].includes(o.material.name) && this.m.fine.push({ o, eyes: o.material.name === 'eyes' }));
     this.m.trial = null;
     this.m.tuck = 0.2;
     this.m.bodyM3 = new THREE.Matrix3();
@@ -1621,8 +1793,8 @@ export class Golfer {
       m.slope = g;
       const M = this.mood;
       this.calibrateModel();
-      if (M?.A.pre) {
-        // (on his way to the ball as it's done: he carries on, laid out afresh)
+      if (M) {
+        // (whatever he was in the middle of, he carries on with it, laid out afresh)
         M.rec = null;
         M.lean = undefined;
         this.mood = M;
@@ -1904,6 +2076,12 @@ export class Golfer {
    */
   react(kind, t = 0) {
     const A = kind && ACTS[kind];
+    if (!this.m) {
+      // (the first of them, made of simple shapes, has a couple of tricks of his own)
+      this.mood = null;
+      this.cheer = A && !A.pre ? { t: 0, up: A.live ? 0 : GLAD.has(kind) ? 1 : -1 } : null;
+      return !!this.cheer;
+    }
     const can = this.m?.grip && this.m.addr && this.moves?.has(A?.rec);
     this.mood = A && can ? { kind, A, t, w: A.live ? 0 : 1 } : null;
     return !!this.mood;
@@ -1989,6 +2167,7 @@ export class Golfer {
     const at = _v[0].copy(m.first.hips).addScaledVector(R.gone, 1 - M.w).setY(R.hips);
     m.hips.position.copy(m.hips.parent.worldToLocal(m.body.localToWorld(at)));
     m.hips.updateMatrixWorld(true);
+    this.stoop();
     const y0 = this.root.position.y;
     m.legs.forEach((l, i) => {
       l.at.copy(R.feet[i]).addScaledVector(R.gone, -M.w);
@@ -1999,6 +2178,34 @@ export class Golfer {
     });
     const d = this.bodyPos(m.legs[0].up).sub(this.bodyPos(m.legs[1].up));
     R.face = Math.atan2(-d.z, d.x);
+  }
+
+  /** Where his free hand's fingers are going as he bends for something, in the body's space: the hole, or his tee. */
+  bendsTo(to) {
+    const at = this.mood.cup || this.ballPos;
+    const y = this.mood.hole != null ? (this.mood.hole - this.root.position.y) / YD - 0.045 : at.y + 0.004;
+    return to.copy(at).setY(y).sub(this.mood.rec.gone);
+  }
+
+  /** Down as far as he must go for that hand to get there: whoever was filmed had arms and legs of his own length. */
+  stoop() {
+    const m = this.m;
+    const M = this.mood;
+    const k = M.A.tee && M.A.reach ? keyed(M.A.tee, M.t) * M.w : 0;
+    if (!k) return;
+    const R = m.arms.R;
+    const hand = this.bodyPos(R.hand);
+    const tips = m.body.worldToLocal(this.fingertips(new THREE.Vector3()));
+    const v = this.bendsTo(new THREE.Vector3()).add(hand).sub(tips).sub(this.bodyPos(R.up)); // from his shoulder to where the hand must be
+    const long = this.bodyPos(R.up).distanceTo(this.bodyPos(R.fore)) + this.bodyPos(R.fore).distanceTo(hand);
+    const full = long * 0.95;
+    const out = Math.hypot(v.x, v.z);
+    const over = Math.max(0, out - full * 0.8); // (too far out in front: he leans to it)
+    const down = Math.max(0, -v.y - Math.sqrt(full * full - (out - over) ** 2));
+    if (!over && !down) return;
+    const by = new THREE.Vector3((v.x / (out || 1)) * over, -Math.min(0.4, down), (v.z / (out || 1)) * over).multiplyScalar(k);
+    m.hips.position.copy(m.hips.parent.worldToLocal(m.body.localToWorld(this.bodyPos(m.hips).add(by))));
+    m.hips.updateMatrixWorld(true);
   }
 
   /**
@@ -2082,17 +2289,10 @@ export class Golfer {
     const grips = hold.clone().multiply(G.L.quat);
     if (by) {
       const k = Math.max(together, 1 - by);
-      if (k > 0.001) reach(L, m.body.localToWorld(lead.lerp(_v[0].copy(G.L.pos).applyQuaternion(Q).add(club.position), k)), own[0].slerp(grips, k));
+      if (k > 0.001) reachFolded(L, m.body.localToWorld(lead.lerp(_v[0].copy(G.L.pos).applyQuaternion(Q).add(club.position), k)), own[0].slerp(grips, k), w);
       else set(L, own[0]);
     } else if (w < 1) reach(L, m.body.localToWorld(hand.clone()), grips);
     else set(L, grips);
-    // the other: on the grip, or as it was filmed, his fingertips to the tee (or the ball) when he bends for it
-    const tee = at('tee');
-    if (tee) free.addScaledVector(_v[5].copy(M.cup || this.ballPos).setY((M.cup || this.ballPos).y + 0.004).sub(rec.gone).sub(m.body.worldToLocal(this.fingertips(_v[4]))), tee);
-    const on = by ? by : 1 - off;
-    if (on > 0.001) free.lerp(_v[0].copy(G.R.pos).applyQuaternion(Q).add(club.position), on);
-    if (on > 0.001 || tee || w < 1) reach(R, m.body.localToWorld(free), own[1].slerp(hold.clone().multiply(G.R.quat), on));
-    else set(R, own[1]);
     // his fingers: round the grip, or as open or closed as they were
     const fist = Math.max(rec.curl[1] * 0.85, at('fist'));
     const loose = by ? 1 - by : off;
@@ -2100,6 +2300,24 @@ export class Golfer {
       if (!c.fist) c.bone.quaternion.copy(c.q);
       else c.bone.quaternion.copy(c.q).slerp(_q[0].copy(c.open || c.q).slerp(c.fist, c.open ? 0.28 + 0.72 * fist : fist), loose);
     }
+    R.hand.updateMatrixWorld(true);
+    // the other: on the grip, or as it was filmed, his fingertips to the tee (or the ball) when he bends for it
+    const tee = at('tee');
+    if (tee) free.addScaledVector(this.bendsTo(_v[5]).sub(m.body.worldToLocal(this.fingertips(_v[4]))), tee);
+    const on = by ? by : 1 - off;
+    if (on > 0.001) free.lerp(_v[0].copy(G.R.pos).applyQuaternion(Q).add(club.position), on);
+    if (on > 0.001 || tee || w < 1) reachFolded(R, m.body.localToWorld(free), own[1].slerp(hold.clone().multiply(G.R.quat), on), w);
+    else set(R, own[1]);
+    // neither arm through his own body
+    const [waist, neck, l, r] = [m.hips, m.neck[0], L.up, R.up].map((b) => b.getWorldPosition(new THREE.Vector3()));
+    const up = neck.sub(waist);
+    const tall = up.length();
+    up.divideScalar(tall);
+    const side = l.sub(r);
+    side.addScaledVector(up, -side.dot(up)).normalize();
+    const trunk = { hips: waist, up, long: tall, side, front: side.clone().cross(up), rows: (m.girth ||= girthOf(m.scene, (n) => m.scene.getObjectByName('mixamorig' + n))), size: m.hips.matrixWorld.getMaxScaleOnAxis() };
+    M.clear ||= [{}, {}];
+    if (w > 0) [L, R].forEach((a, i) => clearOf(a, trunk, M.clear[i], t, w));
   }
 
   /** Everything of him that's drawn, his club too. */
@@ -2142,6 +2360,25 @@ export class Golfer {
     m.legs.forEach((l, i) => plant(l, feet[i].at.lerp(S.feet[i].at, 1 - w), feet[i].q.slerp(S.feet[i].q, 1 - w)));
   }
 
+  /** The middle of his head, in the world (null for the one made of simple shapes). */
+  faceAt(to) {
+    const b = this.m?.neck?.[1];
+    return b ? to.set(0, 0.085, 0.02).applyMatrix4(b.matrixWorld) : null;
+  }
+
+  /** Lift his face from the ball to the camera (0–1): while you choose how he looks. */
+  chinUp(to, dt) {
+    const w = (this.chin = (this.chin || 0) + (to - (this.chin || 0)) * (1 - Math.exp(-dt * 4)));
+    if (w < 0.002 || !this.m?.neck?.[1]) return void (to || (this.chin = 0));
+    this.m.neck.forEach((b, i) => {
+      const n = (b.userData.nod ||= { from: new THREE.Quaternion(), now: new THREE.Quaternion(9) });
+      if (!b.quaternion.equals(n.now)) n.from.copy(b.quaternion); // (he isn't posed again every frame)
+      b.quaternion.setFromAxisAngle(X_AXIS, -w * (i ? 0.62 : 0.45)).multiply(n.from);
+      n.now.copy(b.quaternion);
+    });
+    this.m.neck[0].updateWorldMatrix(false, true);
+  }
+
   /** Leave out what can't be seen from here: his eyes from behind him or far off, his hair from far off. */
   detail(camera) {
     const m = this.m;
@@ -2151,11 +2388,12 @@ export class Golfer {
       for (const { o, r } of m.club.userData.tiny) o.visible = r * near > 1.2; // (pixels, near enough)
       for (const o of m.club.userData.fine) o.geometry = near * 0.07 > 40 ? o.userData.near : o.userData.far;
     }
-    if (!m.fine.length) return;
+    if (!m.fine.length && !m.head) return;
     const head = _v[0].setFromMatrixPosition(m.neck[1].matrixWorld);
     const to = _v[1].copy(camera.position).sub(head);
     const px = (camera.projectionMatrix.elements[5] / Math.max(0.1, to.length())) * 100; // how big he is on screen
     const ahead = _v[2].setFromMatrixColumn(m.neck[1].matrixWorld, 2).dot(to) > -0.1 * to.length(); // the camera's on the side he faces
+    m.head?.detail(px * 4.1, ahead); // (pixels to a metre of him, near enough)
     for (const { o, eyes } of m.fine) o.visible = eyes ? ahead && px > 20 : px > 8;
   }
 
@@ -2250,15 +2488,17 @@ export class Golfer {
       const w = smooth(clamp01(sw.d / 0.35));
       this.mPose(k, tDown, tBack(top), 1 - w, fixW);
     } else if (sw.stage === 'through') {
-      this.mPose(k, this.throughAt(sw.t, sw.topB ?? 1, sw.tD), 0, 0, fixW);
+      this.mPose(k, this.throughAt(sw.t, sw.topB ?? 1, sw.tD, sw.tap), 0, 0, sw.tap ? 1 : fixW);
     } else if (prac) this.mPose(k, K.addr, prac.T, prac.w);
     else this.mPose(k, K.addr);
   }
 
-  /** Where in the captured swing he is, t seconds after impact, from how far back it went (topB) and how long it took to come down (tD). */
-  throughAt(time, topB, tD) {
+  /** Where in the captured swing he is, t seconds after impact, from how far back it went (topB) and how long it took to come down (tD). tap: a tap-in, stopped short. */
+  throughAt(time, topB, tD, tap = false) {
     const m = this.m;
     const K = m.keys[m.k];
+    // (a hand's width past the ball, well behind it all the way: it mustn't look hit twice)
+    if (tap) return K.imp + (K.fin - K.imp) * 0.1 * (1 - (1 - clamp01(time / 0.3)) ** 2);
     const reach = Math.min(1, topB * 1.1);
     // the finish mirrors the backswing: a chip stops low, a full swing wraps right round
     const at = !this.putter && m.tour?.at;
@@ -2315,6 +2555,17 @@ export class Golfer {
       slide = P ? 0 : 0.06 + 0.03 * f;
       look = 1 - smooth(clamp01((sw.t - 0.1) / 0.4)); // eyes on the ball until it's gone, then up to watch it
     }
+    const C = this.cheer;
+    if (C?.up) {
+      // his arms up and a couple of hops; or he hangs his head
+      C.t += this.dt || 0;
+      const k = smooth(clamp01(C.t / 0.45));
+      arm += (C.up > 0 ? -2.3 - 0.35 * Math.sin(C.t * 9) - arm : -0.25 - arm) * k;
+      turn *= 1 - k;
+      hinge *= 1 - k;
+    }
+    if (this.body) this.body.position.y = C?.up > 0 ? Math.abs(Math.sin(C.t * 5.2)) * 0.16 * clamp01(C.t * 3) * clamp01(3.2 - C.t) * YD : 0;
+    if (this.neck) this.neck.rotation.x = C?.up < 0 ? 0.5 * smooth(clamp01(C.t / 0.8)) : 0;
     this.upper.rotation.y = -turn;
     if (this.neck) this.neck.rotation.y = P ? 0 : turn * 0.6 * look; // the head stays quiet while the shoulders turn
     if (this.body) this.body.position.x = slide * YD;

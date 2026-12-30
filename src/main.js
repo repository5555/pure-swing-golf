@@ -2,18 +2,19 @@ import { HOLES, buildHole, buildRange, surfaceAt, lieAt, LIE_NAMES, useCourse, c
 import { offerRecord, holeDone as bestHole, roundDone, bestsHTML, clearBests } from './bests.js';
 import { Renderer } from './render.js';
 import { SwingPad, shapeName, setDifficulty, TUNING } from './swing.js';
-import { CLUBS, flightName, createShot, advance, shotLanding, prepareClubs, expectedCarry, powerToCarry, powerToPutt, PUTT_MAX, elevationLoss } from './shot.js';
+import { CLUBS, flightName, createShot, advance, shotLanding, prepareClubs, expectedCarry, powerToCarry, powerToPutt, puttRoll, PUTT_MAX, elevationLoss } from './shot.js';
 import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { clamp, lerp, dist, fwd, right, headingTo, rad } from './util.js';
 import { ShotView, CUP_DEPTH, CUP_R, TIMES } from './view3d.js';
-import { golferKind, OUTFIT, outfit, BUILDS, build } from './golfer.js';
+import { golferKind, GOLFERS, OUTFIT, outfit, builds, build } from './golfer.js';
 import { SETTINGS, LEVELS } from './quality.js';
 import { buildTerrain } from './terrain.js';
 import { PHYS, SURF, GRAV, YD } from './physics.js';
 import { Tutorial } from './tutorial.js';
 import { golfBallURL } from './ballart.js';
-import { asItFlies, before, cast, finishFor, onceDone } from './scenes.js';
+import { Show } from './show.js';
+import { asItFlies, greatOne, wideOne, before, cast, finishFor, onceDone } from './scenes.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('world');
@@ -55,6 +56,7 @@ const G = {
   view: 'map', // '3d' = behind-the-golfer shot view, 'map' = overhead
   viewChangedAt: 0,
 };
+const show = new Show(shotView, G, CLUBS); // (what goes on behind the start screen)
 
 function setView(v) {
   if (G.view === v) return;
@@ -80,6 +82,15 @@ function swingState(now) {
     }
     if (R.t < 0) return { stage: 'down', topB, d: (R.t + down) / down, real: true };
     return { stage: 'through', t: R.t, topB, tD: R.data.tD };
+  }
+  if (G.tap) {
+    // tapping one in: a little stroke of his own (see tapIn)
+    const { t } = G.tap;
+    const ease = (x) => x * x * (3 - 2 * x);
+    if (t < TAP.back) return { stage: 'address' };
+    if (t < TAP.down) return { stage: 'back', b: TAP.b * ease((t - TAP.back) / (TAP.down - TAP.back)) };
+    if (!G.tap.hit) return { stage: 'down', topB: TAP.b, d: clamp((t - TAP.down) / (TAP.hit - TAP.down), 0, 1) ** 1.5, real: true };
+    return { stage: 'through', t: t - TAP.hit, topB: TAP.b, tD: 0.2, tap: true };
   }
   const g = pad.geo;
   const lastS = pad.samples[pad.samples.length - 1];
@@ -132,9 +143,11 @@ function prefetchHole(i) {
 }
 
 function loadHole(hole, maxWind) {
+  show.stop();
   G.hole = hole;
   G.after = null;
   G.timer = 0;
+  G.tap = null;
   renderer.setHole(hole);
   shotView.setHole(hole, renderer.ground, renderer.noise);
   G.strokes = 0;
@@ -209,6 +222,7 @@ function prepareShot() {
   if (G.replay) endReplay();
   endTeeUp();
   endPractice();
+  G.tap = null;
   $('replayBtn').classList.add('hidden');
   G.state = 'aim';
   G.shot = null;
@@ -308,6 +322,7 @@ function takeShot(r) {
   G.prev = { x: G.ball.x, y: G.ball.y, strokes: G.strokes };
   G.strokes++;
   G.shot = struck(r, setUpFor(r));
+  G.shot.tapIn = !!r.tapIn;
   sfx.impact(r.contact, G.club, G.shot.launch.ballMph, { lie: G.lie, label: r.contactLabel, rollMph: G.shot.launch.rollMph });
   shotView.impactFx({ x: G.ball.x, y: G.ball.y, aim: G.aim, lie: G.lie, club: G.club, label: r.contactLabel, path: r.path, power: r.power });
   if (G.shot.phase === 'flight') sfx.flight(G.shot.launch.ballMph, G.shot.T);
@@ -331,12 +346,12 @@ function takeShot(r) {
   G.followBall = true;
   // Watch the start of the flight from behind the golfer, then cut to a camera by the landing spot.
   // Putts and short pitches stay behind the golfer the whole way.
-  shotView.startShot();
+  shotView.startShot(!!G.tap);
   G.shotClock = 0;
   G.camPlan = camPlan(G.shot, G.ballCam, false);
   directFlight(r);
   setReading(false);
-  G.replayData = {
+  if (!r.tapIn) G.replayData = {
     shot: G.shot,
     phase0: G.shot.phase,
     ball: { x: G.ball.x, y: G.ball.y },
@@ -441,7 +456,8 @@ const SCENES = { all: ['Every Shot', 1], lots: ['Often', 0.8], some: ['Sometimes
 function directFlight(r) {
   const shot = G.shot;
   G.scene = G.did = null;
-  if (shot.tapIn || !shotView.golfer.shown) return;
+  if (!shotView.golfer.shown) return;
+  if (shot.tapIn) return; // (his putter stops just past where the ball was, and stays there: see swingState)
   const { x, y, events } = shot.sim;
   const n = x.length - 1;
   // (however else he takes it, he finishes his swing: a putt's, a chip's or a full one)
@@ -449,12 +465,19 @@ function directFlight(r) {
   if (G.mode === 'range' || shot.putt || shot.phase !== 'flight' || shot.T < 2 || G.view !== '3d') return;
   const lost = events.find((e) => e.type === 'water' || e.type === 'ob');
   const pin = G.hole.pin;
-  const scene = asItFlies({
-    contact: r.contact,
+  const from = dist(x[0], y[0], pin.x, pin.y);
+  // (wide of the flag, if that's in reach; if not, of where he was aiming)
+  const side = right(from < G.club.carry * 1.25 ? headingTo(x[0], y[0], pin.x, pin.y) : G.aim);
+  const how = {
     end: lost ? lost.type : lieAt(G.hole, x[n], y[n]),
-    close: dist(x[n], y[n], pin.x, pin.y) < Math.max(4, dist(x[0], y[0], pin.x, pin.y) * 0.04),
+    off: (x[n] - x[0]) * side.x + (y[n] - y[0]) * side.y,
+    from, left: dist(x[n], y[n], pin.x, pin.y), went: dist(x[0], y[0], x[n], y[n]), reach: G.club.carry, tee: G.lie === 'tee', par: G.hole.par, contact: r.contact,
+  };
+  const scene = asItFlies({
+    ...how,
+    great: greatOne(how),
+    wide: wideOne(how),
     T: shot.T,
-    tee: G.lie === 'tee',
     always: G.scenes === 'all', // (whatever camera's been picked)
     often: ['variety', 'classic', 'golfer'].includes(G.ballCam) ? SCENES[G.scenes][1] * 0.9 : 0,
   });
@@ -529,6 +552,9 @@ function onShotEvent(ev, now) {
       sfx.land(s.lastEvent.surface, s.lastEvent.speed);
       if (s.lastEvent.surface === 'bunker') shotView.sandLandFx(G.ball.x, G.ball.y, s.lastEvent.speed);
       break;
+    case 'rock':
+      sfx.rock(s.lastEvent.speed);
+      break;
     case 'lip':
       sfx.lip();
       hud.toast('Lipped Out!', 'warn');
@@ -558,15 +584,25 @@ function onShotEvent(ev, now) {
       const name = hud.scoreName(G.strokes, G.hole.par);
       if (G.strokes <= G.hole.par - 1) setTimeout(sfx.chime, 250);
       hud.toast(name, G.strokes < G.hole.par ? 'good' : '', 2200);
-      noteRecords(true);
       hud.setMulligan(false);
-      hud.showResult({
+      if (s.tapIn) {
+        // (nothing to report: he takes his ball out, and on we go)
+        G.timer = 1.1;
+        if (G.tap && G.scenes !== 'off' && (G.scenes === 'all' || Math.random() < 0.6)) {
+          G.timer = 3.1;
+          const { tap } = G;
+          setTimeout(() => G.tap === tap && G.state === 'holed' && G.timer > 1.5 && shotView.cutToGolfer({ act: 'fetch', views: ['side', 'quarter', 'front'] }), 750);
+        }
+      } else {
+        noteRecords(true);
+        hud.showResult({
         banner: `In the Hole! · ${name}`,
         outcome: [...shotOutcome(), ['Strokes', G.strokes]],
         next: 'Continue',
         delay: 1700,
-      });
-      showScene(ev, 1500);
+        });
+        showScene(ev, 1000);
+      }
       G.after = () => {
         G.scores[G.holeIdx] = G.strokes;
         G.state = 'done';
@@ -838,6 +874,7 @@ function replayEvent(ev, s) {
     sfx.splash();
     shotView.waterFx(s.sim);
   } else if (ev === 'tree') sfx.tree();
+  else if (ev === 'rock') sfx.rock(e.speed);
   else if (ev === 'lip') sfx.lip();
   else if (ev === 'holed') {
     sfx.cup();
@@ -1100,10 +1137,11 @@ function setPin(out) {
 }
 $('pinBtn').addEventListener('click', () => setPin(!G.pinOut));
 
-// ── Tap in: inside two feet on the green, knock it in with one touch ──
+// ── Tap in: inside two feet on the green, knock it in with one touch: he steps up and does it, no card after ──
+const TAP = { back: 0.45, down: 0.85, hit: 1.08, b: 0.15 }; // (seconds: when he starts back, starts down, and hits it; b: how far back)
 const TAP_IN = 2 / 3; // yards
 function canTapIn() {
-  return G.state === 'aim' && G.mode !== 'range' && !G.replay && !G.flyby && G.hole && G.lie === 'green' && dist(G.ball.x, G.ball.y, G.hole.pin.x, G.hole.pin.y) < TAP_IN;
+  return G.state === 'aim' && !G.tap && !G.prac && G.mode !== 'range' && !G.replay && !G.flyby && G.hole && G.lie === 'green' && dist(G.ball.x, G.ball.y, G.hole.pin.x, G.hole.pin.y) < TAP_IN;
 }
 function tapIn() {
   if (!canTapIn()) return;
@@ -1114,21 +1152,37 @@ function tapIn() {
   // a firm little stroke straight at the middle of the cup (a foot past, so nothing turns it away)
   const d = dist(b.x, b.y, p.x, p.y) + 0.3;
   const power = Math.pow(d / PUTT_MAX, 1 / 1.4);
-  takeShot({
+  const r = {
     tapIn: true, putter: true, power, rawPower: power, overswing: 0, tB: 0.3, tD: 0.15, pause: 0, tempo: 2, idealTempo: 2, tempoScore: 1, paceLn: 0, paceScore: 1,
     straightErr: 0, straightScore: 1, fingerAngle: 0, path: 0, face: 0, startDeg: 0, curveDeg: 0, contact: 1, contactLabel: 'Pure', contactMult: 1, paceMult: 1,
     strikePx: 0, strikeOff: 0, strikeSide: 'Toe', strikeMult: 1, shank: false, shape: 'Straight', tip: 'Tapped in',
-  });
+  };
+  endTeeUp();
+  setReading(false);
+  if (G.view !== '3d' || !shotView.golfer.shown || !shotView.stepUp(G, { act: null, views: pick([['side', 'front', 'quarter'], ['front', 'side', 'quarter'], ['quarter', 'side', 'front']]) })) return takeShot(r);
+  G.tap = { t: 0, r, hit: false };
+  pad.setEnabled(false);
 }
+function tapTick(dt) {
+  if (!G.tap) return;
+  G.tap.t += dt;
+  if (G.tap.hit || G.tap.t < TAP.hit) return;
+  G.tap.hit = true;
+  if (G.state === 'aim') takeShot(G.tap.r);
+  else G.tap = null;
+}
+// (seen enough: on to the next hole)
+window.addEventListener('pointerdown', () => {
+  if (G.tap?.hit && G.state === 'holed') G.timer = Math.min(G.timer, 0.05);
+});
 $('tapBtn').addEventListener('click', tapIn);
 // …and from the shot card: close it, line up, and knock it in
 $('repTap').addEventListener('click', () => {
   $('repTap').classList.add('hidden');
   hud.hideReport();
   if (G.state === 'settle' && G.after) {
-    const fn = G.after;
     G.after = null;
-    fn();
+    prepareShot();
   }
   tapIn();
 });
@@ -1140,7 +1194,7 @@ $('pad').addEventListener('pointerdown', () => setReading(false));
 let practiceWait = 0;
 function practiceSwing(tries = 0) {
   clearTimeout(practiceWait);
-  if (G.state !== 'aim' || G.replay || G.flyby || G.teeing) return;
+  if (G.state !== 'aim' || G.replay || G.flyby || G.teeing || G.tap) return;
   if (G.prac) {
     // (changed your mind)
     if (G.prac === 'ready') stepIn();
@@ -1544,8 +1598,8 @@ function updateSlope() {
 
 /**
  * Reading a putt: how far the hole is above or below the ball (rise, yards; + uphill), and how long it
- * plays: the flat-green putt that takes the same stroke, from the slope the ball feels all along the line
- * (as the physics pulls it: downhill helps it on, uphill holds it back) and how the surface slows it.
+ * plays: how far the same stroke would send it on the level, from the slope the ball feels all along the line
+ * (as the physics pulls it: downhill helps it on, uphill holds it back). Fringe in the way is already in the stroke.
  */
 /**
  * Off the green: how far the hole is above or below the ball (rise, yards) and the distance the shot
@@ -1577,7 +1631,7 @@ function greenRead() {
   const uy = (p.y - b.y) / d;
   const GK = (YD * PHYS.slopeScale) / 0.06;
   const N = Math.max(8, Math.ceil(d));
-  let plays = 0;
+  let work = 0;
   for (let i = 0; i < N; i++) {
     const t = (i + 0.5) / N;
     const x = b.x + (p.x - b.x) * t;
@@ -1594,14 +1648,14 @@ function greenRead() {
       help = m < 0.004 ? 0 : -(5 / 7) * GRAV * (g.x * ux + g.y * uy) * (m > 0.5 ? 0.5 / m : 1);
     }
     const roll = (SURF[surf] || SURF.rough).roll;
-    plays += (Math.max(roll * 0.1, roll - help) / SURF.green.roll) * (d / N);
+    work += Math.max(roll * 0.1, roll - help) * (d / N);
   }
-  return { rise, plays: Math.max(d * 0.15, plays) };
+  return { rise, plays: Math.max(d * 0.15, puttRoll(G.hole, b, Math.atan2(ux, -uy), Math.sqrt(2 * work * YD))) };
 }
 
 function pickClub() {
   const d = distToPin();
-  if (G.lie === 'green' || (G.lie === 'fringe' && d < 15)) return setClub(CLUBS.findIndex((c) => c.putter));
+  if (G.lie === 'green' || G.lie === 'fringe') return setClub(CLUBS.findIndex((c) => c.putter));
   const usable = CLUBS.map((c, i) => ({ c, i }))
     // No driver off the deck, and no fairway wood out of deep rough or sand.
     .filter((o) => !o.c.putter && (o.c.id !== 'DR' || G.lie === 'tee') && (o.c.id !== '3W' || (G.lie !== 'deep' && G.lie !== 'bunker')))
@@ -1793,8 +1847,10 @@ function updateCamera(dt) {
 
 function update(dt, now) {
   G.now = now;
+  showTick(dt);
   practiceTick(now);
   teeUpTick();
+  tapTick(dt);
   updateButtons();
   if (G.mode === 'range') quickFireTick(now);
   if (G.flyby) return updateFlyby(dt);
@@ -1869,7 +1925,8 @@ function loop(now) {
   const fading = now - G.viewChangedAt < 600;
   if (G.view === 'map' || fading) renderer.draw({ ...G, ballHidden: G.state === 'done', sink: G.sink }, now);
   if ((G.view === '3d' || fading) && shotView.hole) {
-    shotView.update(dt, now, G, swingState(now));
+    if (show.on) shotView.update(dt, now, show.G, show.swing());
+    else shotView.update(dt, now, G, swingState(now));
     shotView.render();
   }
   showSpeed(now);
@@ -2265,13 +2322,13 @@ async function whenReady(btn, go) {
   if (btn.classList.contains('waiting')) return;
   const b = btn.querySelector('b');
   const name = b.textContent;
-  if (!document.body.classList.contains('course-ready')) {
-    btn.classList.add('waiting');
-    b.textContent = 'Getting Ready…';
-    await Promise.race([shotView.whenReady, new Promise((ok) => setTimeout(ok, 20000))]);
-    btn.classList.remove('waiting');
-    b.textContent = name;
-  }
+  btn.classList.add('waiting');
+  b.textContent = 'Getting Ready…';
+  if (!document.body.classList.contains('course-ready')) await Promise.race([shotView.whenReady, new Promise((ok) => setTimeout(ok, 20000))]);
+  // (a moment for it to be seen: laying out a hole takes a second or so, the first time)
+  await new Promise((ok) => setTimeout(ok, 40));
+  btn.classList.remove('waiting');
+  b.textContent = name;
   go();
 }
 $('startBtn').addEventListener('click', () => {
@@ -2305,49 +2362,63 @@ function startCoast() {
   G.scores = [];
   startHole(0);
 }
-// the realistic golfer: a work in progress, switched on and off from the title screen
-const showReal = () => {
-  const on = golferKind() === 'real';
-  $('realBtn').setAttribute('aria-checked', String(on));
-  $('realState').textContent = on ? 'On' : 'Off';
-  $('outfitBtn').classList.toggle('hidden', !on); // only he has clothes to change
+// Your Golfer: which of them it is, his build, and what he wears: a row of colours for each piece, tried on straight away
+const showWho = () => {
+  $('golferNow').textContent = `${GOLFERS[golferKind()]} · Build and Outfit`;
+  $('whoPick').innerHTML = Object.entries(GOLFERS)
+    .map(([k, name]) => `<button role="radio" aria-checked="${k === golferKind()}" data-who="${k}"><b>${name}</b></button>`)
+    .join('');
 };
-$('realBtn').addEventListener('click', () => {
-  shotView.golfer.setKind(golferKind() === 'real' ? 'classic' : 'real');
-  showReal();
-});
-showReal();
-// his build, and what he wears: a row of colours for each piece, tried on straight away
-const showOutfit = () => {
+showWho();
+// (a colour only matters for what he has on)
+const dimRows = () => {
   const on = outfit();
-  const builds = Object.entries(BUILDS)
+  const off = { 'Stripe Color': on.stripes === 'Plain', 'Hat Color': on.hat === 'None', 'Hair Color': on.hair === 'Bald' && on.beard === 'None' };
+  for (const [n, x] of Object.entries(off)) $('outfitRows').querySelector(`[aria-label="${n}"]`)?.classList.toggle('off', x);
+};
+const showOutfit = () => {
+  // (the robot comes as he is)
+  if (!Object.keys(builds()).length) return void ($('outfitRows').innerHTML = `<p class="fit-note">${GOLFERS[golferKind()]} comes as he is. Pick Version 3 or 4 to choose his build, skin, hair, hat and clothes.</p>`);
+  const on = outfit();
+  const all = builds();
+  const shapes = Object.entries(all)
     .map(([n, b]) => `<button class="choice" role="radio" aria-checked="${n === build()}" data-build="${n}" data-note="About ${b.lb} lb">${n}</button>`)
     .join('');
-  $('outfitRows').innerHTML = `<div class="fit-row" role="radiogroup" aria-label="Build"><span><b>Build</b><small>About ${BUILDS[build()].lb} lb</small></span><div>${builds}</div></div>` + OUTFIT.map((p) => `<div class="fit-row" role="radiogroup" aria-label="${p.name}"><span><b>${p.name}</b><small>${on[p.id]}</small></span><div>${(p.choices ? p.choices.map((n) => [n]) : Object.entries(p.colors))
+  $('outfitRows').innerHTML = `<div class="fit-row" role="radiogroup" aria-label="Build"><span><b>Build</b><small>About ${all[build()].lb} lb</small></span><div>${shapes}</div></div>` + OUTFIT.map((p) => `<div class="fit-row" role="radiogroup" aria-label="${p.name}"><span><b>${p.name}</b><small>${on[p.id]}</small></span><div>${(p.choices ? p.choices.map((n) => [n]) : Object.entries(p.colors))
     .map(([n, c]) => `<button role="radio" aria-checked="${n === on[p.id]}" data-piece="${p.id}" data-color="${n}" ${c ? `aria-label="${n}" style="--c:${c}"></button>` : `class="choice">${n}</button>`}`)
     .join('')}</div></div>`).join('');
+  dimRows();
 };
 const setDressing = (on) => {
-  if (on) {
-    showOutfit();
-    $('outfitRows').querySelector('[aria-label="Stripe Color"]').classList.toggle('off', outfit().stripes === 'Plain');
-  }
+  if (on) showOutfit();
   $('outfit').classList.toggle('hidden', !on);
   document.body.classList.toggle('dressing', on);
+  if (on) show.stop();
   shotView.dressing = on;
 };
-$('outfitBtn').addEventListener('click', () => setDressing(true));
+$('golferBtn').addEventListener('click', () => setDressing(true));
+$('whoPick').addEventListener('click', async (e) => {
+  const k = e.target.closest('button[data-who]')?.dataset.who;
+  if (!k || k === golferKind()) return;
+  const ready = shotView.golfer.setKind(k);
+  showWho();
+  showOutfit();
+  shotView.applyOffset(); // (the panel's a different height)
+  $('whoPick').classList.add('busy'); // (till he's loaded)
+  await ready;
+  if (golferKind() === k) $('whoPick').classList.remove('busy');
+});
 $('outfitDone').addEventListener('click', () => setDressing(false));
 $('outfitRows').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-piece], button[data-build]');
   if (!b) return;
+  shotView.closeUp = ['skin', 'hair', 'beard', 'hairColor', 'hat', 'cap'].includes(b.dataset.piece);
   if (b.dataset.build) shotView.golfer.setBuild(b.dataset.build);
   else shotView.golfer.wear(b.dataset.piece, b.dataset.color);
   const row = b.closest('.fit-row');
   for (const o of row.querySelectorAll('button')) o.setAttribute('aria-checked', String(o === b));
   row.querySelector('small').textContent = b.dataset.color || b.dataset.note;
-  // (the stripes' colour only matters with stripes on)
-  if (b.dataset.piece === 'stripes') $('outfitRows').querySelector('[aria-label="Stripe Color"]').classList.toggle('off', b.dataset.color === 'Plain');
+  dimRows();
 });
 // Quick tutorial: shown the first time the game is opened, and from the title screen.
 const TUT_KEY = 'pureSwing.tutorialSeen';
@@ -2432,10 +2503,62 @@ document.addEventListener('fullscreenchange', () => {
 });
 syncFs();
 $('resumeBtn').addEventListener('click', () => $('title').classList.add('hidden'));
+/**
+ * Behind the start screen there's always something going on (see show.js): unless he's being dressed, or a shot's still
+ * on its way. The game's left as it was.
+ */
+function showTick(dt) {
+  if (!shotView.titleCam || show.off) return;
+  if (!show.on) {
+    if (!document.body.classList.contains('course-ready') || document.body.classList.contains('dressing') || !['title', 'aim', 'done'].includes(G.state)) return;
+    if (G.flyby || G.replay || G.prac || G.tap) return;
+    endTeeUp();
+    show.was = G.view;
+    if (shotView.chip.kind !== 'none') setView('3d');
+    show.start();
+    if (!show.on) return;
+  }
+  try {
+    show.tick(dt);
+  } catch (e) {
+    // (it's only for show: never mind it, then)
+    console.warn('start screen:', e);
+    endShow();
+    show.off = true;
+  }
+}
+// (on the start screen, with no round under way, it goes round the holes of both courses)
+show.dark = (on) => $('showDark').classList.toggle('on', on);
+show.elsewhere = () => {
+  const all = [...[0, 1, 2].map((i) => ['demo', i]), ...[...Array(9).keys()].map((i) => ['coast', i])];
+  // (the first of them by the sea: whatever the graphics have to get ready for that is done here, behind the fade)
+  const fresh = !show.toured;
+  show.toured = true;
+  const at = (show.places ||= all.sort(() => Math.random() - 0.5)).findIndex(([c, i]) => (c !== currentCourse() || i !== (show.holeIdx || 0)) && (!fresh || (c === 'coast' && i > 1 && i < 7)));
+  const [[course, i]] = show.places.splice(at, 1);
+  if (!show.places.length) show.places = null;
+  let hole;
+  return [
+    () => {
+      useCourse(course);
+      show.holeIdx = G.holeIdx = i;
+      hole = buildHole(i);
+      hole.world?.(0, 0);
+    },
+    () => buildTerrain(hole),
+    () => atTee(hole),
+  ];
+};
+function endShow() {
+  if (!show.on) return;
+  show.stop();
+  setView(show.was);
+}
 // While the title is up: hide the HUD and let the camera drift around the golfer on the tee.
 const syncTitle = () => {
   const on = !$('title').classList.contains('hidden');
   document.body.classList.toggle('at-title', on);
+  if (!on) endShow();
   shotView.titleCam = on;
 };
 new MutationObserver(syncTitle).observe($('title'), { attributes: true, attributeFilter: ['class'] });
@@ -2450,6 +2573,7 @@ $('doneNext').addEventListener('click', () => {
 
 $('doneMenu').addEventListener('click', () => {
   hud.hideHoleDone();
+  G.state = 'title'; // (that round's over: the start screen can go where it likes)
   $('resumeBtn').classList.add('hidden');
   $('title').classList.remove('hidden');
 });
@@ -2477,26 +2601,29 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 prepareClubs();
 
 // Show the first hole behind the title screen.
-G.hole = buildHole(0);
-renderer.setHole(G.hole);
-hud.setHole(G.hole, HOLES.length);
-G.ball = { x: G.hole.tee.x, y: G.hole.tee.y - 1, z: 0 };
-fitCamera([[0, 0], [G.hole.bounds.w, G.hole.bounds.h]], 0);
-G.cam = { ...G.camTarget };
-// …and the golfer standing on its tee in 3D, for the title screen's backdrop.
-shotView.setHole(G.hole, renderer.ground, renderer.noise);
-G.lie = 'tee';
-pickClub();
-autoAim();
-shotView.placeBall(G);
-setView('3d');
+function atTee(hole) {
+  G.hole = hole;
+  renderer.setHole(G.hole);
+  hud.setHole(G.hole, HOLES.length);
+  G.ball = { x: G.hole.tee.x, y: G.hole.tee.y - 1, z: 0 };
+  fitCamera([[0, 0], [G.hole.bounds.w, G.hole.bounds.h]], 0);
+  G.cam = { ...G.camTarget };
+  // …and the golfer standing on its tee in 3D, for the title screen's backdrop.
+  shotView.setHole(G.hole, renderer.ground, renderer.noise);
+  G.lie = 'tee';
+  pickClub();
+  autoAim();
+  shotView.placeBall(G);
+  setView('3d');
+}
+atTee(buildHole(0));
 $('noChip').classList.toggle('hidden', shotView.chip.kind !== 'none');
 shotView.prepare().then(() => {
   document.body.classList.add('course-ready');
 });
 
 // Handy for tuning from the browser console.
-window.__golf = { G, pad, renderer, startHole, startRange, shotView, prepareShot, takeShot, startReplay, endReplay, step: (dt, now) => { update(dt, now); shotView.update(dt, now, G, swingState(now)); } };
+window.__golf = { G, pad, renderer, startHole, startRange, shotView, prepareShot, takeShot, startReplay, endReplay, show, step: (dt, now) => { update(dt, now); shotView.update(dt, now, show.G || G, show.on ? show.swing() : swingState(now)); } };
 
 // The title framing depends on the menu height, which settles once the fonts arrive.
 document.fonts?.ready.then(() => shotView.applyOffset());
