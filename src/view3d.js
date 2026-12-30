@@ -977,7 +977,8 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
           // on the coast, any steep face is bare rock (the painted ground would only smear down it)
           vec3 wn = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
           if (wn.y < 0.0) wn = -wn;
-          float rockW = 1.0 - smoothstep(0.42, 0.72, wn.y);
+          // (how steep goes by the rounded ground, or a bank only just steep enough comes out in tiles)
+          float rockW = 1.0 - smoothstep(0.42, 0.72, mix(wn.y, inverseTransformDirection(normalize(vNormal), viewMatrix).y, 0.85));
           rockW = max(rockW, (1.0 - smoothstep(0.6, 2.2, vWPos.y)) * (1.0 - smoothstep(0.82, 0.95, wn.y)));
           if (rockW > 0.01) diffuseColor.rgb = mix(diffuseColor.rgb, rockTone(vWPos, wn, uDetail), rockW);
         }
@@ -3400,6 +3401,72 @@ export class ShotView {
     this.camera.fov = view.fov;
     this.frameGolfer();
     return true;
+  }
+
+  /** A picture of his head and shoulders, w pixels square, on a canvas of its own. It's drawn over this frame: the next goes on top. */
+  faceShot(w = 200) {
+    const go = this.golfer;
+    const r = this.renderer;
+    const el = r.domElement;
+    const px = Math.min(w * 2, el.width, el.height);
+    const pic = new THREE.WebGLRenderTarget(px, px, { type: THREE.HalfFloatType, samples: 4 });
+    const cam = new THREE.PerspectiveCamera(10.4, 1, 0.1, 4000);
+    const neck = go.m?.neck || [];
+    const kept = neck.map((b) => b.quaternion.clone());
+    neck.forEach((b, i) => (b.rotation.x -= i ? 0.5 : 0.35)); // (up from the ball)
+    // (turned to the light, so his face is in it)
+    const turn = go.root.rotation.y;
+    const way = new THREE.Vector3(0, 0, 1);
+    const facing = () => {
+      go.root.updateWorldMatrix(true, true);
+      return way.set(0, 0, 1).transformDirection(neck[1] ? neck[1].matrixWorld : go.root.matrixWorld);
+    };
+    facing();
+    go.root.rotation.y += Math.atan2(SUN_DIR.x, SUN_DIR.z) - Math.atan2(way.x, way.z) + 0.45;
+    facing();
+    r.shadowMap.needsUpdate = true;
+    go.m?.head?.detail(2600, true);
+    const at = neck[1] ? new THREE.Vector3().setFromMatrixPosition(neck[1].matrixWorld) : go.root.localToWorld(new THREE.Vector3(0, 1.72, 0.12));
+    const top = neck[1] ? new THREE.Vector3(0, 1, 0).transformDirection(neck[1].matrixWorld) : UP.clone();
+    if (neck[1]) at.addScaledVector(top, 0.078);
+    const from = way.applyAxisAngle(top, -0.42).addScaledVector(top, 0.05).normalize();
+    cam.position.copy(at).addScaledVector(from, 2.3);
+    cam.up.copy(top).lerp(UP, 0.35).normalize();
+    cam.lookAt(at);
+    cam.updateMatrixWorld(true);
+    const seen = go.root.visible;
+    go.root.visible = true;
+    const vp = r.getViewport(new THREE.Vector4());
+    r.setRenderTarget(pic);
+    r.render(this.scene, cam);
+    const S = this.stage;
+    const pr = r.getPixelRatio();
+    r.setRenderTarget(null);
+    r.setViewport(0, 0, px / pr, px / pr);
+    S.plain.uniforms.tMap.value = pic.texture;
+    S.plain.uniforms.uPart.value.set(0, 0, 1, 1);
+    S.over(S.plain, null);
+    const out = document.createElement('canvas');
+    out.width = out.height = w;
+    const c = out.getContext('2d', { willReadFrequently: true });
+    c.drawImage(el, 0, el.height - px, px, px, 0, 0, w, w);
+    // (the shade under a hat brim lifted, as a photographer's flash would)
+    const d = c.getImageData(0, 0, w, w);
+    for (let i = 0; i < d.data.length; i += 4) {
+      const [r0, g0, b0] = [d.data[i], d.data[i + 1], d.data[i + 2]];
+      const l = (0.3 * r0 + 0.6 * g0 + 0.1 * b0) / 255;
+      const k = l > 0.004 ? (Math.pow(l, 0.6) * 1.04) / l : 1;
+      for (let j = 0; j < 3; j++) d.data[i + j] = 255 * Math.min(1, l * k * 0.22 + (d.data[i + j] / 255) * k * 0.78);
+    }
+    c.putImageData(d, 0, 0);
+    r.setViewport(vp);
+    pic.dispose();
+    go.root.visible = seen;
+    neck.forEach((b, i) => b.quaternion.copy(kept[i]));
+    go.root.rotation.y = turn;
+    go.root.updateWorldMatrix(true, true);
+    r.shadowMap.needsUpdate = true;
+    return out;
   }
 
   /** The start of a hole: he comes in and tees his ball up. False if there's no good view of it. */

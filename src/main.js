@@ -14,6 +14,9 @@ import { PHYS, SURF, GRAV, YD } from './physics.js';
 import { Tutorial } from './tutorial.js';
 import { golfBallURL } from './ballart.js';
 import { Show } from './show.js';
+import { Partner, layOut } from './partner.js';
+import { PLAYERS, loadCup, saveCup, toPar } from './field.js';
+import { setUp, chosen, picked, board, face, standing } from './tourney.js';
 import { asItFlies, greatOne, wideOne, before, cast, finishFor, onceDone } from './scenes.js';
 
 const $ = (id) => document.getElementById(id);
@@ -57,6 +60,14 @@ const G = {
   viewChangedAt: 0,
 };
 const show = new Show(shotView, G, CLUBS); // (what goes on behind the start screen)
+// (your playing partner in the tournament, when it's his turn)
+const partner = new Partner(shotView, G, CLUBS, {
+  sfx,
+  say: (s, n, club, left) => {
+    const yd = left > 25 || s.lie !== 'green' ? `${Math.round(left)} y` : `${Math.max(1, Math.round(left * 3))} ft`;
+    $('mateShot').textContent = `${['', '1st', '2nd', '3rd'][n] || n + 'th'} Shot · ${s.lie === 'green' ? 'Putt' : club.name} · ${yd}`;
+  },
+});
 
 function setView(v) {
   if (G.view === v) return;
@@ -181,6 +192,7 @@ shotView.onForest = () => {
 };
 
 function startHole(i) {
+  if (partner.on) partner.end(true);
   G.rechargeAt = 0;
   G.qfPending = [];
   G.mode = 'course';
@@ -191,11 +203,13 @@ function startHole(i) {
   hud.setHole(hole, HOLES.length);
   prepareShot();
   G.cam = { ...G.camTarget };
-  hud.toast(`Hole ${i + 1} · Par ${hole.par}`, 'title', 1600);
+  if (G.tourney) mateTees(hole);
+  hud.toast(`Hole ${i + 1} · Par ${hole.par}${G.tourney?.scores.length ? ` · ${standing(G.tourney, HOLES).text}` : ''}`, 'title', G.tourney ? 2400 : 1600);
   teeUp(i);
 }
 
 function startRange() {
+  G.tourney = G.mate = null;
   G.mode = 'range';
   loadHole(buildRange(), 9);
   G.rangeSpot = { ...G.ball };
@@ -321,6 +335,7 @@ function takeShot(r) {
   navigator.vibrate?.(r.contact >= 0.9 ? 12 : 35);
   G.prev = { x: G.ball.x, y: G.ball.y, strokes: G.strokes };
   G.strokes++;
+  if (G.mate) G.mate.due = true;
   G.shot = struck(r, setUpFor(r));
   G.shot.tapIn = !!r.tapIn;
   sfx.impact(r.contact, G.club, G.shot.launch.ballMph, { lie: G.lie, label: r.contactLabel, rollMph: G.shot.launch.rollMph });
@@ -615,8 +630,9 @@ function onShotEvent(ev, now) {
           if (place === 1) setTimeout(() => hud.toast('New Best Round!', 'good', 3000), 600);
           else if (place) setTimeout(() => hud.toast(`Your #${place} best round`, 'good', 2600), 600);
         }
-        hud.showHoleDone({ hole: G.hole, strokes: G.strokes, scores: G.scores, holes: HOLES, last: G.holeIdx === HOLES.length - 1 });
         prefetchHole(G.holeIdx + 1);
+        if (G.tourney) return cupHoled();
+        hud.showHoleDone({ hole: G.hole, strokes: G.strokes, scores: G.scores, holes: HOLES, last: G.holeIdx === HOLES.length - 1 });
       };
       break;
     }
@@ -1277,6 +1293,7 @@ function teeUp(i) {
 }
 /** The next shot; now and then you see him walk up to it first, or read his putt. */
 function nextShot() {
+  if (mateTurn(nextShot)) return;
   prepareShot();
   if (G.scenes === 'off' || G.mode === 'range' || G.quick) return;
   walkIn(before({ putt: !!G.club.putter, from: distToPin(), lie: G.lie, often: SCENES[G.scenes][1], always: G.scenes === 'all' }));
@@ -1853,6 +1870,16 @@ function update(dt, now) {
   tapTick(dt);
   updateButtons();
   if (G.mode === 'range') quickFireTick(now);
+  if (G.sitting && shotView.golfer.shown && !partner.on && !show.on && G.view === '3d') {
+    // (his picture, for the leaderboard: drawn over straight afterwards)
+    G.sitting = false;
+    cup.face = shotView.faceShot()?.toDataURL('image/jpeg', 0.85) || '';
+    if (cup.now) saveCup(cup);
+  }
+  if (partner.on) {
+    partner.tick(dt);
+    return updateCamera(dt);
+  }
   if (G.flyby) return updateFlyby(dt);
   if (G.replay) {
     updateReplay(dt);
@@ -1925,7 +1952,8 @@ function loop(now) {
   const fading = now - G.viewChangedAt < 600;
   if (G.view === 'map' || fading) renderer.draw({ ...G, ballHidden: G.state === 'done', sink: G.sink }, now);
   if ((G.view === '3d' || fading) && shotView.hole) {
-    if (show.on) shotView.update(dt, now, show.G, show.swing());
+    const by = partner.on ? partner : show.on ? show : null;
+    if (by) shotView.update(dt * (by.rate || 1), now, by.G, by.swing());
     else shotView.update(dt, now, G, swingState(now));
     shotView.render();
   }
@@ -2023,6 +2051,10 @@ canvas.addEventListener(
 );
 
 window.addEventListener('keydown', (e) => {
+  if (partner.on && (e.key === 'Escape' || e.key === ' ')) {
+    e.preventDefault();
+    return partner.end();
+  }
   if (G.flyby && (e.key === 'Escape' || e.key === ' ')) {
     e.preventDefault();
     return endFlyby();
@@ -2320,7 +2352,7 @@ hud.setSpin(0);
 /** Start a round once the course and the golfer are ready to be seen (at most a few seconds more). */
 async function whenReady(btn, go) {
   if (btn.classList.contains('waiting')) return;
-  const b = btn.querySelector('b');
+  const b = btn.querySelector('b') || btn;
   const name = b.textContent;
   btn.classList.add('waiting');
   b.textContent = 'Getting Ready…';
@@ -2336,6 +2368,7 @@ $('startBtn').addEventListener('click', () => {
   whenReady($('startBtn'), startDemo);
 });
 const startDemo = () => {
+  G.tourney = G.mate = null;
   useCourse('demo');
   G.scores = [];
   startHole(0);
@@ -2358,13 +2391,168 @@ $('coastBtn').addEventListener('click', () => {
   whenReady($('coastBtn'), startCoast);
 });
 function startCoast() {
+  G.tourney = G.mate = null;
   useCourse('coast');
   G.scores = [];
   startHole(0);
 }
+// ───────────────────────────── The tournament ─────────────────────────────
+// (its field and scores: field.js; its pages: tourney.js; the man you're with: partner.js)
+const cup = loadCup();
+const cupOver = () => !!cup.now && cup.now.scores.length >= 9;
+/** What the start screen's button says. */
+function showCupNow() {
+  if (!cup.now) return void ($('tourneyNow').textContent = 'Against 40 Players');
+  const was = currentCourse();
+  useCourse('coast');
+  $('tourneyNow').textContent = `${standing(cup.now, HOLES).text} · ${cupOver() ? 'Final' : `Thru ${cup.now.scores.length}`}`;
+  useCourse(was);
+}
+showCupNow();
+/** The leaderboard, or setting a new one up. after: { news, go } straight after a hole. */
+function openCup(after) {
+  const was = currentCourse();
+  useCourse('coast');
+  if (cup.now) {
+    const n = cup.now.scores.length;
+    board(cup.now, HOLES, { mine: cup.face, go: `Play Hole ${n + 1}`, ...after });
+    $('cup').dataset.page = 'board';
+  } else {
+    setUp(cup, TUNING.level, HOLES);
+    $('cup').dataset.page = 'new';
+  }
+  if (!after) useCourse(was); // (the start screen's going round some hole or other)
+  $('cup').classList.remove('hidden');
+}
+$('tourneyBtn').addEventListener('click', () => openCup());
+$('cupBody').addEventListener('click', (e) => {
+  if ($('cup').dataset.page !== 'new' || !chosen(e)) return;
+  openCup();
+  // (whoever you've picked is on his way while you're still choosing)
+  if (picked().partner != null && picked().see !== 'scores') setTimeout(() => shotView.golfer.invite(), 60);
+});
+$('cupNew').addEventListener('click', () => {
+  if (!confirm('Give up this tournament and start a new one?')) return;
+  cup.now = G.tourney = G.mate = null;
+  if (G.state !== 'title') $('resumeBtn').classList.add('hidden');
+  G.state = 'title';
+  saveCup(cup);
+  showCupNow();
+  openCup();
+});
+$('cupBack').addEventListener('click', () => {
+  $('cup').classList.add('hidden');
+  if (!$('title').classList.contains('hidden')) return;
+  G.state = 'title';
+  G.tap = null;
+  $('resumeBtn').classList.add('hidden');
+  $('title').classList.remove('hidden');
+});
+$('cupGo').addEventListener('click', () => {
+  sfx.initAudio();
+  goFullscreen();
+  if ($('cup').dataset.page === 'board' && cupOver()) {
+    cup.now = null;
+    return openCup();
+  }
+  // (in the middle of a hole of it already: back to that)
+  if (G.tourney && G.tourney === cup.now && !['title', 'done'].includes(G.state)) {
+    $('cup').classList.add('hidden');
+    return $('title').classList.add('hidden');
+  }
+  whenReady($('cupGo'), playCup);
+});
+async function playCup() {
+  if (!cup.now) {
+    cup.now = { seed: 1 + Math.floor(Math.random() * 2e9), level: TUNING.level, ...picked(), scores: [] };
+    saveCup(cup);
+  }
+  const T = cup.now;
+  // (whoever you're with is got ready before you start: he can't turn up half way down the hole)
+  if (T.partner != null && T.see !== 'scores') await Promise.race([shotView.golfer.invite(), new Promise((ok) => setTimeout(ok, 15000))]);
+  useCourse('coast');
+  G.scores = T.scores.slice();
+  G.tourney = T;
+  G.sitting = true;
+  $('cup').classList.add('hidden');
+  startHole(T.scores.length);
+}
+/** A hole's begun: where you stand, and what he'll do at it. */
+function mateTees(hole) {
+  const T = G.tourney;
+  const { text } = standing(T, HOLES);
+  hud.setPlace(T.scores.length ? text : 'E');
+  G.mate = null;
+  if (T.partner == null || T.see === 'scores') return;
+  const score = T.field[T.partner].card[hole.index];
+  const shots = layOut(hole, score, (x, y) => shotView.hAt(x, y));
+  shots.forEach((s, i) => Object.assign(s, { n: i + 1, under: s.holed && score < hole.par }));
+  // (the one worth seeing, if it's only the highlights: the last, if that's any length, or the one that got him on the green)
+  const last = shots[shots.length - 1];
+  const best = dist(last.from.x, last.from.y, last.to.x, last.to.y) > 2.2 ? last : shots.find((s) => s.on === 'green' && s.lie !== 'green') || last;
+  G.mate = { shots, k: 0, due: false, score, who: PLAYERS[T.partner], best };
+}
+/** His turn, if it is: he plays, then on with then(). all: he finishes the hole. */
+function mateTurn(then, all = false) {
+  const M = G.mate;
+  if (!M || M.k >= M.shots.length || !(M.due || all) || !G.tourney) return false;
+  M.due = false;
+  const next = M.shots.slice(M.k, all ? undefined : M.k + 1);
+  M.k += next.length;
+  const seen = G.tourney.see === 'quick' ? next.filter((s) => s.n === 1 || s === M.best) : next;
+  if (!seen.length || !shotView.golfer.shown || shotView.chip.kind === 'none') return false;
+  const was = { state: G.state, view: G.view };
+  G.state = 'mate';
+  pad.setEnabled(false);
+  hud.hideReport();
+  setView('3d');
+  $('mateFace').innerHTML = face(G.tourney.partner, '');
+  $('mateName').textContent = M.who.name;
+  $('mateFast').setAttribute('aria-pressed', 'false');
+  const over = () => {
+    G.state = was.state;
+    document.body.classList.remove('mating');
+    $('mateBar').classList.add('hidden');
+    setView(was.view);
+    then();
+  };
+  if (!partner.run(M.who, seen, G.hole.par, over)) {
+    G.state = was.state;
+    setView(was.view);
+    return false;
+  }
+  document.body.classList.add('mating');
+  $('mateBar').classList.remove('hidden');
+  return true;
+}
+$('mateSkip').addEventListener('click', () => partner.end());
+$('mateFast').addEventListener('click', () => {
+  partner.rate = partner.rate > 1 ? 1 : 2.5;
+  $('mateFast').setAttribute('aria-pressed', String(partner.rate > 1));
+});
+/** You've holed out: he finishes, then how it stands. */
+function cupHoled() {
+  const T = G.tourney;
+  T.scores[G.holeIdx] = G.strokes;
+  const news = hud.scoreName(G.strokes, G.hole.par);
+  if (T.scores.length >= HOLES.length) {
+    const { me } = standing(T, HOLES);
+    cup.played++;
+    if (me.place === 1) cup.won++;
+    cup.best = cup.best ? Math.min(cup.best, me.place) : me.place;
+  }
+  saveCup(cup);
+  showCupNow();
+  const show = () => {
+    const his = G.mate && ` · ${G.mate.who.short} ${hud.scoreName(G.mate.score, G.hole.par)}`;
+    openCup({ news: news.replace('!', '') + (his || '').replace('!', ''), go: 'Next Hole' });
+    if (cupOver() && standing(T, HOLES).me.place === 1) sfx.chime();
+  };
+  if (!mateTurn(show, true)) show();
+}
 // Your Golfer: which of them it is, his build, and what he wears: a row of colours for each piece, tried on straight away
 const showWho = () => {
-  $('golferNow').textContent = `${GOLFERS[golferKind()]} · Build and Outfit`;
+  $('golferNow').textContent = `${GOLFERS[golferKind()]} · Outfit`;
   $('whoPick').innerHTML = Object.entries(GOLFERS)
     .map(([k, name]) => `<button role="radio" aria-checked="${k === golferKind()}" data-who="${k}"><b>${name}</b></button>`)
     .join('');
@@ -2449,7 +2637,7 @@ function startRangeNow() {
 // Go to Hole: jump straight to any hole of the course being played (to try a hole without playing the
 // ones before it). A round with holes skipped isn't counted among your best rounds.
 function fillHolePicker() {
-  const on = G.mode === 'course' && G.state !== 'title';
+  const on = G.mode === 'course' && G.state !== 'title' && !G.tourney;
   $('optHoleGroup').classList.toggle('hidden', !on);
   if (!on) return;
   $('optHole').innerHTML = HOLES.map((h, i) => `<option value="${i}">${i + 1} · ${h.name} · Par ${h.par}</option>`).join('');
@@ -2574,6 +2762,7 @@ $('doneNext').addEventListener('click', () => {
 $('doneMenu').addEventListener('click', () => {
   hud.hideHoleDone();
   G.state = 'title'; // (that round's over: the start screen can go where it likes)
+  G.tap = null;
   $('resumeBtn').classList.add('hidden');
   $('title').classList.remove('hidden');
 });

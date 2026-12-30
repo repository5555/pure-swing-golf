@@ -39,6 +39,12 @@ export function setHole(hole, holeCount) {
   $('padPinLabel').classList.remove('read');
 }
 
+/** In the tournament: where you stand, beside the shot you're on. */
+export function setPlace(text) {
+  setLabels('Shot', 'To Pin', text ? 'Place' : '');
+  $('lie').textContent = text;
+}
+
 /** Hole card for the driving range. */
 export function setRange() {
   $('holeEyebrow').textContent = 'Range';

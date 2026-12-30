@@ -502,6 +502,7 @@ const TALL = 0.36; // how far he straightens up to walk (radians), half at the h
 const RAD = Math.PI / 180;
 const FIST = [82, 98, 62]; // how far each joint of a finger closes (degrees)
 const DRACO = 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/';
+const url = (f) => new URL(f + (VER ? `?v=${VER}` : ''), MODEL_DIR).href;
 /** Time at fraction f (0–1) of the way along a sampled path (by distance the hands travel). */
 const atFrac = (tab, f) => {
   const { ts, ls } = tab;
@@ -883,6 +884,76 @@ export class Golfer {
     this.m.girth = null;
   }
 
+  /**
+   * Another player's model, got ready beside his own (it's Version 3's body), so the two can change over in an instant when
+   * they take it in turns. Resolves to whether he's there.
+   */
+  invite() {
+    return (this.coming ||= (async () => {
+      const [got] = await Promise.all([this.fetchModel('real'), this.loadMoves()]);
+      if (this.me) return true;
+      const mine = { m: this.m, isModel: this.isModel, kind: KIND };
+      const shown = this.m ? this.m.body.visible : this.body.visible;
+      KIND = 'real';
+      this.m = null;
+      this.useModel(...got);
+      const { m } = this;
+      m.body.visible = false;
+      this.kept = { m };
+      KIND = mine.kind;
+      this.m = mine.m;
+      this.isModel = mine.isModel;
+      if (this.m) this.m.body.visible = shown;
+      else this.body.visible = shown;
+      this.modelNo++;
+      if (this.clubDef) this.setClub(this.clubDef); // (his club back: the heads are shared)
+      await this.warm?.(m.body);
+      return true;
+    })().catch((e) => {
+      console.warn('The other player could not be loaded.', e);
+      this.coming = null;
+      return false;
+    }));
+  }
+
+  /** Somebody else takes his place ({ wear, build }), or (null) he's himself again. None of it is remembered. */
+  be(look) {
+    if (look ? !this.kept : !this.me) return false;
+    if (look) {
+      this.me ||= { m: this.m, isModel: this.isModel, kind: KIND, build: BUILD, wear: { ...WEARING } };
+      if (this.me.m) this.me.m.body.visible = false;
+      this.body.visible = false;
+      this.m = this.kept.m;
+      this.isModel = true;
+      KIND = 'real';
+      Object.assign(WEARING, look.wear);
+      BUILD = look.build;
+    } else {
+      const { me } = this;
+      this.me = null;
+      this.kept.m.body.visible = false;
+      this.m = me.m;
+      this.isModel = me.isModel;
+      KIND = me.kind;
+      BUILD = me.build;
+      Object.assign(WEARING, me.wear);
+    }
+    this.mood = this.cheer = null;
+    this.prac = null;
+    if (this.m) {
+      this.m.body.visible = true;
+      if (look && this.kept.look !== look) {
+        this.kept.look = look;
+        this.dress();
+        this.shapeUp();
+        this.m.cache = {};
+      }
+    } else this.body.visible = true;
+    this.modelNo++;
+    if (this.clubDef) this.setClub(this.clubDef);
+    return true;
+  }
+
   /** Colour each piece of the model's clothes. The badge on the hat stays readable on light and dark. */
   dress() {
     const mats = this.m?.mats;
@@ -998,6 +1069,29 @@ export class Golfer {
     this.isModel = false;
   }
 
+  /** What he does besides swinging. (He can play without these: they're fetched once he's in.) */
+  async loadMoves() {
+    if (this.moves) return;
+    const buf = await fetch(url('moves.bin')).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
+    if (buf) this.moves = new Moves(buf);
+  }
+
+  /** A golfer's files, fetched and read: what useModel is given. */
+  async fetchModel(kind) {
+    const files = MODELS[kind];
+    const [{ GLTFLoader }, { DRACOLoader }, { mergeGeometries }] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/DRACOLoader.js'), import('three/addons/utils/BufferGeometryUtils.js')]);
+    const draco = new DRACOLoader().setDecoderPath(DRACO);
+    const loader = new GLTFLoader().setDRACOLoader(draco);
+    // (the page asks for his files itself, first thing: see index.html)
+    const get = async (f) => {
+      const early = await window.__early?.[f]?.catch(() => null);
+      return early ? loader.parseAsync(early.slice(0), MODEL_DIR.href ?? String(MODEL_DIR)) : loader.loadAsync(url(f));
+    };
+    const [main, putt, folds, head] = await Promise.all([get(files.drive), get(files.putt), files.folds ? loadFolds(url) : null, files.head ? get(files.head) : null]);
+    draco.dispose();
+    return [main.scene, { drive: main.animations[0], putt: putt.animations[0] }, mergeGeometries, folds, head?.scene];
+  }
+
   async loadModel() {
     const seq = (this.loadSeq = (this.loadSeq || 0) + 1);
     const files = MODELS[KIND];
@@ -1007,20 +1101,10 @@ export class Golfer {
       return this.showStandIn();
     }
     try {
-      const [{ GLTFLoader }, { DRACOLoader }, { mergeGeometries }] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/DRACOLoader.js'), import('three/addons/utils/BufferGeometryUtils.js')]);
-      const draco = new DRACOLoader().setDecoderPath(DRACO);
-      const loader = new GLTFLoader().setDRACOLoader(draco);
-      const url = (f) => new URL(f + (VER ? `?v=${VER}` : ''), MODEL_DIR).href;
-      // (the page asks for his files itself, first thing: see index.html)
-      const get = async (f) => {
-        const early = await window.__early?.[f]?.catch(() => null);
-        return early ? loader.parseAsync(early.slice(0), MODEL_DIR.href ?? String(MODEL_DIR)) : loader.loadAsync(url(f));
-      };
-      const [main, putt, folds, head] = await Promise.all([get(files.drive), get(files.putt), files.folds ? loadFolds(url) : null, files.head ? get(files.head) : null]);
-      draco.dispose();
+      const got = await this.fetchModel(KIND);
       if (seq !== this.loadSeq) return; // a newer switch is already loading
       this.dropModel();
-      this.useModel(main.scene, { drive: main.animations[0], putt: putt.animations[0] }, mergeGeometries, folds, head?.scene);
+      this.useModel(...got);
       const m = this.m;
       m.body.visible = false;
       await this.warm?.(m.body);
@@ -1028,11 +1112,7 @@ export class Golfer {
       if (this.m !== m) return;
       this.shown = true;
       this.isIn();
-      if (!this.moves) {
-        // (he can play without these: they're fetched once he's in)
-        const buf = await fetch(url('moves.bin')).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
-        if (buf) this.moves = new Moves(buf);
-      }
+      await this.loadMoves();
     } catch (e) {
       console.warn('Golfer model not loaded; using the stand-in.', e);
       this.showStandIn();

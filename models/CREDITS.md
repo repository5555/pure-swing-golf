@@ -7,3 +7,4 @@
 - `golfer_brian.glb`, `golfer_brian_putt.glb` (Version 4): a character from Mixamo (Adobe), used under Mixamo's royalty-free terms, dressed and prepared by `tools/brian_golfer.py`.
 - `golfer_real_head.glb`, `golfer_brian_head.glb`: hats, hair and beards, our own, fitted to each head by `tools/headwear.py`.
 - `moves.bin` (what he does before and after a shot: teeing up, reading putts, finishes, celebrating, walking off): motion only, from Mixamo (Adobe) under the same terms, prepared by `tools/mixamo_moves.py`.
+- `field.jpg` (faces on the tournament leaderboard): pictures of Version 3 taken in this game, in different clothes, hats and hair. The players and their names are made up.
