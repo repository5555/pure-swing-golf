@@ -1,7 +1,7 @@
 # Builds the third golfer (a trial) from Mixamo's "Brian", dressed for golf, with the captured Mixamo swings on him:
 #   models/golfer_brian.glb       the character + full swing      models/golfer_brian_putt.glb  putting stroke only
-# His own body, face, polo, trousers and shoes; the shirt's tag is taken off, the shirt tucked in, the jeans cut to a taper and
-# plain, the shoes cleaned, and our own belt and glove put on (tools/golf_outfit.py). His one 4096 picture is cut up small.
+# His own body, face, polo and trousers; the shirt's tag is taken off, the shirt tucked in, the jeans cut to a taper and
+# plain, and our own shoes, belt and glove put on (tools/golf_outfit.py). His one 4096 picture is cut up small.
 # Reads models/mixamo/Standard Walk (1).fbx (git-ignored: any Mixamo download of him "with skin" does), keeping a quicker copy
 # of it in assets/raw/brian. Another character made the same way (one picture, separate clothes) needs only the numbers below.
 #   "/c/Program Files/Blender Foundation/Blender 5.3/blender.exe" -b -P tools/brian_golfer.py [-- preview.png]
@@ -12,6 +12,7 @@ from golfer_kit import *
 FBX = 'Standard Walk (1).fbx'
 RAW = os.path.join(ROOT, 'assets', 'raw', 'brian')
 wear.BELT = (0.962, 0.995)
+wear.SOLE = 0.026  # (plain shoes on a good thick sole)
 # how wide each trouser leg is, against how it came, at each height: (height, k)
 TAPER = [(0.06, 0.91), (0.16, 0.91), (0.32, 0.92), (0.50, 0.95), (0.66, 0.98), (0.82, 1.0)]
 
@@ -91,6 +92,31 @@ def twisty(o):
 
 
 twisty(body)
+
+# ── Shoes ── plain ones like Version 3's, on a last a little inside the trainers he came in, which they take the place of
+last = wear.copy(shoes, 'Last')
+for sx in (1, -1):
+    vs = [v for v in last.data.vertices if v.co.x * sx > 0]
+    mx, my = (sum(v.co[i] for v in vs) / len(vs) for i in (0, 1))
+    lo, hi = min(v.co.y for v in vs), max(v.co.y for v in vs)
+    print('TRAINER', round(hi - lo, 3), 'long', round(max(v.co.x for v in vs) - min(v.co.x for v in vs), 3), 'wide', round(max(v.co.z for v in vs), 3), 'high')
+    for v in vs:
+        v.co.x, v.co.y = mx + (v.co.x - mx) * 0.93, my + (v.co.y - my) * (1 - 0.034 / (hi - lo))
+made = [wear.shoe(last, S, H[S + 'Foot'], H[S + 'ToeBase']) for S in ('Left', 'Right')]
+for o in (last, shoes):
+    bpy.data.objects.remove(o, do_unlink=True)
+frames = [m[3] for m in made]
+shoes, soles, laces = (wear.join([m[i] for m in made], n) for i, n in enumerate(('Shoes', 'Soles', 'Laces')))
+for o in (shoes, soles, laces):
+    out = []
+    for v in o.data.vertices:
+        v.co.z += wear.SOLE
+        S = 'Left' if v.co.x > 0 else 'Right'
+        fr = frames[S == 'Right']
+        t = wear.sm(((v.co.dot(fr['d']) - fr['heel']) / fr['L'] - 0.60) / 0.16)  # (a shoe only bends at the ball of the foot)
+        out.append({S + 'Foot': 1 - t, S + 'ToeBase': t})
+    set_weights(o, out)
+    smooth(o)
 
 # ── The picture, cut up ──
 COLOR = np.load(os.path.join(RAW, 'color.npy')).astype(np.float32) / 255
@@ -277,10 +303,9 @@ hide_covered(head, [shirt], margin=lambda c: 0.03, never=lambda c: c.z > 1.56)
 
 
 # (lighter to draw: nobody can tell)
-for o, k in ((shirt, 0.62), (slacks, 0.66), (head, 0.70), (eyes, 0.40), (shoes, 0.75)):
+for o, k in ((shirt, 0.62), (slacks, 0.66), (head, 0.70), (eyes, 0.40)):
     decimate(o, k)
     smooth(o)
-soles = split(shoes, 'Soles', lambda c, u, v: c.z < 0.012)
 
 # ── Pictures ──
 face, face_n = repack(head, [(COLOR, 1024), (NORMAL, 1024)])
@@ -334,14 +359,10 @@ soft_n = leg_n * 2 - 1
 soft_n[..., :2] = blur(soft_n[..., :2], 3) * 0.8
 soft_n[..., 2] = np.sqrt(np.clip(1 - (soft_n[..., :2] ** 2).sum(-1), 0.05, 1))
 material(slacks, 'slacks', image('slacks', grey(k)), image('slacks_n', soft_n * 0.5 + 0.5, data=True), 0.84, tint=WEAR['slacks'])
-shoe, shoe_n = repack(shoes, [(COLOR, 1024), (NORMAL, 512)])
-k = lum(shoe)
-k = np.clip(k / np.percentile(k, 75), 0, 1)
-material(shoes, 'shoes', image('shoes', grey(0.42 + 0.58 * k ** 0.6)), image('shoes_n', shoe_n, data=True), 0.5, tint=WEAR['shoes'])
 material(soles, 'soles', None, None, 0.7, tint=WEAR['soles'])
-while soles.data.uv_layers:  # (no picture: drawn with the other little pieces)
-    soles.data.uv_layers.remove(soles.data.uv_layers[0])
-for o, n, r, size, fn in ((glove, 'glove', 0.6, 512, lambda p: wear.glove_shade(p, H['LeftHand'], H['LeftHandMiddle1'], H['LeftHandPinky1'] - H['LeftHandIndex1'])),):
+material(laces, 'laces', None, None, 0.8, tint=WEAR['shoes'])
+for o, n, r, size, fn in ((shoes, 'shoes', 0.42, 1024, lambda p: wear.shoe_shade(p - np.array((0, 0, wear.SOLE), np.float32), frames)),
+                          (glove, 'glove', 0.6, 512, lambda p: wear.glove_shade(p, H['LeftHand'], H['LeftHandMiddle1'], H['LeftHandPinky1'] - H['LeftHandIndex1'])),):
     wear.unwrap(o)
     pos, hit = wear.position_map(o, size)
     k = fn(pos)
@@ -354,7 +375,7 @@ material(buckle, 'buckle', None, None, 0.3, tint=(0.62, 0.62, 0.64), metal=1.0)
 cap_fbx, objs = import_capture('golf_drive.fbx')
 rig = build_rig(None, cap_fbx, body, H)
 remove([arm])
-meshes = [body, head, eyes, shirt, slacks, belt, buckle, shoes, soles, glove]
+meshes = [body, head, eyes, shirt, slacks, belt, buckle, shoes, soles, laces, glove]
 for o in meshes:
     bind(o, rig)
 sc.frame_end = 200

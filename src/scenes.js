@@ -20,7 +20,7 @@ export const VIEWS = {
   front: { th: 128, d: 9, h: 1.3, fov: 19, up: 1.0 },
 };
 // what each move is best seen from, and the rest to fall back on if a tree's in the way
-const FROM = {
+export const FROM = {
   teeup: ['quarter', 'side', 'front', 'low'],
   teeup2: ['quarter', 'side', 'front', 'low'],
   setup: ['behind', 'back', 'quarter'],

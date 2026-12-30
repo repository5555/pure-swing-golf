@@ -1,7 +1,7 @@
 // Graphics quality. "Auto" (the default) starts at a level that suits the computer's graphics chip and then
 // follows the real frame rate: a little less sharp when frames come too slowly, then down a level; back up
 // when there's plenty of room. It remembers what worked, so the next visit starts there. The player can also
-// fix High, Medium or Low in the options.
+// fix High, Medium or Low in the options. A phone starts on Phone: the plainest and by far the quickest.
 
 /**
  * What each level spends its frame time on:
@@ -20,10 +20,16 @@ export const LEVELS = {
   high: { label: 'High', ratio: 1.75, least: 0.7, samples: 4, keep: false, strips: 6, rest: 0, shadow: 1024, bloom: true, refl: 0.5, grass: 1, trees: 45 },
   medium: { label: 'Medium', ratio: 1.5, least: 0.62, first: 0.9, samples: 4, keep: true, strips: 6, rest: 0, shadow: 1024, bloom: false, refl: 0.33, grass: 0.75, trees: 38 },
   low: { label: 'Low', ratio: 1.1, least: 0.5, first: 0.8, samples: 4, keep: true, strips: 10, rest: 0.1, shadow: 1024, bloom: false, refl: 0.22, grass: 0.45, trees: 26 },
+  // (for phones: simpler shaders and fewer things drawn, see lite.js; the course isn't freshened while the camera's still)
+  phone: { label: 'Phone', ratio: 1.5, least: 0.45, first: 0.8, samples: 2, keep: true, strips: 6, rest: Infinity, shadow: 512, bloom: false, refl: 0, grass: 0, trees: 9, lite: true },
   basic: { label: 'Basic', ratio: 1, least: 0.3, first: 0.5, samples: 0, keep: true, strips: 16, rest: 4, shadow: 512, bloom: false, refl: 0, grass: 0.2, trees: 14 },
 };
 export const ORDER = ['basic', 'low', 'medium', 'high'];
-export const SETTINGS = { auto: 'Auto', high: 'High', medium: 'Medium', low: 'Low' };
+/** What Auto goes to when that's too slow: on a phone or tablet it's Phone after Low (and it stays there). */
+export const slower = (key) => (key === 'phone' ? null : key === 'low' && window.matchMedia?.('(pointer: coarse)').matches ? 'phone' : ORDER[ORDER.indexOf(key) - 1] || null);
+export const SETTINGS = { auto: 'Auto', high: 'High', medium: 'Medium', low: 'Low', phone: 'Phone (Fastest)' };
+/** Is this a phone (or a small tablet)? A finger for a pointer, and a small screen. */
+export const onPhone = () => !!window.matchMedia?.('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 700;
 
 /** The graphics chip's name, tidied, and what kind it is: none (the processor's doing it all), basic, mobile or strong. */
 export function graphicsChip(gl) {
@@ -45,7 +51,7 @@ export function guessLevel(chip = { kind: 'unknown' }) {
   const mem = navigator.deviceMemory || 8; // GB (Chrome/Android only; others say nothing)
   const cores = navigator.hardwareConcurrency || 8;
   if (chip.kind === 'none') return 'basic';
-  if (mem <= 3 || cores <= 2) return 'low';
+  if (mem <= 3 || cores <= 2) return touch ? 'phone' : 'low';
   if (chip.kind === 'strong') return 'high';
   if (chip.kind === 'basic') return cores <= 4 ? 'low' : 'medium';
   if (touch || cores <= 4) return 'medium';

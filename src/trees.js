@@ -542,6 +542,7 @@ export function plantForest(kit, trees, H) {
     }
     near.forEach((nm, i) => {
       nm.limbs.count = nm.leaves.count = counts[i];
+      nm.limbs.visible = nm.leaves.visible = counts[i] > 0; // (even none of them takes a while to set up)
       nm.limbs.instanceMatrix.needsUpdate = nm.leaves.instanceMatrix.needsUpdate = true;
       nm.leaves.instanceColor.needsUpdate = true;
     });

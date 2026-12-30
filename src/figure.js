@@ -7,6 +7,7 @@
 //   - the trees' shade, falling across him as it does across the turf round him.
 // All of it goes into the shaders he is drawn with anyway: no extra passes.
 import * as THREE from 'three';
+import { lite } from './lite.js';
 
 // what blocks the light: from one bone to another (or this far from the first, m, along the head's own axes), how thick (m)
 const BLOCKS = [
@@ -42,6 +43,9 @@ const SHADE_AT = `
   float sunAt( sampler2D map, vec2 size, float bias, vec4 c ) {
     c.xyz /= c.w;
     if ( c.z > 1.0 || any( lessThan( c.xy, vec2( 0.002 ) ) ) || any( greaterThan( c.xy, vec2( 0.998 ) ) ) ) return 1.0;
+    #ifdef LITE
+      return texture2DCompare( map, c.xy, c.z + bias );
+    #endif
     vec2 t = c.xy * size - 0.5;
     vec2 k = fract( t );
     vec2 p = ( floor( t ) + 0.5 ) / size;
@@ -70,6 +74,9 @@ export function lightShader(sh, { skin = false, alone = false } = {}) {
     {
       vec3 bn = normalize( objectNormal );
       float open = 1.0;
+      ${alone ? '' : `#ifdef LITE
+        open = mix( 0.45, 1.0, smoothstep( -1.0, 0.5, normalize( mat3( modelMatrix ) * bn ).y ) );
+      #else`}
       ${alone ? 'open = mix( 0.3, 1.0, smoothstep( -1.0, 0.4, normalize( mat3( modelMatrix ) * bn ).y ) );' : `for ( int i = 0; i < ${N}; i ++ ) {
         vec3 ba = uBlockB[ i ] - uBlockA[ i ].xyz;
         vec3 pa = transformed - uBlockA[ i ].xyz;
@@ -79,7 +86,8 @@ export function lightShader(sh, { skin = false, alone = false } = {}) {
         float l = sqrt( l2 );
         // (nothing for what lies right on the block itself: his collar's lining, the inside of a sleeve)
         open *= 1.0 - 0.85 * smoothstep( 1.0, 1.25, l / r ) * clamp( dot( d, bn ) * r * r / ( l2 * l ), 0.0, 1.0 );
-      }`}
+      }
+      #endif`}
       vec3 wp = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
       vec2 at = wp.xz - uSunDir.xz / uSunDir.y * max( 0.0, wp.y - uFeet );
       float shade = texture2D( uShade, ( at - uSurfBox.xy ) / uSurfBox.zw ).r;
@@ -98,7 +106,10 @@ export function lightShader(sh, { skin = false, alone = false } = {}) {
     irradiance *= ${skin ? 'pow( vec3( vOpen.x ), vec3( 0.75, 1.0, 1.1 ) )' : 'vOpen.x'};`);
   let maps = THREE.ShaderChunk.lights_fragment_maps;
   maps = swap(maps, 'iblIrradiance += getIBLIrradiance( geometryNormal );', '');
-  maps = swap(maps, 'radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', 'radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness ) * vOpen.x;');
+  maps = swap(maps, 'radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', `
+    #ifndef LITE
+      radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness ) * vOpen.x;
+    #endif`);
   let f = swap(sh.fragmentShader, '#include <common>', `#include <common>
     uniform vec3 uSkyLight[ 9 ];
     varying vec2 vOpen;
@@ -172,8 +183,13 @@ export function skin(mat, repeat, uneven = 1) {
     let f = sh.fragmentShader;
     f = swap(f, '#include <common>', '#include <common>\nuniform sampler2D uPores;');
     f = swap(f, '#include <map_fragment>', `#include <map_fragment>
-      vec4 pore = texture2D( uPores, vMapUv * ${repeat.toFixed(1)} );
-      float blotch = texture2D( uPores, vMapUv * ${(repeat / 7).toFixed(2)} ).a - 0.5;
+      #ifdef LITE
+        const vec4 pore = vec4( 0.502, 0.502, 0.6, 0.5 );
+        const float blotch = 0.0;
+      #else
+        vec4 pore = texture2D( uPores, vMapUv * ${repeat.toFixed(1)} );
+        float blotch = texture2D( uPores, vMapUv * ${(repeat / 7).toFixed(2)} ).a - 0.5;
+      #endif
       diffuseColor.rgb *= ( 1.0 + blotch * vec3( 0.2, 0.42, 0.42 ) * ${uneven.toFixed(2)} ) * ( 0.86 + 0.18 * pore.b );`);
     f = swap(f, '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp( roughnessFactor + blotch * 0.2 - ( pore.b - 0.6 ) * 0.12, 0.2, 1.0 );');
     if (mat.normalMap) f = swap(f, '#include <normal_fragment_maps>', swap(THREE.ShaderChunk.normal_fragment_maps, 'mapN.xy *= normalScale;', 'mapN.xy = mapN.xy * normalScale + ( pore.xy - 0.502 ) * 0.95;'));
@@ -184,12 +200,14 @@ export function skin(mat, repeat, uneven = 1) {
       reflectedLight.directDiffuse += ( irradiance + skinGlow ) * BRDF_Lambert( material.diffuseColor );`));
   };
   mat.customProgramCacheKey = () => `skin-${repeat}-${uneven}-${!!mat.normalMap}`;
+  lite(mat);
 }
 
 /** For a material with no shader changes of its own. */
 export function light(mat, opts) {
   mat.onBeforeCompile = (sh) => lightShader(sh, opts);
   mat.customProgramCacheKey = () => `lit-${!!opts?.alone}`;
+  lite(mat);
 }
 
 /** The capsules, found once per model; place() moves them to where he is now. */

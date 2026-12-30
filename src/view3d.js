@@ -22,11 +22,12 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SKIES } from './skies.js';
 import { loadTreeKit, plantForest, mapTrees, setTreeSun } from './trees.js';
 import { GrassField } from './grass.js';
-import { LEVELS, ORDER, graphicsChip, guessLevel } from './quality.js';
+import { LEVELS, ORDER, graphicsChip, guessLevel, slower } from './quality.js';
 import { Stage } from './stage.js';
 import { TeeBits } from './teebits.js';
 import { warmClubs } from './clubart.js';
 import { VIEWS } from './scenes.js';
+import { LITE, lite, setLite } from './lite.js';
 
 
 /*
@@ -804,6 +805,18 @@ const ROCK_GLSL = `
 uniform sampler2D uCliffPh;
 uniform sampler2D uStonePh;
 uniform float uRockPh;
+#ifdef LITE
+vec3 rockTone(vec3 p, vec3 n, sampler2D tex) {
+  vec2 at = abs(n.x) > abs(n.z) ? p.zy : p.xy;
+  float big = texture2D(tex, at * 0.045).r;
+  float fine = texture2D(tex, at * 0.4).r;
+  float band = p.y * 0.6 + big * 6.0;
+  vec3 c = mix(vec3(0.30, 0.29, 0.27), vec3(0.46, 0.40, 0.32), fract(sin(floor(band) * 91.7) * 4375.85));
+  c *= (1.0 - 0.45 * smoothstep(0.8, 0.97, fract(band))) * (0.65 + 0.7 * fine);
+  c = mix(c, vec3(0.24, 0.30, 0.15), smoothstep(0.55, 0.88, n.y) * smoothstep(0.3, 0.6, big) * 0.85);
+  return mix(c, c * 0.4, 1.0 - smoothstep(0.2, 2.8, p.y));
+}
+#else
 vec3 rockTone(vec3 p, vec3 n, sampler2D tex) {
   vec3 w = pow(abs(n), vec3(4.0));
   w /= (w.x + w.y + w.z);
@@ -854,6 +867,7 @@ vec3 rockTone(vec3 p, vec3 n, sampler2D tex) {
   c = mix(c, c * 0.4 + vec3(0.01, 0.025, 0.012) * (1.0 - smoothstep(0.4, 1.4, p.y)), wet);
   return c;
 }
+#endif
 `;
 const ROCK_ON = { value: 0 }; // 1 on the coastal holes
 
@@ -881,6 +895,24 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
+        #ifdef LITE
+        {
+          // (the painted course, a little grain, the trees' shade)
+          vec3 surf = texture2D(uSurf, (vWPos.xz - uSurfBox.xy) / uSurfBox.zw).rgb;
+          float len = surf.r;
+          float grain = texture2D(uDetail, vWPos.xz * mix(1.3, 0.55, len)).r - 0.5;
+          float patchy = texture2D(uDetail, vWPos.xz * 0.07 + 0.37).r - 0.5;
+          float close = 1.0 - smoothstep(6.0, 60.0, distance(vWPos, cameraPosition));
+          float sandW = (1.0 - smoothstep(0.025, 0.06, abs(len - 0.118))) * pow(1.0 - surf.b, 4.0) * (1.0 - surf.g);
+          diffuseColor.rgb *= 1.0 + (grain * 0.9 * close + patchy * 0.3) * mix(0.3, 1.0, len) * (1.0 - sandW * 0.5);
+          vec3 graded = pow(max(diffuseColor.rgb, 0.0), vec3(uGrade.w)) * uGrade.rgb * (1.0 - uRoughDk * smoothstep(0.55, 1.0, len));
+          graded = mix(vec3(dot(graded, vec3(0.2126, 0.7152, 0.0722))), graded, mix(uSat.x, uSat.y, smoothstep(0.55, 1.0, len)));
+          diffuseColor.rgb = mix(graded, diffuseColor.rgb, sandW);
+          vec2 shAo = texture2D(uShade, (vWPos.xz - uSurfBox.xy) / uSurfBox.zw).rg;
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.36, 0.41, 0.5), shAo.r) * (1.0 - 0.55 * shAo.g);
+          diffuseColor.rgb *= 1.0 - uContact.z * (1.0 - smoothstep(0.1, 0.75, distance(vWPos.xz, uContact.xy)));
+        }
+        #else
         {
           vec3 surf = texture2D(uSurf, (vWPos.xz - uSurfBox.xy) / uSurfBox.zw).rgb;
           float len = surf.r; // 0 green … 1 rough
@@ -968,7 +1000,8 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.36, 0.41, 0.5), shAo.r) * (1.0 - 0.55 * shAo.g);
           // the turf round the golfer's feet gets less sky
           diffuseColor.rgb *= 1.0 - uContact.z * (1.0 - smoothstep(0.1, 0.75, distance(vWPos.xz, uContact.xy)));
-        }`
+        }
+        #endif`
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -982,6 +1015,7 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
           rockW = max(rockW, (1.0 - smoothstep(0.6, 2.2, vWPos.y)) * (1.0 - smoothstep(0.82, 0.95, wn.y)));
           if (rockW > 0.01) diffuseColor.rgb = mix(diffuseColor.rgb, rockTone(vWPos, wn, uDetail), rockW);
         }
+        #ifndef LITE
         if (gBump > 0.001 && gW0 > 0.0) {
           // the photos' bumps, close up (further off they'd average out flat, so they're skipped there)
           vec3 n = vec3(0.0, 0.0, 1.0);
@@ -992,10 +1026,11 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
           vec3 T = (viewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz;
           vec3 B = (viewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz;
           normal = normalize(normal * max(n.z, 0.2) + (T * n.x + B * n.y) * gBump);
-        }`
+        }
+        #endif`
       );
   };
-  return m;
+  return lite(m);
 }
 const vnoise3 = (x, y, z) => 0.5 + 0.25 * Math.sin(x * 1.7 + y * 2.3) * Math.cos(z * 1.9 - x * 0.7) + 0.25 * Math.sin(y * 3.1 + z * 2.7 + x * 0.4);
 
@@ -1014,7 +1049,7 @@ const HILL = {
  * the rocks and sand, and lines of broken water running in towards the shore. vDepth: yd of water.
  */
 function oceanMaterial() {
-  return new THREE.ShaderMaterial({
+  return lite(new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     fog: true,
@@ -1060,6 +1095,32 @@ function oceanMaterial() {
         float ph = dot(p, dir) * k - t * speed * k;
         return dir * cos(ph) * amp * k;
       }
+      #ifdef LITE
+      void main() {
+        if (vDepth <= -0.02) discard;
+        vec2 p = vW.xz;
+        float t = uTime;
+        vec2 sl = swell(p, normalize(vec2(0.92, 0.38)), 34.0, 0.16, 3.2, t) + swell(p, normalize(vec2(0.8, -0.6)), 19.0, 0.09, 2.4, t);
+        float fn = vnoise(p * 0.5 + vec2(t * 0.45, t * 0.2));
+        float far = smoothstep(60.0, 600.0, distance(cameraPosition, vW));
+        vec3 n = normalize(vec3(-sl.x - (fn - 0.5) * 0.3 * (1.0 - 0.7 * far), 1.0, -sl.y - (fn - 0.5) * 0.2 * (1.0 - 0.7 * far)));
+        vec3 v = normalize(cameraPosition - vW);
+        float fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        vec3 r = reflect(-v, n);
+        vec3 sky = mix(uHorizon, uTop, 0.35 + 0.65 * smoothstep(0.0, 0.6, r.y));
+        float d = vDepth;
+        vec3 body = mix(mix(uShallow, uMid, smoothstep(0.3, 4.0, d)), uDeep, smoothstep(4.0, 18.0, d));
+        vec3 col = mix(body, sky, min(fres, 0.9));
+        col += vec3(1.0, 0.95, 0.85) * pow(max(dot(r, uSun), 0.0), 90.0) * 1.2;
+        float foam = 1.0 - smoothstep(0.0, 0.35 + 0.6 * fn, d);
+        foam = max(foam, smoothstep(0.7, 0.97, sin(d * 2.6 - t * 1.7 + fn * 4.0)) * (1.0 - smoothstep(0.5, 1.8, d)) * fn) * (1.0 - far * 0.7);
+        col = mix(col, vec3(0.93, 0.95, 0.94), foam * 0.85);
+        gl_FragColor = vec4(col, smoothstep(-0.02, 0.12, d) * max(mix(0.45, 0.97, smoothstep(0.15, 4.5, d)), foam * 0.9));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }
+      #else
       void main() {
         if (vDepth <= -0.02) discard;
         vec2 p = vW.xz;
@@ -1114,13 +1175,14 @@ function oceanMaterial() {
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
-      }`,
-  });
+      }
+      #endif`,
+  }));
 }
 
 /** Ponds: sky reflections with a fresnel, wind ripples, a sun glint, and a soft edge where it's shallow. */
 function waterMaterial() {
-  return new THREE.ShaderMaterial({
+  return lite(new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     fog: true,
@@ -1167,6 +1229,26 @@ function waterMaterial() {
       varying float vDepth;
       #include <fog_pars_fragment>
       ${GLSL_NOISE}
+      #ifdef LITE
+      void main() {
+        if (vDepth <= 0.0) discard;
+        vec2 p = vW.xz;
+        float t = uTime;
+        float near = 1.0 - smoothstep(8.0, 70.0, distance(cameraPosition, vW));
+        float w0 = vnoise(p * 1.1 + vec2(t * 0.35, t * 0.2)) - 0.5;
+        vec3 n = normalize(vec3(w0 * (0.03 + 0.14 * near), 1.0, sin(p.x * 1.7 - t * 0.9 + w0 * 5.0) * (0.008 + 0.03 * near)));
+        vec3 v = normalize(cameraPosition - vW);
+        float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        vec3 r = reflect(-v, n);
+        vec3 sky = mix(vec3(0.045, 0.085, 0.06), mix(uHorizon, uTop, 0.45 + 0.55 * smoothstep(0.0, 0.6, r.y)), smoothstep(0.07, 0.3, r.y));
+        vec3 col = mix(mix(uShallow, uDeep, smoothstep(0.0, 0.7, vDepth)), sky, min(fres, 0.85));
+        col += vec3(1.0, 0.95, 0.85) * pow(max(dot(r, uSun), 0.0), 120.0) * 1.6;
+        gl_FragColor = vec4(col, smoothstep(0.0, 0.025, vDepth) * 0.94);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }
+      #else
       void main() {
         if (vDepth <= 0.0) discard;
         vec2 p = vW.xz;
@@ -1212,8 +1294,55 @@ function waterMaterial() {
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
-      }`,
-  });
+      }
+      #endif`,
+  }));
+}
+
+/**
+ * A big sheet of ground or sea cut into n × n tiles, each skipped when it's out of view (as one piece, all of it would
+ * be worked through every frame). They share its points; only which triangles go with which tile is new.
+ */
+function tiled(mesh, n) {
+  const g = mesh.geometry;
+  const p = g.attributes.position;
+  const ix = g.index.array;
+  const box = new THREE.Box3().setFromBufferAttribute(p);
+  // (a sheet that thins out to the horizon is cut up by where most of it is)
+  const xs = [];
+  const zs = [];
+  for (let i = 0; i < ix.length; i += 3 * Math.max(1, Math.floor(ix.length / 6000))) {
+    xs.push(p.getX(ix[i]));
+    zs.push(p.getZ(ix[i]));
+  }
+  const cuts = (a) => (a.sort((x, y) => x - y), Array.from({ length: n - 1 }, (_, k) => a[Math.floor(((k + 1) * a.length) / n)]));
+  const cx = cuts(xs);
+  const cz = cuts(zs);
+  const slot = (c, v) => {
+    let k = 0;
+    while (k < c.length && v > c[k]) k++;
+    return k;
+  };
+  const list = Array.from({ length: n * n }, () => []);
+  for (let i = 0; i < ix.length; i += 3) list[slot(cz, p.getZ(ix[i])) * n + slot(cx, p.getX(ix[i]))].push(ix[i], ix[i + 1], ix[i + 2]);
+  const out = new THREE.Group();
+  const v = new THREE.Vector3();
+  for (const l of list) {
+    if (!l.length) continue;
+    const t = new THREE.BufferGeometry();
+    for (const k in g.attributes) t.setAttribute(k, g.attributes[k]);
+    t.setIndex(p.count > 65535 ? new THREE.Uint32BufferAttribute(l, 1) : new THREE.Uint16BufferAttribute(l, 1));
+    box.makeEmpty();
+    for (const i of l) box.expandByPoint(v.fromBufferAttribute(p, i));
+    t.boundingBox = box.clone();
+    t.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const m = new THREE.Mesh(t, mesh.material);
+    m.receiveShadow = mesh.receiveShadow;
+    m.renderOrder = mesh.renderOrder;
+    out.add(m);
+  }
+  out.material = mesh.material;
+  return out;
 }
 
 export const GROUND_TUNE = { PHOTO, SURF };
@@ -1582,7 +1711,38 @@ export class ShotView {
     this.applyOffset();
   }
 
+  /** The ball's away (true): the swing pad goes, so the picture eases over to the middle of the screen. */
+  setAway(v) {
+    this.away = v;
+    this.gliding = v && !!this.offNow; // (back again, it's a cut)
+    this.applyOffset();
+  }
+
   applyOffset() {
+    this.placeView();
+    // (what it comes to, kept so it can be eased to)
+    const v = this.camera.view?.enabled ? this.camera.view : null;
+    this.offTo = v ? { x: v.offsetX, y: v.offsetY } : { x: 0, y: 0 };
+    if (!this.gliding) return void (this.offNow = { ...this.offTo });
+    this.camera.setViewOffset(window.innerWidth, window.innerHeight, this.offNow.x, this.offNow.y, window.innerWidth, window.innerHeight);
+  }
+
+  /** …a bit further each frame. */
+  glide(dt) {
+    if (!this.gliding) return;
+    const k = this.snapped ? 1 : 1 - Math.exp(-dt * 3.5);
+    const to = this.offTo;
+    const s = this.offNow;
+    s.x += (to.x - s.x) * k;
+    s.y += (to.y - s.y) * k;
+    if (Math.abs(to.x - s.x) + Math.abs(to.y - s.y) < 0.5) {
+      Object.assign(s, to);
+      this.gliding = false;
+    }
+    this.camera.setViewOffset(window.innerWidth, window.innerHeight, s.x, s.y, window.innerWidth, window.innerHeight);
+  }
+
+  placeView() {
     const w = window.innerWidth;
     const h = window.innerHeight;
     // On narrow screens the swing pad covers the right side: centre the picture in the space left of it.
@@ -1591,7 +1751,7 @@ export class ShotView {
     else if (this.onGolfer && !this._title) {
       // clear of the result card: to the left of it, or above it on an upright phone
       if (h > w) this.camera.setViewOffset(w, h, 0, h * 0.19, w, h);
-      else this.camera.setViewOffset(w, h, w * 0.17, 0, w, h);
+      else this.camera.setViewOffset(w, h, w / 2 - Math.max(w * 0.18, (w - Math.min(460, w * 0.56) - Math.max(12, w * 0.07)) / 2), 0, w, h); // (the middle of what's left of it)
     } else if (this._title) {
       // Portrait: lift the golfer above the title. Wide: push the golfer right of the menu.
       if (h > w) {
@@ -1606,10 +1766,13 @@ export class ShotView {
         this._tight = 1;
         this.camera.setViewOffset(w, h, -w * 0.2, 0, w, h);
       }
-    } else if (w < 700 && pad) {
+    } else if (w < 700 && pad && !this.away) {
       // (the pad is see-through, so the picture can run a little behind it: this keeps the whole golfer in view)
-      const visibleCentre = pad.getBoundingClientRect().left * 0.77;
+      const visibleCentre = pad.getBoundingClientRect().left * (this.club?.putter && h > w ? 0.9 : 0.77);
       this.camera.setViewOffset(w, h, w / 2 - visibleCentre, 0, w, h);
+    } else if (h < 520 && w > h && !this.away) {
+      // (on its side: the club and the buttons are on the left, so he's stood a little to the right of them)
+      this.camera.setViewOffset(w, h, -w * (this.club?.putter ? 0.05 : 0.03), 0, w, h);
     } else {
       this.camera.clearViewOffset();
     }
@@ -1742,7 +1905,7 @@ export class ShotView {
     const gm = new THREE.Mesh(gg, groundMaterial(tex, {}, this.patchCut));
     gm.receiveShadow = true;
     this.groundMesh = gm;
-    this.holeGroup.add(gm);
+    this.holeGroup.add(tiled(gm, 5));
     this.buildHills(hole, ground);
     this.buildWater(hole);
     this.buildOcean(hole, ground);
@@ -1898,9 +2061,10 @@ export class ShotView {
           );
       };
     }
+    lite(hm);
     const m = new THREE.Mesh(geo, hm);
     m.receiveShadow = false;
-    this.holeGroup.add(m);
+    this.holeGroup.add(tiled(m, 6));
   }
 
   /**
@@ -2001,13 +2165,13 @@ export class ShotView {
     geo.setIndex(idx);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 1;
-    mesh.frustumCulled = false;
-    this.ocean = mesh;
-    this.holeGroup.add(mesh);
+    this.ocean = tiled(mesh, 6);
+    this.holeGroup.add(this.ocean);
   }
 
   /** Rocks: boulders at the foot of the cliffs and round the sea stacks, and a few out on the bluffs. */
   buildRocks(hole) {
+    this.rocks = this.rockSpots = null;
     if (!hole.world) return;
     const H = this.hAt;
     const { w, h } = hole.bounds;
@@ -2086,9 +2250,10 @@ export class ShotView {
           }`
         );
     };
-    const N = rockShapes.length;
+    lite(mat);
+    const N = LITE.on ? 3 : rockShapes.length;
     const levels = ['lo', 'hi'];
-    const big = (r) => r.up != null || r.r > 2.6;
+    const big = (r) => !LITE.on && (r.up != null || r.r > 2.6);
     const per = levels.map((lv) => {
       const n = new Array(N).fill(0);
       list.forEach((r, i) => {
@@ -2098,6 +2263,8 @@ export class ShotView {
     });
     const ims = levels.map((lv, li) => rockShapes.map((g, v) => new THREE.InstancedMesh(g[lv], mat, Math.max(1, per[li][v]))));
     const counts = levels.map(() => new Array(N).fill(0));
+    this.rockSpots = list;
+    this._nearFor = null;
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const e = new THREE.Euler();
@@ -2125,7 +2292,7 @@ export class ShotView {
         if (!im.count) return im.dispose();
         im.instanceMatrix.needsUpdate = true;
         if (im.instanceColor) im.instanceColor.needsUpdate = true;
-        im.castShadow = true;
+        (this.rocks ||= []).push(im);
         this.holeGroup.add(im);
       })
     );
@@ -3055,8 +3222,8 @@ export class ShotView {
 
   /** Repaint the high-detail ground patch around the ball. */
   paintPatch(bx, by) {
-    const size = 34;
-    const S = 28;
+    const size = LITE.on ? 28 : 34;
+    const S = LITE.on ? 18 : 28;
     // on a half-yard grid, so its corners sit on the terrain's own height samples
     const ox = Math.round((bx - size / 2) * 2) / 2;
     const oy = Math.round((by - size / 2) * 2) / 2;
@@ -3082,12 +3249,15 @@ export class ShotView {
     // triangle that dips lies wholly under the patch
     this.patchCut.value.set(ox + 3, oy + 3, ox + size - 3, oy + size - 3);
     this.seatCup();
-    this.grass?.grow(bx, by, { canvas: img, ox, oy, S }, this.surfData, this.hAt, this.hole.seed);
+    if (this.grass?.density === 0) this.grass.mesh.visible = false;
+    else this.grass?.grow(bx, by, { canvas: img, ox, oy, S }, this.surfData, this.hAt, this.hole.seed);
   }
 
   setClub(club) {
+    const other = !!this.club?.putter !== !!club?.putter;
     this.club = club;
     this.golfer.setClub(club);
+    if (other) this.applyOffset(); // (putting, there's more to fit in beside the pad)
   }
 
   /** Ball at rest: place golfer, ball and camera for the next shot. */
@@ -3389,11 +3559,11 @@ export class ShotView {
     this.paintPatch(at.x, at.z);
     if (!live) this.trailPts = [];
     this.fixed = { name: 'golfer', live, fov: view.fov, pos: spot, pivot: at.clone().addScaledVector(UP, view.up) };
-    if (bends) this.fixed.pivot.addScaledVector(D, this.portrait ? 0.42 : live ? 0.2 : 0).y -= 0.12;
-    // (upright phones have no room to spare to the side)
-    // (and the recorded moves take him further about: well clear of the result card, then)
-    const aside = this.portrait || this._title ? 0 : A.pre ? (view.hole || view === VIEWS.line ? view.aside : 0) : live ? view.aside : A.cup ? 0.9 : 1.15;
-    if (aside) this.fixed.pivot.add(new THREE.Vector3(at.x - spot.x, 0, at.z - spot.z).normalize().cross(UP).multiplyScalar(aside));
+    if (bends) this.fixed.pivot.y -= 0.12;
+    // (upright phones have no room to spare to the side; with the result card up, the picture's moved over instead: see placeView)
+    const aside = this.portrait || this._title ? 0 : A.pre ? (view.hole || view === VIEWS.line ? view.aside : 0) : live ? view.aside : 0;
+    this.fixed.aside = new THREE.Vector3(at.x - spot.x, 0, at.z - spot.z).normalize().cross(UP).multiplyScalar(aside || 0);
+    this.fixed.pivot.add(this.fixed.aside);
     this.mode = 'fixed';
     this.chase = null;
     this.userYaw = this.userPitch = 0;
@@ -3409,7 +3579,8 @@ export class ShotView {
     const r = this.renderer;
     const el = r.domElement;
     const px = Math.min(w * 2, el.width, el.height);
-    const pic = new THREE.WebGLRenderTarget(px, px, { type: THREE.HalfFloatType, samples: 4 });
+    // (the same sort of picture as the screen's, so everything's drawn by the shaders it has already: others take seconds to make)
+    const pic = this.stage.picture(px, px, 4);
     const cam = new THREE.PerspectiveCamera(10.4, 1, 0.1, 4000);
     const neck = go.m?.neck || [];
     const kept = neck.map((b) => b.quaternion.clone());
@@ -3424,6 +3595,12 @@ export class ShotView {
     facing();
     go.root.rotation.y += Math.atan2(SUN_DIR.x, SUN_DIR.z) - Math.atan2(way.x, way.z) + 0.45;
     facing();
+    // (not in the shade of his own hat, and never caught mid-blink)
+    const shady = [];
+    go.root.traverse((o) => o.castShadow && (shady.push(o), (o.castShadow = false)));
+    const { lids } = go.m || {};
+    const shut = lids?.visible;
+    if (lids) lids.visible = false;
     r.shadowMap.needsUpdate = true;
     go.m?.head?.detail(2600, true);
     const at = neck[1] ? new THREE.Vector3().setFromMatrixPosition(neck[1].matrixWorld) : go.root.localToWorld(new THREE.Vector3(0, 1.72, 0.12));
@@ -3450,17 +3627,20 @@ export class ShotView {
     out.width = out.height = w;
     const c = out.getContext('2d', { willReadFrequently: true });
     c.drawImage(el, 0, el.height - px, px, px, 0, 0, w, w);
-    // (the shade under a hat brim lifted, as a photographer's flash would)
+    // (what shade there is lifted, as a photographer's flash would)
     const d = c.getImageData(0, 0, w, w);
     for (let i = 0; i < d.data.length; i += 4) {
       const [r0, g0, b0] = [d.data[i], d.data[i + 1], d.data[i + 2]];
       const l = (0.3 * r0 + 0.6 * g0 + 0.1 * b0) / 255;
-      const k = l > 0.004 ? (Math.pow(l, 0.6) * 1.04) / l : 1;
+      const k = l > 0.004 ? (Math.pow(l, 0.85) * 1.02) / l : 1;
       for (let j = 0; j < 3; j++) d.data[i + j] = 255 * Math.min(1, l * k * 0.22 + (d.data[i + j] / 255) * k * 0.78);
     }
     c.putImageData(d, 0, 0);
     r.setViewport(vp);
+    pic.depthTexture.dispose();
     pic.dispose();
+    for (const o of shady) o.castShadow = true;
+    if (lids) lids.visible = shut;
     go.root.visible = seen;
     neck.forEach((b, i) => b.quaternion.copy(kept[i]));
     go.root.rotation.y = turn;
@@ -3489,6 +3669,39 @@ export class ShotView {
     }
     this.trailPts = [];
     return this.cutToGolfer(scene, true);
+  }
+
+  /** …but from this spot instead, looking where eye() says as it goes: { look, fov }. Straight after a cut to him. */
+  watchFrom(pos, eye) {
+    if (!this.onGolfer) return;
+    const e = eye();
+    Object.assign(this.fixed, { pos: pos.clone(), eye, fov: e.fov });
+    this.fixed.pivot.copy(e.look);
+    this.camera.fov = e.fov;
+    this.snapCamera = true;
+  }
+
+  /**
+   * The camera turns with him as he moves about (once he's a little way off the middle of the picture, so it's still while he
+   * is; sooner on an upright phone, which has little room to the sides), and takes in more if he comes towards it.
+   */
+  keepIn(look, dt) {
+    const f = this.fixed;
+    const go = this.golfer;
+    if (!go.root.visible) return;
+    const mid = go.middle((this._mid ??= new THREE.Vector3()));
+    if (!f.at || this.snapCamera) f.at = mid.clone();
+    const off = Math.hypot(mid.x - f.at.x, mid.z - f.at.z);
+    if (off > (this.portrait ? 0.16 : 0.4)) f.turning = true;
+    else if (off < 0.03) f.turning = false;
+    if (f.turning) f.at.lerp(mid, 1 - Math.exp(-dt * 4));
+    look.x = f.at.x + (f.aside?.x || 0);
+    look.z = f.at.z + (f.aside?.z || 0);
+    const d = Math.max(1.2, Math.hypot(mid.x - f.pos.x, mid.z - f.pos.z));
+    f.fov0 ??= f.fov;
+    const need = Math.min(66, THREE.MathUtils.radToDeg(2 * Math.atan(Math.max(this.portrait ? 1.75 : 1.35, 0.95 / this.camera.aspect) / d)));
+    if (need > f.fov + 1 || f.fov > f.fov0) f.fov = Math.max(f.fov0, need);
+    if (this.snapCamera) this.camera.fov = f.fov;
   }
 
   /** The page round a cutscene: bars top and bottom as his shot flies, the result card to one side once it's done. */
@@ -3696,6 +3909,7 @@ export class ShotView {
 
   update(dt, now, G, swing) {
     if (!this.hole) return;
+    this.workFrom = performance.now();
     const b = G.ball;
     const onTee = G.lie === 'tee' && !G.club.putter;
     // Teed up, sitting on the turf, or settled down into the grass.
@@ -3810,6 +4024,7 @@ export class ShotView {
     if (this.golfer.mood?.gone) this.sun.target.position.add(this.golfer.mood.gone); // (and he takes his shadow with him)
     this.sun.position.copy(this.sun.target.position).addScaledVector(SUN_DIR, 37);
     this.fitShadow();
+    this.castNear(this.sun.target.position);
     LIGHT.uFeet.value = gp.y;
 
     // Tracer: solid for the whole flight; once the ball comes down it keeps following the bounces and
@@ -3847,10 +4062,13 @@ export class ShotView {
     let look;
     // Camera sits on the ball's line (golfer off to the left), like a TV down-the-line shot.
     const tall = this.portrait;
-    const camBack = putt ? (tall ? -2.9 : -2.4) : tall ? -5.6 : -4.6;
+    const low = !tall && window.innerHeight < 520; // (a phone on its side: the ball's kept up out of the very bottom of it)
+    // (an upright phone's picture is narrow: further back and higher for a putt, or he's half out of it and the ball's behind
+    // the buttons)
+    const camBack = putt ? (tall ? -4.8 : low ? -3.5 : -2.4) : tall ? -5.6 : -4.6;
     // Putts: sit a little to the right of the line (away from the golfer) so his body never hides the hole.
-    const camSide = putt ? (tall ? 0.5 : 0.6) : tall ? -0.25 : 0.2;
-    const camUp = putt ? (tall ? 2.0 : 1.85) : tall ? 1.7 : 1.55;
+    const camSide = putt ? (tall ? 0.3 : 0.6) : tall ? -0.25 : 0.2;
+    const camUp = putt ? (tall ? 2.5 : low ? 2.05 : 1.85) : tall ? 1.7 : 1.55;
     const pin3 = new THREE.Vector3(this.hole.pin.x, this.hAt(this.hole.pin.x, this.hole.pin.y), this.hole.pin.y);
     const fb = this.flyby;
     if (fb) {
@@ -3924,6 +4142,11 @@ export class ShotView {
     } else if (this.mode === 'fixed') {
       pos = this.fixed.pos.clone();
       look = this.onGolfer ? this.fixed.pivot.clone() : this.ball.position.clone();
+      if (this.onGolfer && this.fixed.eye) {
+        const e = this.fixed.eye();
+        look.copy(e.look);
+        this.fixed.fov = e.fov;
+      } else if (this.onGolfer) this.keepIn(look, dt);
       if (this.fixed.frame) {
         // The flag stays in the picture and the ball drops into it (as a TV greenside camera does):
         // turn towards the ball only as far as keeps the flag in frame, and only as far as needed.
@@ -3951,6 +4174,8 @@ export class ShotView {
       pos = mid.clone().addScaledVector(back, L / 2 + 1.5);
       pos.y = this.hAt(pos.x, pos.z) + this.readUp;
       look = this.readYaw === 0 ? pin3.clone().addScaledVector(UP, 0.05) : mid.clone().addScaledVector(UP, 0.05);
+      // (upright, looking further down: the ball's clear of the buttons, and the flag still well in the picture)
+      if (tall) look = pos.clone().addScaledVector(back, -Math.min(5.1 * this.readUp, L + 1.5)).setY(pos.y - this.readUp);
       look.y = Math.min(look.y, pos.y - 0.02);
     } else if (this.mode === 'address') {
       this.puttDir = null;
@@ -3958,7 +4183,7 @@ export class ShotView {
       pos = base.clone().addScaledVector(F, camBack).addScaledVector(D, camSide).addScaledVector(UP, camUp);
       const toPin = Math.hypot(this.hole.pin.x - b.x, this.hole.pin.y - b.y);
       look = putt
-        ? base.clone().addScaledVector(F, Math.min(toPin * 0.75, 9)).addScaledVector(UP, -0.2)
+        ? base.clone().addScaledVector(F, Math.min(toPin * 0.75, tall ? 4.2 : low ? 5.5 : 9)).addScaledVector(UP, -0.2)
         : base.clone().addScaledVector(F, 30).addScaledVector(UP, 0.5);
     } else {
       // Broadcast-style: stay behind the golfer, track the ball up and away.
@@ -4043,7 +4268,8 @@ export class ShotView {
     if (fb) targetFov = this.portrait ? 62 : 48;
     if (this._title && (fb || this.onGolfer) && this.snapped) this.camera.fov = targetFov; // (cuts, not zooms)
     // in the cup the flagstick would be right in your face; reading, the golfer steps away
-    const cupCam = this.mode === 'fixed' && this.fixed.name === 'cup';
+    // (and with the camera right beside it, it'd be a post across the picture)
+    const cupCam = (this.mode === 'fixed' && this.fixed.name === 'cup') || Math.hypot(this.camPos.x - this.hole.pin.x, this.camPos.z - this.hole.pin.y) < 0.7;
     // pulled (for a putt), or out of the way of the camera down in the cup
     if (this.stick) this.stick.visible = this.flag.visible = this.ferrule.visible = !cupCam && !G.pinOut && !G.tap && !this.golfer.mood?.A.cup;
     const here = this.mode !== 'read';
@@ -4057,6 +4283,7 @@ export class ShotView {
     if (this.snapCamera === false && this.mode === 'land' && this.landT < 0.05) this.camera.fov = targetFov;
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 3);
     if (Math.abs(targetFov - this.camera.fov) < 0.01) this.camera.fov = targetFov;
+    this.glide(dt);
     this.camera.updateProjectionMatrix();
     // out of the picture, with room to spare for his shadow, he costs nothing
     this.camera.updateMatrixWorld();
@@ -4075,15 +4302,15 @@ export class ShotView {
 
     // Keep the ball at least ~3 px on screen so it can be followed.
     const dcam = this.camera.position.distanceTo(this.ball.position);
-    const pxPerUnit = this.renderer.domElement.clientHeight / (2 * dcam * Math.tan((this.camera.fov * Math.PI) / 360));
+    const pxPerUnit = window.innerHeight / (2 * dcam * Math.tan((this.camera.fov * Math.PI) / 360));
     const minPx = G.club?.putter ? 1.6 : this.mode === 'land' ? 4 : 3;
     this.ball.scale.setScalar(Math.max(1, minPx / (2 * BALL_R * pxPerUnit)));
 
 
     // Slope dots: shown while lining up and rolling a putt (brighter and bigger when reading the green).
     if (this.slope) {
-      // (only while you're lining one up yourself: never in a cutscene, a replay, a tap-in or behind the menu)
-      const film = this._title || this.onGolfer || !!fb || !!G.tap || !!G.replay;
+      // (only while you're lining one up yourself: never when it's your partner's putt, in a cutscene, a replay, a tap-in or behind the menu)
+      const film = this._title || this.guest || this.onGolfer || !!fb || !!G.tap || !!G.replay;
       const want = G.club.putter && G.state === 'aim' && !film ? (this.mode === 'read' ? 1 : 0.85) : 0;
       const sl = this.slope;
       if (film) sl.alpha = 0;
@@ -4098,7 +4325,7 @@ export class ShotView {
 
     // The flag's cloth blows in the wind (only while it's there to be seen).
     if (this.cloth && this.flag.visible) {
-      const far = this.camera.position.distanceToSquared(this.flag.position) > 70 * 70;
+      const far = this.camera.position.distanceToSquared(this.flag.position) > (LITE.on ? 25 * 25 : 70 * 70);
       this.cloth.update(Math.min(dt, 0.1), G.wind.vx, G.wind.vy, far);
     }
   }
@@ -4115,6 +4342,7 @@ export class ShotView {
       this.prepared = true;
       this.placeLight();
       // then, in the background, the same again for the water's mirror picture (its colours are stored another way)
+      if (!this.refl.scale) return void ((this.mirrorReady = true), this.warmClubs(), this.touchAll()); // (there isn't one)
       const r = this.renderer;
       const was = r.getRenderTarget();
       r.setRenderTarget(this.refl.rt);
@@ -4131,6 +4359,7 @@ export class ShotView {
   /** The same for his reflection in the water, which he's left out of until it's done. */
   async mirrorGolfer(root) {
     await this.whenReady;
+    if (!this.refl.scale) return void (this.inMirror = root);
     const r = this.renderer;
     const was = r.getRenderTarget();
     r.setRenderTarget(this.refl.rt);
@@ -4244,7 +4473,23 @@ export class ShotView {
       },
       now: this.nowS,
     });
+    this.work = (this.work || 0) * 0.92 + (performance.now() - this.workFrom) * 0.08; // (ms a frame the processor's busy)
     this.keepFrameRate();
+  }
+
+  /**
+   * The sun's shadow picture covers only the few yards round the golfer, so only what stands there goes in it: boulders, the
+   * flag and its stick are left out of it unless he's beside them.
+   */
+  castNear(at) {
+    if (this._nearFor && Math.hypot(at.x - this._nearFor.x, at.z - this._nearFor.z) < 0.5 && this._nearHole === this.hole) return;
+    this._nearFor = { x: at.x, z: at.z };
+    this._nearHole = this.hole;
+    const by = !!this.rockSpots?.some((r) => Math.hypot(r.x - at.x, r.z - at.z) < 9 + r.r * 2);
+    for (const im of this.rocks || []) im.castShadow = by;
+    const pin = Math.hypot(this.hole.pin.x - at.x, this.hole.pin.y - at.z) < 12;
+    this.stick?.traverse((o) => (o.castShadow = pin));
+    if (this.flag) this.flag.castShadow = pin;
   }
 
   /** What's drawn anew every frame, even while the course behind is kept. */
@@ -4397,7 +4642,8 @@ export class ShotView {
     const L = LEVELS[this.level];
     const kept = S.mode === 'kept';
     const share = 'moving';
-    const least = L.least;
+    // (when most of the time goes on working out what to draw, drawing it smaller wouldn't help)
+    const least = this.work > ms * 0.55 ? Math.max(L.least, 0.72) : L.least;
     const cap = (this.capped ??= {});
     if (cap[share] && now > cap[share].until) cap[share] = null;
     if (ms > 18.6) {
@@ -4411,10 +4657,10 @@ export class ShotView {
         S[share] = to;
         this.remember();
       } else if (ms > 23 && this.graphics === 'auto') {
-        const i = ORDER.indexOf(this.level);
-        if (i > (this.chip.kind === 'none' || ms > 45 ? 0 : 1)) {
+        const next = slower(this.level);
+        if (next && (next !== 'basic' || this.chip.kind === 'none' || ms > 45)) {
           this.levelBan = { level: this.level, until: now + 120000 };
-          this.applyLevel(ORDER[i - 1]);
+          this.applyLevel(next);
         }
       }
     } else if (ms < 17.4) {
@@ -4427,7 +4673,7 @@ export class ShotView {
           this.roomFor = 0;
           this.remember();
         }
-      } else if (S.moving >= 1 && this.roomFor >= 14 && this.graphics === 'auto') {
+      } else if (S.moving >= 1 && this.roomFor >= 14 && this.graphics === 'auto' && ORDER.includes(this.level)) {
         const up = ORDER[ORDER.indexOf(this.level) + 1];
         const banned = this.levelBan && this.levelBan.level === up && now < this.levelBan.until;
         // (High keeps no background, so only a chip that's up to it goes there)
@@ -4470,6 +4716,8 @@ export class ShotView {
     const L = LEVELS[key];
     if (!L) return;
     this.level = key;
+    if (setLite(L.lite, this.scene) && this.prepared) this.stage.ready();
+    this.golfer.simple(LITE.on);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, L.ratio));
     const S = this.stage;
     S.samples = L.samples;
@@ -4477,7 +4725,7 @@ export class ShotView {
     S.strips = L.strips;
     S.rest = L.rest;
     S.bloom = L.bloom ? BLOOM : null;
-    S.moving = this.graphics === 'auto' ? L.first || 1 : 1; // (then up or down to suit, see pace)
+    S.moving = this.graphics === 'auto' || L.lite ? L.first || 1 : 1; // (then up or down to suit, see pace)
     S.forget();
     this.capped = {};
     this.roomFor = 0;
@@ -4488,7 +4736,10 @@ export class ShotView {
       sh.map?.dispose();
       sh.map = null;
     }
-    if (this.grass) this.grass.density = L.grass;
+    if (this.grass) {
+      this.grass.density = L.grass;
+      if (!L.grass) this.grass.mesh.visible = false;
+    }
     if (this.treeKit) {
       this.treeKit.near = this.treeKit.far.uniforms.uNear.value = L.trees;
       this.forest?.refresh?.();

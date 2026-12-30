@@ -2,6 +2,7 @@
 // moves over it. Trees, flag, ball and aim guides are drawn live each frame.
 import { mulberry32, fwd, clamp } from './util.js';
 import { valueNoise } from './course.js';
+import { LITE } from './lite.js';
 
 const C = {
   forest: '#1c3520',
@@ -564,11 +565,17 @@ export class Renderer {
     const M = 40;
     const wYd = hole.bounds.w + M * 2;
     const hYd = hole.bounds.h + M * 2;
-    const S = Math.min(8, Math.sqrt(6.5e6 / (wYd * hYd)));
+    const S = Math.min(LITE.on ? 6 : 8, Math.sqrt((LITE.on ? 3.2e6 : 6.5e6) / (wYd * hYd)));
     this.ground = { img: paintGround(hole, S, -M, -M, wYd, hYd, this.noise), x: -M, y: -M, w: wYd, h: hYd, S };
+    this._greenHi = null;
+  }
+
+  /** The green painted finely, for the map close up (only once it's looked at). */
+  get greenHi() {
+    const { hole } = this;
     const gb = hole.greenBox;
-    const S2 = 28;
-    this.greenHi = { img: paintGround(hole, S2, gb.x, gb.y, gb.w, gb.h, this.noise), x: gb.x, y: gb.y, w: gb.w, h: gb.h, S: S2 };
+    const S2 = LITE.on ? 18 : 28;
+    return (this._greenHi ||= { img: paintGround(hole, S2, gb.x, gb.y, gb.w, gb.h, this.noise), x: gb.x, y: gb.y, w: gb.w, h: gb.h, S: S2 });
   }
 
   toWorld(sx, sy, cam) {

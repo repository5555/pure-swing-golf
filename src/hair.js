@@ -4,6 +4,7 @@
 // same small file, and from far off it takes only a few layers.
 import * as THREE from 'three';
 import { lightShader } from './figure.js';
+import { LITE, lite } from './lite.js';
 
 // lengths (m): on top, at the sides, down his neck; lay: how flat it's combed (0 stands up); thick: how solid
 export const HAIR = {
@@ -144,6 +145,7 @@ function grower(paint, set) {
   diffuseColor.rgb *= mix( 0.32, 1.12, vUp.x ) * ( 0.62 + 0.76 * str.g ) * ( 0.8 + 0.4 * str.r );`));
   };
   m.customProgramCacheKey = () => `hair-${paint}`;
+  lite(m);
   return m;
 }
 
@@ -235,7 +237,7 @@ export class Head {
   /** px: how many pixels a metre of him takes on screen; ahead: seen from in front. */
   detail(px, ahead) {
     this.base.visible = this.any && px > 25;
-    const n = Math.min(MOST, Math.max(3, Math.ceil(this.long * px * 0.9)));
+    const n = Math.min(MOST, Math.max(3, Math.ceil(this.long * px * (LITE.on ? 0.4 : 0.9))));
     this.hair.visible = this.long > 0 && px > 25;
     this.set.uLayers.value = n;
     this.hair.geometry.instanceCount = n;

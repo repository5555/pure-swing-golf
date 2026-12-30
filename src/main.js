@@ -8,7 +8,7 @@ import * as sfx from './audio.js';
 import { clamp, lerp, dist, fwd, right, headingTo, rad } from './util.js';
 import { ShotView, CUP_DEPTH, CUP_R, TIMES } from './view3d.js';
 import { golferKind, GOLFERS, OUTFIT, outfit, builds, build } from './golfer.js';
-import { SETTINGS, LEVELS } from './quality.js';
+import { SETTINGS, LEVELS, onPhone } from './quality.js';
 import { buildTerrain } from './terrain.js';
 import { PHYS, SURF, GRAV, YD } from './physics.js';
 import { Tutorial } from './tutorial.js';
@@ -143,14 +143,19 @@ pad.ticks = () =>
 // ───────────────────────────── Flow ─────────────────────────────
 
 /** Shared set-up for a hole or the range. */
-/** While the scorecard is up, lay out the next hole's ground (the slow part of starting it). */
+/** While the scorecard is up, lay out the next hole's ground (the slow part of starting it), a piece at a time. */
 function prefetchHole(i) {
   if (i >= HOLES.length) return;
-  setTimeout(() => {
-    const h = buildHole(i);
-    h.world?.(0, 0);
-    buildTerrain(h);
-  }, 700);
+  const course = HOLES[i];
+  let h = null;
+  const steps = [() => (h = buildHole(i)), () => h.world?.(0, 0), () => buildTerrain(h)];
+  const next = () => {
+    if (HOLES[i] !== course || (G.state !== 'done' && G.state !== 'holed' && !partner.on)) return; // (off somewhere else already)
+    if (partner.on) return setTimeout(next, 500); // (not while he's still playing: it would hold him up)
+    steps.shift()();
+    if (steps.length) setTimeout(next, 60);
+  };
+  setTimeout(next, 700);
 }
 
 function loadHole(hole, maxWind) {
@@ -335,7 +340,6 @@ function takeShot(r) {
   navigator.vibrate?.(r.contact >= 0.9 ? 12 : 35);
   G.prev = { x: G.ball.x, y: G.ball.y, strokes: G.strokes };
   G.strokes++;
-  if (G.mate) G.mate.due = true;
   G.shot = struck(r, setUpFor(r));
   G.shot.tapIn = !!r.tapIn;
   sfx.impact(r.contact, G.club, G.shot.launch.ballMph, { lie: G.lie, label: r.contactLabel, rollMph: G.shot.launch.rollMph });
@@ -1075,21 +1079,40 @@ $('optFps').addEventListener('click', () => {
   savePref('pureSwing.fps', speed.on ? '1' : '0');
 });
 // graphics: Auto (suits the device, then follows the frame rate) or a fixed level
-G.graphics = pref('pureSwing.graphics', 'auto', (v) => v in SETTINGS);
+G.graphics = pref('pureSwing.graphics', onPhone() ? 'phone' : 'auto', (v) => v in SETTINGS);
+// (a phone that chose before there was a setting made for it: put on that once, to see how it goes)
+if (onPhone() && pref('pureSwing.gfxAsked', '', (v) => v === '1') !== '1') {
+  G.graphics = 'phone';
+  savePref('pureSwing.gfxAsked', '1');
+}
 const showGraphics = () => {
   const auto = $('optGraphics').querySelector('option[value="auto"]');
   if (auto) auto.textContent = `Auto (now ${LEVELS[shotView.level]?.label || '…'})`;
+  // the same on the front page: phone or computer
+  const quick = G.graphics === 'phone';
+  for (const b of $('gfxPick').children) {
+    const on = (b.dataset.gfx === 'phone') === quick;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+  }
+  const wrong = onPhone() !== quick;
+  $('gfxNote').textContent = quick ? (wrong ? 'Plainer picture, highest speed. Pick Computer for full detail.' : 'Simpler picture, so it runs fast and smooth.') : wrong ? 'Full detail can run slowly on a phone. Pick Phone for speed.' : 'Full detail. On a phone? Pick Phone for speed.';
+  $('gfxNote').classList.toggle('warn', wrong);
 };
 $('optGraphics').innerHTML = Object.entries(SETTINGS)
   .map(([k, v]) => `<option value="${k}">${v}</option>`)
   .join('');
 shotView.onLevel = showGraphics;
 shotView.setGraphics(G.graphics);
-$('optGraphics').addEventListener('change', (e) => {
-  G.graphics = e.target.value;
-  savePref('pureSwing.graphics', G.graphics);
-  shotView.setGraphics(G.graphics);
-});
+const setGraphics = (v) => {
+  G.graphics = v;
+  savePref('pureSwing.graphics', v);
+  $('optGraphics').value = v;
+  shotView.setGraphics(v);
+  showGraphics();
+};
+$('optGraphics').addEventListener('change', (e) => setGraphics(e.target.value));
+for (const b of $('gfxPick').children) b.addEventListener('click', () => !b.classList.contains('on') && setGraphics(b.dataset.gfx));
 for (const id of ['optCam', 'optReplayCam']) {
   $(id).innerHTML = Object.entries(CAMS)
     .map(([k, v]) => `<option value="${k}">${v}</option>`)
@@ -1864,6 +1887,12 @@ function updateCamera(dt) {
 
 function update(dt, now) {
   G.now = now;
+  // (once it's well on its way, the swing pad and the club make way for the picture on a phone)
+  const away = isCompact() && G.view === '3d' && !G.replay && (G.state === 'moving' ? G.shotClock > (G.shot?.putt ? 0.8 : 1.3) : !!shotView.away && !['aim', 'title'].includes(G.state));
+  if (away !== !!shotView.away) {
+    document.body.classList.toggle('away', away);
+    shotView.setAway(away);
+  }
   showTick(dt);
   practiceTick(now);
   teeUpTick();
@@ -1954,6 +1983,7 @@ function loop(now) {
   if ((G.view === '3d' || fading) && shotView.hole) {
     const by = partner.on ? partner : show.on ? show : null;
     if (by) shotView.update(dt * (by.rate || 1), now, by.G, by.swing());
+    else if (fitting) shotView.update(dt, now, fitting, { stage: 'address' });
     else shotView.update(dt, now, G, swingState(now));
     shotView.render();
   }
@@ -2359,9 +2389,13 @@ async function whenReady(btn, go) {
   if (!document.body.classList.contains('course-ready')) await Promise.race([shotView.whenReady, new Promise((ok) => setTimeout(ok, 20000))]);
   // (a moment for it to be seen: laying out a hole takes a second or so, the first time)
   await new Promise((ok) => setTimeout(ok, 40));
-  btn.classList.remove('waiting');
-  b.textContent = name;
-  go();
+  try {
+    await go();
+  } finally {
+    btn.classList.remove('waiting');
+    // (unless it says something else by now)
+    if (b.textContent === 'Getting Ready…') b.textContent = name;
+  }
 }
 $('startBtn').addEventListener('click', () => {
   sfx.initAudio();
@@ -2490,15 +2524,24 @@ function mateTees(hole) {
   // (the one worth seeing, if it's only the highlights: the last, if that's any length, or the one that got him on the green)
   const last = shots[shots.length - 1];
   const best = dist(last.from.x, last.from.y, last.to.x, last.to.y) > 2.2 ? last : shots.find((s) => s.on === 'green' && s.lie !== 'green') || last;
-  G.mate = { shots, k: 0, due: false, score, who: PLAYERS[T.partner], best };
+  G.mate = { shots, k: 0, score, who: PLAYERS[T.partner], best };
+}
+/** Is it him to play? You tee off first; after that it's whoever's farther from the hole. */
+function mateAway() {
+  const M = G.mate;
+  if (!M || M.k >= M.shots.length || !G.tourney || !G.strokes) return false;
+  if (!M.k) return true;
+  const { from } = M.shots[M.k];
+  const { pin } = G.hole;
+  return dist(from.x, from.y, pin.x, pin.y) > dist(G.ball.x, G.ball.y, pin.x, pin.y);
 }
 /** His turn, if it is: he plays, then on with then(). all: he finishes the hole. */
 function mateTurn(then, all = false) {
   const M = G.mate;
-  if (!M || M.k >= M.shots.length || !(M.due || all) || !G.tourney) return false;
-  M.due = false;
-  const next = M.shots.slice(M.k, all ? undefined : M.k + 1);
-  M.k += next.length;
+  if (!M || !G.tourney) return false;
+  const next = all ? M.shots.slice(M.k) : [];
+  if (all) M.k = M.shots.length;
+  else while (mateAway()) next.push(M.shots[M.k++]);
   const seen = G.tourney.see === 'quick' ? next.filter((s) => s.n === 1 || s === M.best) : next;
   if (!seen.length || !shotView.golfer.shown || shotView.chip.kind === 'none') return false;
   const was = { state: G.state, view: G.view };
@@ -2577,12 +2620,24 @@ const showOutfit = () => {
     .join('')}</div></div>`).join('');
   dimRows();
 };
+let fitting = null; // (where he stands to be dressed, in place of the game's own ball)
 const setDressing = (on) => {
   if (on) showOutfit();
   $('outfit').classList.toggle('hidden', !on);
   document.body.classList.toggle('dressing', on);
   if (on) show.stop();
   shotView.dressing = on;
+  // (up on the tee, well away from the flag, wherever the ball had got to)
+  const { hole } = shotView;
+  fitting = null;
+  if (on && hole) {
+    const ball = { x: hole.tee.x, y: hole.tee.y - 1, z: 0 };
+    const [x, y] = hole.centerline?.[1] || [hole.pin.x, hole.pin.y];
+    fitting = Object.assign(Object.create(G), { ball, aim: headingTo(ball.x, ball.y, x, y), club: CLUBS[0], lie: 'tee', state: 'title' });
+  }
+  const as = fitting || G;
+  if (as.club && shotView.club !== as.club) shotView.setClub(as.club);
+  if (hole) shotView.placeBall(as);
 };
 $('golferBtn').addEventListener('click', () => setDressing(true));
 $('whoPick').addEventListener('click', async (e) => {
@@ -2684,8 +2739,33 @@ const goFullscreen = () => {
 // next tap on Next Shot or Next Hole.
 const fsOK = () => !!(document.fullscreenEnabled && document.documentElement.requestFullscreen) && matchMedia('(pointer: coarse)').matches;
 for (const id of ['startBtn', 'coastBtn', 'rangeBtn', 'resumeBtn', 'repNext', 'doneNext', 'fsBtn']) $(id).addEventListener('click', goFullscreen);
+// Phones: played on its side the picture's wider. Android can turn itself; an iPhone has to be turned by hand.
+const canTurn = () => fsOK() && !!screen.orientation?.lock;
+let turned = false;
+const syncSide = () => {
+  const flat = window.innerWidth > window.innerHeight;
+  const b = $('sideBtn');
+  b.classList.toggle('hidden', !onPhone() || (flat && !turned));
+  b.classList.toggle('can', canTurn());
+  b.querySelector('span').textContent = canTurn() ? (turned ? 'Play Upright' : 'Play Sideways') : 'Turn your phone sideways for a wider view.';
+};
+$('sideBtn').addEventListener('click', async () => {
+  if (!canTurn()) return;
+  try {
+    if (turned) screen.orientation.unlock();
+    else {
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      await screen.orientation.lock('landscape');
+    }
+    turned = !turned;
+  } catch {
+    hud.toast?.('Turn your phone sideways');
+  }
+  syncSide();
+});
 const syncFs = () => $('fsBtn').classList.toggle('hidden', !fsOK() || !!document.fullscreenElement);
 document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) turned = false; // (that lets go of it)
   syncFs();
   setTimeout(layoutView, 120); // the screen changed size
 });
@@ -2778,10 +2858,22 @@ function layoutView() {
   }
 }
 layoutView();
-window.addEventListener('resize', () => {
+const relayout = () => {
   layoutView();
+  syncSide();
   if (G.hole && G.state === 'aim') frameShot();
-});
+};
+window.addEventListener('resize', relayout);
+// (some phones say they've been turned before the page has its new size, and some change it again as their bars come and go)
+let laid = '';
+const settleLayout = () => {
+  const now = `${window.innerWidth}x${window.innerHeight}`;
+  if (now !== laid) relayout();
+  laid = now;
+};
+window.addEventListener('orientationchange', () => [60, 250, 600, 1200].forEach((ms) => setTimeout(settleLayout, ms)));
+window.visualViewport?.addEventListener('resize', settleLayout);
+syncSide();
 
 // Stop iOS from scrolling / zooming the page while swinging.
 document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });

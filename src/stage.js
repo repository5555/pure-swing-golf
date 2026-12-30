@@ -357,7 +357,7 @@ export class Stage {
   /** The next strip of the next background; once it's whole, it takes over. */
   freshen(w, h, mirror, now, brisk) {
     if (this.strip < 0) {
-      if (now - this.doneAt < this.rest && !brisk) return;
+      if (now - this.doneAt < this.rest && (!brisk || this.rest === Infinity)) return;
       this.strip = 0;
       this.time = now;
       this.cut = this.strips;

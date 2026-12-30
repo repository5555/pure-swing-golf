@@ -296,6 +296,7 @@ export class SwingPad {
     this.h = r.height;
     this.canvas.width = Math.round(r.width * this.dpr);
     this.canvas.height = Math.round(r.height * this.dpr);
+    this.drawnAt = 0; // (that's wiped it)
   }
 
   get geo() {
@@ -495,10 +496,15 @@ export class SwingPad {
 
   draw(now) {
     const { ctx, dpr, w, h } = this;
+    const active = this.phase !== 'idle' && this.phase !== 'through';
+    // (with no finger on it there's little going on: a few times a second is plenty, but for the burst at impact)
+    const calm = !active && this.phase === 'idle' && !(this.trace && now - this.trace.at < 1700) && !(now - this.flash < 600);
+    if (calm && this.wasCalm && now - this.drawnAt < (this.hint ? 30 : 60)) return;
+    this.wasCalm = calm;
+    this.drawnAt = now;
     const g = this.geo;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    const active = this.phase !== 'idle' && this.phase !== 'through';
 
     // The swing arc: back and inside, square at the ball, inside again after it.
     ctx.lineCap = 'round';

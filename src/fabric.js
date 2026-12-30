@@ -6,6 +6,7 @@
 // All of it is a little arithmetic in the shader he's drawn with anyway: no simulation, no extra passes.
 import * as THREE from 'three';
 import { lightShader } from './figure.js';
+import { lite } from './lite.js';
 
 const MOVE = 0.08; // the simulation's moves are stored as fractions of this (m)
 const TILE = 512;
@@ -318,7 +319,11 @@ export class Fabric {
           uniform vec2 uFold;
           ${part ? 'uniform sampler2D uCrease;' : ''}`)
         .replace('#include <map_fragment>', `#include <map_fragment>
-          vec3 thread = texture2D( uWeave, vNormalMapUv * uCloth.x ).xyz;
+          #ifdef LITE
+            const vec3 thread = vec3( 0.502, 0.502, 0.5 );
+          #else
+            vec3 thread = texture2D( uWeave, vNormalMapUv * uCloth.x ).xyz;
+          #endif
           diffuseColor.rgb *= 1.0 + ( thread.z - 0.5 ) * 2.0 * uCloth.w;`)
         .replace('#include <normal_fragment_maps>', `
           vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
@@ -337,6 +342,7 @@ export class Fabric {
           reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor + ( material.diffuseColor * 0.7 + 0.06 ) * edge * edge * edge * uCloth.z );`));
     };
     mat.customProgramCacheKey = () => `cloth-${mat.name}-${!!part}`;
+    lite(mat);
     mat.needsUpdate = true;
     if (part) {
       // his shadow falls from the cloth where it really is, or it would lie in patches across his own shirt

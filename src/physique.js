@@ -24,8 +24,11 @@ const BUILDS3 = {
   Muscular: { lb: 190, out: 0.042, rise: 0.016, wide: [1.04, 1.03, 1.05, 1.1, 1.17, 1.24, 1.28, 1.27, 1.22, 1.2, 1.12], deep: [1.06, 1.05, 1.06, 1.09, 1.15, 1.21, 1.23, 1.19, 1.12, 1.12, 1.1], arm: [1.45, 1.28], leg: [1.14, 1.1, 1.06], belly: 0, jaw: 1.015 },
   Heavier: { lb: 215, out: 0.028, rise: 0.008, wide: [1.16, 1.2, 1.24, 1.26, 1.26, 1.24, 1.22, 1.19, 1.15, 1.16, 1.12], deep: [1.15, 1.18, 1.22, 1.26, 1.26, 1.22, 1.17, 1.12, 1.07, 1.12, 1.1], arm: [1.3, 1.15], leg: [1.18, 1.1, 1.06], belly: 0.05, jaw: 1.045 },
 };
+// …and his back: modelled hollow at the waist and round at the shoulder blades, which made a hump of it as soon as he bent over a
+// ball. Height (m) and how far it's brought in (+) or let out (−) there (m), so it runs straight from his belt to his collar.
+const BACK4 = [[1.0, 0], [1.04, 0], [1.08, -0.012], [1.12, -0.02], [1.16, -0.019], [1.2, -0.003], [1.24, 0.003], [1.28, 0.022], [1.32, 0.022], [1.36, 0.02], [1.4, 0.013], [1.44, 0.01], [1.48, 0.005], [1.53, 0]];
 /** Whose body it is: his builds; tall: his height against Version 2's (what the heights here are for); tPose: modelled with his arms straight out. */
-export const BODIES = { real: { builds: BUILDS, tall: 1, tPose: false }, brian: { builds: BUILDS3, tall: 0.951, tPose: true } };
+export const BODIES = { real: { builds: BUILDS, tall: 1, tPose: false }, brian: { builds: BUILDS3, tall: 0.951, tPose: true, back: BACK4 } };
 export const USUAL = 'Athletic';
 
 /** Part of the way (k) from one build to another. */
@@ -40,6 +43,12 @@ function along(list, y) {
   if (y <= AT[0]) return list[0];
   for (let i = 1; i < AT.length; i++) if (y < AT[i]) return list[i - 1] + (list[i] - list[i - 1]) * smooth((y - AT[i - 1]) / (AT[i] - AT[i - 1]));
   return list[list.length - 1];
+}
+/** [[height, value], …] read off at a height. */
+function table(list, y) {
+  if (y <= list[0][0]) return list[0][1];
+  for (let i = 1; i < list.length; i++) if (y < list[i][0]) return list[i - 1][1] + (list[i][1] - list[i - 1][1]) * ((y - list[i - 1][0]) / (list[i][0] - list[i - 1][0]));
+  return list[list.length - 1][1];
 }
 /** Where the middle of him is, front to back, at a height. */
 const middle = (y) => 0.027 - 0.04 * smooth((y - 1.3) / 0.25);
@@ -94,6 +103,7 @@ export class Physique {
     const mid = middle(y);
     out.z = mid + (z - mid) * along(B.deep, y);
     out.y += B.rise * smooth((Math.abs(x) - 0.05) / 0.11) * smooth((y - 1.33) / 0.1); // (the top of his shoulders and back)
+    if (this.body.back && z < mid) out.z += table(this.body.back, p.y) * smooth((mid - z) / 0.09) * (1 - smooth((Math.abs(x) - 0.13) / 0.09));
     if (B.belly && z > mid) {
       const front = smooth((z - mid) / 0.12);
       out.z += B.belly * Math.exp(-(((y - 1.08) / (y > 1.08 ? 0.13 : 0.075)) ** 2)) * front * Math.max(0, 1 - (x / 0.24) ** 2);

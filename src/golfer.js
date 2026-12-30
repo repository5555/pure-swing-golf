@@ -67,6 +67,7 @@ const _v = [0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3());
 const _q = [0, 1, 2, 3].map(() => new THREE.Quaternion());
 const _m4 = new THREE.Matrix4();
 const _p = new THREE.Vector3();
+const _e = new THREE.Vector3();
 const Z_AXIS = new THREE.Vector3(0, 0, 1); // out from the golfer towards the ball
 const Y_AXIS = new THREE.Vector3(0, 1, 0); // a bone's own long axis
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -191,12 +192,13 @@ function reachFolded(arm, tPos, tQuat, k = 1) {
  * tenth of the way from his hips to his neck.
  */
 function girthOf(scene, bone) {
-  const at = (n) => {
+  const rest = (n) => {
     const b = bone(n);
     let sk = null;
     scene.traverse((o) => o.isSkinnedMesh && (sk ||= o.skeleton.bones.includes(b) ? o.skeleton : null));
-    return new THREE.Vector3().setFromMatrixPosition(sk.boneInverses[sk.bones.indexOf(b)].clone().invert());
+    return { b, inv: sk.boneInverses[sk.bones.indexOf(b)] };
   };
+  const at = (n) => new THREE.Vector3().setFromMatrixPosition(rest(n).inv.clone().invert());
   const [hips, neck, arm] = ['Hips', 'Neck', 'LeftArm'].map(at);
   const rows = Array.from({ length: 11 }, () => [0, -1, 1]);
   let any = false;
@@ -215,9 +217,48 @@ function girthOf(scene, bone) {
       r[2] = Math.min(r[2], z);
     }
   });
-  return any ? rows.map(([w, f, b]) => [w || 0.16, f > b ? (f - b) / 2 : 0.11, f > b ? (f + b) / 2 : 0]) : rows.map(() => [0.16, 0.11, 0]);
+  // (each goes with the bones at its height, as his clothes do)
+  const spine = ['Hips', 'Spine', 'Spine1', 'Spine2'].map((n) => ({ y: at(n).y, ...rest(n) }));
+  return rows.map(([w, f, b], k) => {
+    const ok = any && f > b;
+    const y = hips.y + ((neck.y - hips.y) * k) / 10;
+    let i = 0;
+    while (i < 2 && y > spine[i + 1].y) i++;
+    return {
+      w: w || 0.16, d: ok ? (f - b) / 2 : 0.11, mid: new THREE.Vector3(0, y, hips.z + ((neck.z - hips.z) * k) / 10 + (ok ? (f + b) / 2 : 0)),
+      a: spine[i], b: spine[i + 1], u: smooth(clamp01((y - spine[i].y) / (spine[i + 1].y - spine[i].y))), at: new THREE.Vector3(), side: new THREE.Vector3(), front: new THREE.Vector3(),
+    };
+  });
 }
 const ARM_R = [0.045, 0.036, 0.03]; // (how thick his arm is itself at the elbow, halfway along and near the wrist)
+// Where along his forearm to look (0 elbow, 1 wrist; past that, m down his hand) and how thick he is there, for that:
+const IN_ARM = [[0, 0.05], [0.3, 0.046], [0.55, 0.04], [0.8, 0.034], [1.03, 0.032], [1.085, 0.034], [1.15, 0.02]];
+/** How far in (m) a point is, for something this thick there, and (to) which way is out: his trunk taken as an oval at each height. */
+function inTrunk(at, thick, body, to = null) {
+  const { rows, size } = body;
+  // which height of him it's at
+  let k = -1;
+  let u = 0;
+  for (let i = 0; i < 9 && k < 0; i++) {
+    const e = _e.copy(rows[i + 1].at).sub(rows[i].at);
+    u = _p.copy(at).sub(rows[i].at).dot(e) / e.lengthSq();
+    if (u <= 1) k = i;
+  }
+  if (k < 0 || u < (k ? -0.6 : -1.2)) return 0;
+  u = clamp01(u);
+  const r = rows[k], r2 = rows[k + 1];
+  const p = _p.copy(at).sub(_e.copy(r.at).lerp(r2.at, u));
+  const { side, front } = u < 0.5 ? r : r2;
+  const w = (r.w + (r2.w - r.w) * u + thick) * size;
+  const d = (r.d + (r2.d - r.d) * u + thick) * size;
+  const x = p.dot(side) / w;
+  const z = p.dot(front) / d;
+  const n = Math.hypot(x, z);
+  if (n >= 1) return 0;
+  to?.copy(side).multiplyScalar(x * w).addScaledVector(front, z * d).normalize();
+  return ((1 - n) * Math.hypot(x * w, z * d)) / (n || 1) / size;
+}
+
 /**
  * Swing his elbow out, about the line from his shoulder to his hand, till the forearm's clear of his body: the hand stays
  * where it is. was: { a, t } how far it was swung, and when, so it goes there smoothly; t: now; k: how much of it (0–1).
@@ -230,21 +271,12 @@ function clearOf(arm, body, was, t, k = 1) {
   const rel = e.clone().sub(s);
   const q = new THREE.Quaternion();
   const p = new THREE.Vector3();
-  const { hips, up, side, front, rows, size, long } = body;
   // how far in (m) the arm would be, swung this far round
   const inside = (a) => {
     const el = rel.clone().applyQuaternion(q.setFromAxisAngle(axis, a)).add(s);
     let worst = 0;
     for (let i = 0; i < 3; i++) {
-      p.copy(el).lerp(h, i * 0.35).sub(hips);
-      const f = p.dot(up) / long;
-      if (f < -0.05 || f > 0.92) continue;
-      const k = clamp01(f) * 10;
-      const r = rows[Math.floor(k)], r2 = rows[Math.min(10, Math.floor(k) + 1)], u = k % 1;
-      const w = (r[0] + (r2[0] - r[0]) * u + ARM_R[i]) * size;
-      const d = (r[1] + (r2[1] - r[1]) * u + ARM_R[i]) * size;
-      const n = Math.hypot(p.dot(side) / w, (p.dot(front) - r[2] * size) / d);
-      if (n < 1) worst = Math.max(worst, ((1 - n) * Math.min(w, d)) / size);
+      worst = Math.max(worst, inTrunk(p.copy(el).lerp(h, i * 0.35), ARM_R[i], body));
     }
     return worst;
   };
@@ -258,7 +290,13 @@ function clearOf(arm, body, was, t, k = 1) {
     }
   }
   const dt = t - (was.t ?? -9);
-  if (dt >= 0 && dt < 0.12) best = was.a + Math.max(-5 * dt, Math.min(5 * dt, (best - was.a) * Math.min(1, dt * 9)));
+  if (dt >= 0 && dt < 0.12) {
+    // (a spring here too)
+    const off = was.a - best;
+    const v = ((was.v || 0) + 12 * off) * dt;
+    was.v = ((was.v || 0) - 12 * v) * Math.exp(-12 * dt);
+    best += (off + v) * Math.exp(-12 * dt);
+  } else was.v = 0;
   was.a = best;
   was.t = t;
   best *= k;
@@ -476,6 +514,8 @@ export const builds = () => BODIES[KIND]?.builds || {};
 // small parts whose shadows would never be seen on their own
 const GLAD = new Set(['pump', 'fist', 'big', 'fetch', 'wave', 'stroll', 'tee', 'tee2']);
 const MATT = new Set(['shirt', 'slacks', 'hair', 'hairbase', 'haircap', 'cap', 'lids']);
+const FIDDLY = new Set(['glove', 'cap', 'bits', 'shoes']);
+const _mid = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 const NO_SHADOW = new Set(['eyes', 'laces', 'buckle', 'trim', 'belt', 'hair', 'hairbase', 'haircap', 'lids']);
 // the little untextured pieces: drawn together as one mesh, each keeping its own colour (see gather)
 const SMALL = ['belt', 'buckle', 'trim', 'laces', 'soles'];
@@ -492,6 +532,9 @@ const CLIPS = {
 // It fades out after impact (from clip time 'relax'), so the finish stays as captured.
 const POSTURE = [['Spine', 0.11], ['Spine1', 0.1], ['Spine2', 0.08], ['Neck', -0.12], ['Head', -0.1]];
 const POSTURE_SIGN = -1;
+// Version 4 takes the capture differently: upright at the waist and curled over at the shoulders. So he's bent further from the
+// hips and held straighter above (radians, back towards upright, as POSTURE), as a golfer stands to it.
+const STRAIGHT = { brian: { drive: { Spine: -0.1, Spine1: 0.08, Spine2: 0.1, Neck: -0.05 }, putt: { Spine: -0.15, Spine1: 0.17, Spine2: 0.18, Neck: -0.12 } } };
 // the practice swing's moments (s): standing up and stepping back, settling in; then (once he's swung) lowering the
 // club, stepping back in, settling over the ball
 const PRACTICE = { rise: [0, 0.4], out: [0.08, 1.0], set: [0.92, 1.4], down: [4.2, 5.4], up: [4.5, 5.3], back: [5.3, 6.25], in: [6.15, 6.75], end: 6.9 };
@@ -885,16 +928,26 @@ export class Golfer {
   }
 
   /**
-   * Another player's model, got ready beside his own (it's Version 3's body), so the two can change over in an instant when
+   * Another player's model, got ready beside his own (it's Version 4's body), so the two can change over in an instant when
    * they take it in turns. Resolves to whether he's there.
    */
   invite() {
     return (this.coming ||= (async () => {
-      const [got] = await Promise.all([this.fetchModel('real'), this.loadMoves()]);
+      const [got] = await Promise.all([this.fetchModel('brian'), this.loadMoves()]);
       if (this.me) return true;
+      // (the same body as his own: one lot of pictures does for both)
+      if (KIND === 'brian' && this.m) {
+        const own = {};
+        this.m.scene.traverse((o) => o.isMesh && (own[o.material.name] ||= o.material));
+        got[0].traverse((o) => {
+          const from = o.isMesh && own[o.material.name];
+          for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap'])
+            if (from && o.material[k]?.image && from[k]?.image?.width === o.material[k].image.width) o.material[k] = from[k];
+        });
+      }
       const mine = { m: this.m, isModel: this.isModel, kind: KIND };
       const shown = this.m ? this.m.body.visible : this.body.visible;
-      KIND = 'real';
+      KIND = 'brian';
       this.m = null;
       this.useModel(...got);
       const { m } = this;
@@ -925,7 +978,7 @@ export class Golfer {
       this.body.visible = false;
       this.m = this.kept.m;
       this.isModel = true;
-      KIND = 'real';
+      KIND = 'brian';
       Object.assign(WEARING, look.wear);
       BUILD = look.build;
     } else {
@@ -952,6 +1005,30 @@ export class Golfer {
     this.modelNo++;
     if (this.clubDef) this.setClub(this.clubDef);
     return true;
+  }
+
+  /** The middle of him as he stands, walks or bends now, seen from above (yards, in the world): head, hands, hips and feet. */
+  middle(out) {
+    const { m } = this;
+    if (!m?.neck?.[1]) return out.copy(this.root.position);
+    const lo = _mid[0].setScalar(1e9);
+    const hi = _mid[1].setScalar(-1e9);
+    for (const b of [m.neck[1], m.hips, m.lh, m.rh, m.legs[0].foot, m.legs[1].foot]) {
+      const p = _mid[2].setFromMatrixPosition(b.matrixWorld);
+      lo.min(p);
+      hi.max(p);
+    }
+    return out.copy(lo).add(hi).multiplyScalar(0.5);
+  }
+
+  /** The Phone setting: his small pieces cast no shadows of their own (they'd be lost in the rest of it). */
+  simple(on) {
+    this.plain = on;
+    for (const m of [this.m, this.kept?.m, this.me?.m]) {
+      m?.scene?.traverse((o) => {
+        if (o.isMesh && FIDDLY.has([].concat(o.material)[0].name)) o.castShadow = !on;
+      });
+    }
   }
 
   /** Colour each piece of the model's clothes. The badge on the hat stays readable on light and dark. */
@@ -1186,9 +1263,9 @@ export class Golfer {
       });
     }
     this.m = {
-      body, holder, mixer, acts, mats, bits, lids, head, lift, k: 'drive', keys: {},
+      kind: KIND, body, holder, mixer, acts, mats, bits, lids, head, lift, k: 'drive', keys: {},
       lh: bone('LeftHand'), rh: bone('RightHand'), lg: bone('LeftHandMiddle1'), rg: bone('RightHandMiddle1'),
-      post: POSTURE.map(([n, a]) => ({ bone: bone(n), a })).filter((b) => b.bone),
+      post: POSTURE.map(([n, a]) => ({ n, bone: bone(n), a })).filter((b) => b.bone),
       qx: new THREE.Quaternion(),
       xAxis: new THREE.Vector3(1, 0, 0),
     };
@@ -1239,6 +1316,7 @@ export class Golfer {
     this.body.visible = false;
     clearTimeout(this.fallback);
     this.isModel = true;
+    if (this.plain) this.simple(true);
     this.modelNo = (this.modelNo || 0) + 1;
     this.firstFrame();
     if (this.clubDef) this.calibrateModel();
@@ -1285,10 +1363,13 @@ export class Golfer {
     // he keeps his body angle down into the ball (standHit; the captured golfer rises 5-10 cm)
     const stay = (T) => (m.setup?.stand ?? 1) + ((m.standHit ?? 1) - (m.setup?.stand ?? 1)) * smooth(clamp01((T - C.top) / (C.hit - C.top)));
     const ease = (T) => smooth(clamp01((T - C.relax) / 0.35));
-    const w = C.stand * (stay(t) + (stay(t2) - stay(t)) * w2) * (1 - (ease(t) + (ease(t2) - ease(t)) * w2));
+    const easy = ease(t) + (ease(t2) - ease(t)) * w2;
+    const w = C.stand * (stay(t) + (stay(t2) - stay(t)) * w2) * (1 - easy);
+    const straight = STRAIGHT[m.kind]?.[k];
     for (const p of m.post) {
       p.base = (p.base || new THREE.Quaternion()).copy(p.bone.quaternion);
-      if (w !== 0) p.bone.quaternion.multiply(m.qx.setFromAxisAngle(m.xAxis, POSTURE_SIGN * p.a * w));
+      const a = p.a * w + (straight ? (straight[p.n] || 0) * (1 - 0.4 * easy) : 0);
+      if (a !== 0) p.bone.quaternion.multiply(m.qx.setFromAxisAngle(m.xAxis, POSTURE_SIGN * a));
     }
     if (m.trial) Object.assign(m.corr, m.trial);
     else if (m.tour?.body) m.tour.corr(t, t2, w2, m.corr);
@@ -2293,6 +2374,64 @@ export class Golfer {
    * (his lead hand; the other if A.by says so), turned in that hand only as far as it must be to stay above the turf.
    */
   recordedArms() {
+    const { arms, body } = this.m;
+    const M = this.mood;
+    const trunk = this.trunk();
+    const both = [arms.L, arms.R];
+    M.clear ||= [{}, {}];
+    const dt = M.t - (M.outT ?? -9);
+    M.outT = M.t;
+    // Whoever was filmed may be slighter: hands that would put an arm inside this one's clothes are brought out in front
+    // of them, just as far as it takes, gliding there and back.
+    const out = (M.out ||= [new THREE.Vector3(), new THREE.Vector3()]);
+    const go = (M.goOut ||= [new THREE.Vector3(), new THREE.Vector3()]);
+    const to = out.map((o) => o.clone().multiplyScalar(0.85));
+    const smoothly = dt >= 0 && dt < 0.12;
+    const bones = both.flatMap((a) => [a.clav, a.up, a.fore, a.hand, a.twist]).filter(Boolean);
+    const filmed = bones.map((b) => b.quaternion.clone());
+    const turn = body.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const way = new THREE.Vector3();
+    const by = new THREE.Vector3();
+    const at = new THREE.Vector3();
+    const again = () => bones.forEach((b, i) => b.quaternion.copy(filmed[i]));
+    for (let i = 0; i < 4; i++) {
+      if (i) again();
+      this.placeArms(to, trunk);
+      if (M.w <= 0) return;
+      let more = false;
+      both.forEach((a, i) => {
+        const elbow = a.fore.getWorldPosition(new THREE.Vector3());
+        const wrist = a.hand.getWorldPosition(new THREE.Vector3());
+        const along = new THREE.Vector3().setFromMatrixColumn(a.hand.matrixWorld, 1).normalize().multiplyScalar(trunk.size);
+        by.set(0, 0, 0);
+        for (const [d, thick] of IN_ARM) {
+          at.copy(elbow).lerp(wrist, Math.min(1, d));
+          if (d > 1) at.addScaledVector(along, d - 1);
+          const deep = inTrunk(at, thick, trunk, way) / Math.max(0.45, Math.min(1, d));
+          if (deep > by.length()) by.copy(way).multiplyScalar(deep);
+        }
+        if (by.length() < 0.004) return;
+        more = true;
+        to[i].add(by.applyQuaternion(turn)).clampLength(0, 0.26);
+      });
+      if (!more) break;
+    }
+    // (a spring to where they should be, so nothing's ever sudden)
+    const K = 15;
+    out.forEach((o, i) => {
+      if (!smoothly) return void (o.copy(to[i]), go[i].set(0, 0, 0));
+      const off = o.clone().sub(to[i]);
+      const v = go[i].clone().addScaledVector(off, K).multiplyScalar(dt);
+      const e = Math.exp(-K * dt);
+      go[i].addScaledVector(v, -K).multiplyScalar(e);
+      o.copy(off.add(v).multiplyScalar(e)).add(to[i]);
+    });
+    again();
+    this.placeArms(out, trunk);
+  }
+
+  /** …with each hand moved by `out` (m, body space). */
+  placeArms(out, trunk) {
     const m = this.m;
     const M = this.mood;
     const { club, arms, grip: G } = m;
@@ -2304,6 +2443,13 @@ export class Golfer {
     const lead = this.bodyPos(L.hand);
     const free = this.bodyPos(R.hand);
     const filmed = [this.bodyQuat(L.hand), this.bodyQuat(R.hand)];
+    // (both on the club: they go together)
+    const [a0, a1] = out.map((o) => o.length());
+    const one = out[0].clone().multiplyScalar(a0).addScaledVector(out[1], a1).divideScalar(a0 + a1 || 1);
+    const outBy = [lead, free].map((p, i) => {
+      p.add(_v[0].copy(out[i]).lerp(one, 1 - rec.apart));
+      return _v[0].lengthSq() > 1e-7;
+    });
     const by = at('by'); // whose hand the club's in: 0 the lead, 1 the other
     const off = Math.max(rec.apart, by);
     const Q = club.quaternion.copy(filmed[0]).multiply(m.q0);
@@ -2370,8 +2516,9 @@ export class Golfer {
     if (by) {
       const k = Math.max(together, 1 - by);
       if (k > 0.001) reachFolded(L, m.body.localToWorld(lead.lerp(_v[0].copy(G.L.pos).applyQuaternion(Q).add(club.position), k)), own[0].slerp(grips, k), w);
+      else if (outBy[0]) reach(L, m.body.localToWorld(lead.clone()), own[0]);
       else set(L, own[0]);
-    } else if (w < 1) reach(L, m.body.localToWorld(hand.clone()), grips);
+    } else if (w < 1 || outBy[0]) reach(L, m.body.localToWorld(hand.clone()), grips);
     else set(L, grips);
     // his fingers: round the grip, or as open or closed as they were
     const fist = Math.max(rec.curl[1] * 0.85, at('fist'));
@@ -2387,17 +2534,24 @@ export class Golfer {
     const on = by ? by : 1 - off;
     if (on > 0.001) free.lerp(_v[0].copy(G.R.pos).applyQuaternion(Q).add(club.position), on);
     if (on > 0.001 || tee || w < 1) reachFolded(R, m.body.localToWorld(free), own[1].slerp(hold.clone().multiply(G.R.quat), on), w);
+    else if (outBy[1]) reach(R, m.body.localToWorld(free), own[1]);
     else set(R, own[1]);
     // neither arm through his own body
-    const [waist, neck, l, r] = [m.hips, m.neck[0], L.up, R.up].map((b) => b.getWorldPosition(new THREE.Vector3()));
-    const up = neck.sub(waist);
-    const tall = up.length();
-    up.divideScalar(tall);
-    const side = l.sub(r);
-    side.addScaledVector(up, -side.dot(up)).normalize();
-    const trunk = { hips: waist, up, long: tall, side, front: side.clone().cross(up), rows: (m.girth ||= girthOf(m.scene, (n) => m.scene.getObjectByName('mixamorig' + n))), size: m.hips.matrixWorld.getMaxScaleOnAxis() };
-    M.clear ||= [{}, {}];
     if (w > 0) [L, R].forEach((a, i) => clearOf(a, trunk, M.clear[i], t, w));
+  }
+
+  /** Where his trunk is now and how thick (world), for keeping his arms out of it. */
+  trunk() {
+    const m = this.m;
+    const rows = (m.girth ||= girthOf(m.scene, (n) => m.scene.getObjectByName('mixamorig' + n)));
+    m.hips.updateMatrixWorld(true);
+    for (const r of rows) {
+      const [a, b] = [r.a, r.b].map((s) => new THREE.Matrix4().multiplyMatrices(s.b.matrixWorld, s.inv));
+      r.at.copy(r.mid).applyMatrix4(a).lerp(_e.copy(r.mid).applyMatrix4(b), r.u);
+      r.side.set(1, 0, 0).transformDirection(a).lerp(_e.set(1, 0, 0).transformDirection(b), r.u).normalize();
+      r.front.set(0, 0, 1).transformDirection(a).lerp(_e.set(0, 0, 1).transformDirection(b), r.u).normalize();
+    }
+    return { rows, size: m.hips.matrixWorld.getMaxScaleOnAxis() };
   }
 
   /** Everything of him that's drawn, his club too. */
