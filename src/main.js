@@ -13,8 +13,7 @@ import { buildTerrain } from './terrain.js';
 import { PHYS, SURF, GRAV, YD } from './physics.js';
 import { Tutorial } from './tutorial.js';
 import { golfBallURL } from './ballart.js';
-import { ACTS } from './acts.js';
-import { asItFlies, onceDone, cast } from './scenes.js';
+import { asItFlies, before, cast, finishFor, onceDone } from './scenes.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('world');
@@ -180,6 +179,7 @@ function startHole(i) {
   prepareShot();
   G.cam = { ...G.camTarget };
   hud.toast(`Hole ${i + 1} · Par ${hole.par}`, 'title', 1600);
+  teeUp(i);
 }
 
 function startRange() {
@@ -207,6 +207,8 @@ function nextBall() {
 
 function prepareShot() {
   if (G.replay) endReplay();
+  endTeeUp();
+  endPractice();
   $('replayBtn').classList.add('hidden');
   G.state = 'aim';
   G.shot = null;
@@ -279,12 +281,8 @@ function applyShot(p) {
   updateSetup();
 }
 
-function takeShot(r) {
-  if (G.state !== 'aim') return;
-  navigator.vibrate?.(r.contact >= 0.9 ? 12 : 35);
-  G.prev = { x: G.ball.x, y: G.ball.y, strokes: G.strokes };
-  G.strokes++;
-  // Set-up: an open stance swings out-to-in (fades), a closed one in-to-out (draws).
+/** What the set-up does to a swing: an open stance swings out-to-in (fades), a closed one in-to-out (draws). Its loft, in degrees. */
+function setUpFor(r) {
   const loft = G.club.putter ? 0 : G.loftAdj;
   r.loftAdj = loft;
   r.loft = G.club.loft + loft;
@@ -297,7 +295,19 @@ function takeShot(r) {
     r.shape = shapeName(r);
   }
   updateSlope();
-  G.shot = createShot({ ball: G.ball, aim: G.aim, club: G.club, lie: G.lie, spin: G.club.putter ? 0 : G.spin, wind: G.wind, swing: r, hole: G.hole, loft, slope: G.lie === 'tee' ? null : G.slope, pinIn: !G.pinOut, tapIn: !!r.tapIn });
+  return loft;
+}
+const struck = (r, loft) => createShot({ ball: G.ball, aim: G.aim, club: G.club, lie: G.lie, spin: G.club.putter ? 0 : G.spin, wind: G.wind, swing: r, hole: G.hole, loft, slope: G.lie === 'tee' ? null : G.slope, pinIn: !G.pinOut, tapIn: !!r.tapIn });
+
+function takeShot(r) {
+  if (G.state !== 'aim') return;
+  endTeeUp();
+  if (G.prac && !r.tapIn) return practiceHit(r);
+  endPractice();
+  navigator.vibrate?.(r.contact >= 0.9 ? 12 : 35);
+  G.prev = { x: G.ball.x, y: G.ball.y, strokes: G.strokes };
+  G.strokes++;
+  G.shot = struck(r, setUpFor(r));
   sfx.impact(r.contact, G.club, G.shot.launch.ballMph, { lie: G.lie, label: r.contactLabel, rollMph: G.shot.launch.rollMph });
   shotView.impactFx({ x: G.ball.x, y: G.ball.y, aim: G.aim, lie: G.lie, club: G.club, label: r.contactLabel, path: r.path, power: r.power });
   if (G.shot.phase === 'flight') sfx.flight(G.shot.launch.ballMph, G.shot.T);
@@ -412,6 +422,7 @@ function startCupDrop() {
 /** The swing missed the ball: it counts (like real golf), but the ball doesn't move. */
 function whiff() {
   if (G.state !== 'aim') return;
+  if (G.prac) return practiceHit(null);
   sfx.swoosh();
   navigator.vibrate?.([20, 40, 20]);
   G.strokes++;
@@ -429,10 +440,13 @@ const SCENES = { all: ['Every Shot', 1], lots: ['Often', 0.8], some: ['Sometimes
  */
 function directFlight(r) {
   const shot = G.shot;
-  G.scene = null;
-  if (G.mode === 'range' || shot.putt || shot.tapIn || shot.phase !== 'flight' || shot.T < 2 || G.view !== '3d' || !shotView.golfer.shown) return;
+  G.scene = G.did = null;
+  if (shot.tapIn || !shotView.golfer.shown) return;
   const { x, y, events } = shot.sim;
   const n = x.length - 1;
+  // (however else he takes it, he finishes his swing: a putt's, a chip's or a full one)
+  if (!r.shank) shotView.golfer.react(finishFor({ putt: shot.putt, back: pad.lastTopB ?? r.power, went: dist(x[0], y[0], x[n], y[n]) }));
+  if (G.mode === 'range' || shot.putt || shot.phase !== 'flight' || shot.T < 2 || G.view !== '3d') return;
   const lost = events.find((e) => e.type === 'water' || e.type === 'ob');
   const pin = G.hole.pin;
   const scene = asItFlies({
@@ -440,34 +454,23 @@ function directFlight(r) {
     end: lost ? lost.type : lieAt(G.hole, x[n], y[n]),
     close: dist(x[n], y[n], pin.x, pin.y) < Math.max(4, dist(x[0], y[0], pin.x, pin.y) * 0.04),
     T: shot.T,
+    tee: G.lie === 'tee',
     always: G.scenes === 'all', // (whatever camera's been picked)
     often: ['variety', 'classic', 'golfer'].includes(G.ballCam) ? SCENES[G.scenes][1] * 0.9 : 0,
   });
   if (!scene) return;
-  shotView.golfer.react(scene.act); // (he does it all the same, for whatever sees him)
+  if (shotView.golfer.react(scene.act)) G.did = scene.act; // (he does it all the same, for whatever sees him)
   if (scene.watch) watchHim(scene, 0.42);
 }
 /** Stay with the golfer from `at` (seconds after impact), then away to see it land. */
 function watchHim(scene, at) {
   const T = G.shot.T;
   const pm = G.camPlan.find((c) => c.mode.startsWith('pin'));
-  const away = pm || { mode: G.ballCam === 'golfer' ? 'flight' : 'land', at: Math.max(at + 2.5, T - 1.7) };
+  let away = pm || { mode: G.ballCam === 'golfer' ? 'flight' : 'land', at: Math.max(at + 2.5, T - 1.7) };
+  if (scene.act === 'pickup') away = { ...away, at: Math.max(away.at, Math.min(T - 0.8, 4.7)) }; // (till he's up again, tee in hand)
   G.scene = scene;
   G.camPlan = [{ mode: 'him', at }, away];
 }
-/** The Twirl button: a spin of the club, whatever the shot was like, and the camera on him for it. */
-function twirl() {
-  if (!canTwirl()) return;
-  const t = G.shotClock;
-  const { mode, fixed } = shotView;
-  const scene = cast(['twirl', 'twirlQuick']);
-  if (mode === 'fixed' && fixed.name === 'golfer') scene.views = ['quarter', 'behind', 'back'];
-  scene.from = Math.min(t, ACTS[scene.act].ease[0]); // (from however he's stood by now)
-  watchHim(scene, t);
-  runCamPlan(t);
-}
-const canTwirl = () => G.state === 'moving' && G.shot?.phase === 'flight' && !G.shot.putt && !G.replay && !G.fast && G.view === '3d' && shotView.golfer.shown && G.shotClock > 0.35 && G.shotClock < 3.6 && G.shot.T - G.shotClock > 2.4 && !(shotView.onGolfer && /^twirl/.test(G.scene?.act));
-
 /** How he takes it once it's done, if there's anything to take: a scene, or null. */
 function sceneFor(ev) {
   const s = G.shot;
@@ -485,9 +488,12 @@ function sceneFor(ev) {
     contact: r.contact,
     power: r.power,
     reach: G.club.carry,
+    strokes: G.strokes,
+    par: G.hole.par,
     over: G.strokes - G.hole.par,
     lip: s.sim.events.some((e) => e.type === 'lip'),
-    watched: !!G.scene,
+    sour: !!G.scene && ['spin', 'turn', 'despair'].includes(G.did),
+    picked: G.did === 'pickup',
     often: SCENES[G.scenes][1],
     always: G.scenes === 'all',
   });
@@ -597,7 +603,7 @@ function onShotEvent(ev, now) {
       });
       G.state = 'settle';
       G.timer = 0.9;
-      G.after = prepareShot;
+      G.after = nextShot;
       showScene(ev, 900);
       // stopped inside two feet: tap it in straight from the card
       $('repTap').classList.toggle('hidden', !(G.lie === 'green' && toPin < TAP_IN));
@@ -730,7 +736,7 @@ function runCamPlan(t) {
   while (G.camPlan?.length && t >= G.camPlan[0].at) {
     const { mode } = G.camPlan.shift();
     if (mode === 'him') {
-      if (!shotView.cutToGolfer(G.scene, true, G.scene.from ?? t)) G.camPlan = camPlan(G.shot, G.ballCam, false).filter((c) => c.at > t); // (no good view: as usual)
+      if (!shotView.cutToGolfer(G.scene, true, t)) G.camPlan = camPlan(G.shot, G.ballCam, false).filter((c) => c.at > t); // (no good view: as usual)
     } else shotView.cut(mode, G);
     if (G.replay) $('replayCam').textContent = CUT_NAMES[mode] || '';
   }
@@ -1127,28 +1133,127 @@ $('repTap').addEventListener('click', () => {
   tapIn();
 });
 $('pad').addEventListener('pointerdown', () => setReading(false));
-/** A practice swing, for the feel of it: no ball, no stroke. Starting the real one breaks it off. */
+/**
+ * A practice swing: he steps away from the ball, you swing just as you would for real (no ball, no stroke), you're told how it
+ * went, and he steps back up to the ball. G.prac: 'out' (stepping away), 'ready' (your swing), 'hit', then 'in' again.
+ */
 let practiceWait = 0;
 function practiceSwing(tries = 0) {
   clearTimeout(practiceWait);
-  if (G.state !== 'aim' || G.replay || shotView.golfer.practising) return;
+  if (G.state !== 'aim' || G.replay || G.flyby || G.teeing) return;
+  if (G.prac) {
+    // (changed your mind)
+    if (G.prac === 'ready') stepIn();
+    return;
+  }
   if (!shotView.golfer.startPractice()) {
     // (still settling over the ball: as soon as he's ready)
     if (tries < 12) practiceWait = setTimeout(() => practiceSwing(tries + 1), 150);
     return;
   }
-  if (!G.club.putter) setTimeout(() => shotView.golfer.practising && G.state === 'aim' && sfx.swoosh(), 3220);
+  G.prac = 'out';
+  sfx.initAudio();
+  hud.hideReport();
+  pad.setEnabled(false);
+  document.body.classList.add('practising');
+  practiceNote(G.club.putter ? 'Practice Stroke' : 'Practice Swing', 'Swing when you’re ready. It won’t count.');
 }
+function practiceNote(title, text) {
+  $('pracTitle').textContent = title;
+  $('pracText').textContent = text;
+  $('pracNote').classList.add('show');
+}
+/** Swung, away from the ball (r: how; null: it would have missed): what it would have done. */
+function practiceHit(r) {
+  if (G.prac !== 'ready') return;
+  G.prac = 'hit';
+  pad.setEnabled(false);
+  sfx.swoosh();
+  if (!r) return practiceNote('Missed It', 'That one would have gone past the ball.');
+  navigator.vibrate?.(12);
+  const { sim } = struck(r, setUpFor(r));
+  const n = sim.x.length - 1;
+  const far = dist(sim.x[0], sim.y[0], sim.x[n], sim.y[n]);
+  const lost = sim.events.find((e) => e.type === 'water' || e.type === 'ob');
+  const pace = r.tB && r.tD ? ` · Tempo ${r.tempo.toFixed(1)} to 1` : '';
+  const where = r.putter ? (sim.events.some((e) => e.type === 'holed') ? 'It would have gone in!' : `It would have rolled ${Math.round(far * 3)} ft`) : lost ? `It would have gone ${lost.type === 'water' ? 'in the water' : 'out of bounds'}` : `It would have gone ${Math.round(far)} yards`;
+  practiceNote([...new Set([r.contactLabel, r.shape])].join(' · '), where + pace);
+}
+/** Back up to the ball, from the finish of a swing if he's made one. */
+function stepIn() {
+  const swung = G.prac === 'hit';
+  G.prac = 'in';
+  shotView.golfer.finishPractice(swung ? { t: (performance.now() - pad.impactAt) / 1000, topB: pad.lastTopB ?? 1, tD: pad.lastResult?.tD } : null);
+  pad.setEnabled(false);
+  pad.impactAt = 0;
+  if (!swung) $('pracNote').classList.remove('show');
+}
+function endPractice() {
+  clearTimeout(practiceWait);
+  if (!G.prac) return;
+  G.prac = null;
+  shotView.golfer.prac = null;
+  pad.impactAt = 0;
+  pad.trace = null;
+  // (how it went stays up a moment longer)
+  setTimeout(() => {
+    if (G.prac) return;
+    document.body.classList.remove('practising');
+    $('pracNote').classList.remove('show');
+  }, 1500);
+}
+function practiceTick(now) {
+  if (!G.prac) return;
+  const phase = shotView.golfer.prac?.phase;
+  if (!phase) {
+    endPractice();
+    pad.setEnabled(G.state === 'aim');
+  } else if (G.prac === 'out' && phase === 'ready') {
+    G.prac = 'ready';
+    pad.trace = null;
+    pad.impactAt = 0;
+    pad.setEnabled(true);
+  } else if (G.prac === 'hit' && now - pad.impactAt > (G.club.putter ? 1100 : 1700)) stepIn();
+}
+
+/** The start of a hole: he walks in and tees his ball up. A tap, a key or a swing goes straight to the shot. */
+function teeUp(i) {
+  const often = { all: 1, lots: 1, some: i ? 0.5 : 1, off: 0 }[G.scenes];
+  if (Math.random() < often) walkIn(cast(['teeup', 'teeup2'], Math.random, true));
+}
+/** The next shot; now and then you see him walk up to it first, or read his putt. */
+function nextShot() {
+  prepareShot();
+  if (G.scenes === 'off' || G.mode === 'range' || G.quick) return;
+  walkIn(before({ putt: !!G.club.putter, from: distToPin(), lie: G.lie, often: SCENES[G.scenes][1], always: G.scenes === 'all' }));
+}
+function walkIn(scene) {
+  if (!scene || G.view !== '3d' || !shotView.golfer.shown || !shotView.teeUp(G, scene)) return;
+  G.teeing = true;
+  pad.setEnabled(false);
+  document.body.classList.add('teeing');
+}
+function endTeeUp() {
+  if (!G.teeing) return;
+  G.teeing = false;
+  document.body.classList.remove('teeing');
+  shotView.placeBall(G);
+  pad.setEnabled(G.state === 'aim');
+}
+function teeUpTick() {
+  if (!G.teeing) return;
+  const M = shotView.golfer.mood;
+  if (!M || !M.A.pre || M.t > M.A.len || !shotView.onGolfer || G.view !== '3d') endTeeUp();
+}
+window.addEventListener('pointerdown', endTeeUp, true);
 $('pracBtn').addEventListener('click', () => practiceSwing());
-$('twirlBtn').addEventListener('click', twirl);
 /** Buttons that come and go: read the green (lining up a putt), replay (until the next swing). */
 function updateButtons() {
   const putting = G.state === 'aim' && G.club?.putter && G.mode !== 'range' && !G.replay && G.view === '3d';
   $('readBtn').classList.toggle('hidden', !putting);
-  $('pracBtn').classList.toggle('hidden', !(G.state === 'aim' && G.club && !G.replay && !G.flyby && G.view === '3d' && shotView.golfer.shown));
-  $('pracName').textContent = G.club?.putter ? 'Practice Stroke' : 'Practice Swing';
-  $('twirlBtn').classList.toggle('hidden', !canTwirl());
-  $('pracBtn').classList.toggle('busy', shotView.golfer.practising);
+  $('pracBtn').classList.toggle('hidden', !(G.state === 'aim' && G.club && !G.replay && !G.flyby && !G.teeing && G.view === '3d' && shotView.golfer.shown));
+  $('pracName').textContent = G.prac === 'ready' ? 'Back to the Ball' : G.club?.putter ? 'Practice Stroke' : 'Practice Swing';
+  $('pracBtn').classList.toggle('busy', !!G.prac && G.prac !== 'ready');
   const nearPin = G.state === 'aim' && G.mode !== 'range' && !G.replay && G.view === '3d' && G.hole && (G.club?.putter || dist(G.ball.x, G.ball.y, G.hole.pin.x, G.hole.pin.y) < 25);
   $('pinBtn').classList.toggle('hidden', !nearPin);
   $('tapBtn').classList.toggle('hidden', !canTapIn());
@@ -1256,6 +1361,8 @@ function flybyNotes(hole) {
 
 function startFlyby() {
   if (G.state !== 'aim' || G.flyby || G.replay || G.mode !== 'course' || G.strokes > 0 || !shotView.hole) return;
+  endTeeUp();
+  endPractice();
   const hole = G.hole;
   G.flyby = { t: 0, prevView: G.view, note: null, ...flybyNotes(hole) };
   $('flyEyebrow').textContent = `Hole ${hole.index + 1} · Par ${hole.par}`;
@@ -1686,6 +1793,8 @@ function updateCamera(dt) {
 
 function update(dt, now) {
   G.now = now;
+  practiceTick(now);
+  teeUpTick();
   updateButtons();
   if (G.mode === 'range') quickFireTick(now);
   if (G.flyby) return updateFlyby(dt);
@@ -1862,12 +1971,15 @@ window.addEventListener('keydown', (e) => {
     return endFlyby();
   }
   if (G.state !== 'aim') return;
+  if (G.teeing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    return endTeeUp();
+  }
   if (e.key === 'ArrowLeft') G.aim -= rad(e.shiftKey ? 3 : 0.5);
   else if (e.key === 'ArrowRight') G.aim += rad(e.shiftKey ? 3 : 0.5);
   else if (e.key === 'ArrowUp') changeClub(-1);
   else if (e.key === 'ArrowDown') changeClub(1);
   else if ((e.key === 'p' || e.key === 'P') && !e.ctrlKey && !e.metaKey) practiceSwing();
-  else if ((e.key === 't' || e.key === 'T') && !e.ctrlKey && !e.metaKey) twirl();
   else return;
   e.preventDefault();
 });

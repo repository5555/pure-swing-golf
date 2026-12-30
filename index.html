@@ -20,38 +20,39 @@
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./src/acts.js": "./src/acts.js?v=my8qxozf",
-        "./src/audio.js": "./src/audio.js?v=my8qxozf",
-        "./src/ballart.js": "./src/ballart.js?v=my8qxozf",
-        "./src/bests.js": "./src/bests.js?v=my8qxozf",
-        "./src/cloth.js": "./src/cloth.js?v=my8qxozf",
-        "./src/clubart.js": "./src/clubart.js?v=my8qxozf",
-        "./src/course.js": "./src/course.js?v=my8qxozf",
-        "./src/effects.js": "./src/effects.js?v=my8qxozf",
-        "./src/eztree.js": "./src/eztree.js?v=my8qxozf",
-        "./src/fabric.js": "./src/fabric.js?v=my8qxozf",
-        "./src/figure.js": "./src/figure.js?v=my8qxozf",
-        "./src/golfer.js": "./src/golfer.js?v=my8qxozf",
-        "./src/grass.js": "./src/grass.js?v=my8qxozf",
-        "./src/hud.js": "./src/hud.js?v=my8qxozf",
-        "./src/main.js": "./src/main.js?v=my8qxozf",
-        "./src/physics.js": "./src/physics.js?v=my8qxozf",
-        "./src/physique.js": "./src/physique.js?v=my8qxozf",
-        "./src/quality.js": "./src/quality.js?v=my8qxozf",
-        "./src/render.js": "./src/render.js?v=my8qxozf",
-        "./src/scenes.js": "./src/scenes.js?v=my8qxozf",
-        "./src/shot.js": "./src/shot.js?v=my8qxozf",
-        "./src/skies.js": "./src/skies.js?v=my8qxozf",
-        "./src/stage.js": "./src/stage.js?v=my8qxozf",
-        "./src/swing.js": "./src/swing.js?v=my8qxozf",
-        "./src/teebits.js": "./src/teebits.js?v=my8qxozf",
-        "./src/terrain.js": "./src/terrain.js?v=my8qxozf",
-        "./src/tour.js": "./src/tour.js?v=my8qxozf",
-        "./src/trees.js": "./src/trees.js?v=my8qxozf",
-        "./src/tutorial.js": "./src/tutorial.js?v=my8qxozf",
-        "./src/util.js": "./src/util.js?v=my8qxozf",
-        "./src/view3d.js": "./src/view3d.js?v=my8qxozf",
-        "./src/world.js": "./src/world.js?v=my8qxozf"
+        "./src/acts.js": "./src/acts.js?v=my9iy296",
+        "./src/audio.js": "./src/audio.js?v=my9iy296",
+        "./src/ballart.js": "./src/ballart.js?v=my9iy296",
+        "./src/bests.js": "./src/bests.js?v=my9iy296",
+        "./src/cloth.js": "./src/cloth.js?v=my9iy296",
+        "./src/clubart.js": "./src/clubart.js?v=my9iy296",
+        "./src/course.js": "./src/course.js?v=my9iy296",
+        "./src/effects.js": "./src/effects.js?v=my9iy296",
+        "./src/eztree.js": "./src/eztree.js?v=my9iy296",
+        "./src/fabric.js": "./src/fabric.js?v=my9iy296",
+        "./src/figure.js": "./src/figure.js?v=my9iy296",
+        "./src/golfer.js": "./src/golfer.js?v=my9iy296",
+        "./src/grass.js": "./src/grass.js?v=my9iy296",
+        "./src/hud.js": "./src/hud.js?v=my9iy296",
+        "./src/main.js": "./src/main.js?v=my9iy296",
+        "./src/moves.js": "./src/moves.js?v=my9iy296",
+        "./src/physics.js": "./src/physics.js?v=my9iy296",
+        "./src/physique.js": "./src/physique.js?v=my9iy296",
+        "./src/quality.js": "./src/quality.js?v=my9iy296",
+        "./src/render.js": "./src/render.js?v=my9iy296",
+        "./src/scenes.js": "./src/scenes.js?v=my9iy296",
+        "./src/shot.js": "./src/shot.js?v=my9iy296",
+        "./src/skies.js": "./src/skies.js?v=my9iy296",
+        "./src/stage.js": "./src/stage.js?v=my9iy296",
+        "./src/swing.js": "./src/swing.js?v=my9iy296",
+        "./src/teebits.js": "./src/teebits.js?v=my9iy296",
+        "./src/terrain.js": "./src/terrain.js?v=my9iy296",
+        "./src/tour.js": "./src/tour.js?v=my9iy296",
+        "./src/trees.js": "./src/trees.js?v=my9iy296",
+        "./src/tutorial.js": "./src/tutorial.js?v=my9iy296",
+        "./src/util.js": "./src/util.js?v=my9iy296",
+        "./src/view3d.js": "./src/view3d.js?v=my9iy296",
+        "./src/world.js": "./src/world.js?v=my9iy296"
       }
     }
   </script>
@@ -372,11 +373,15 @@
     #flySkip { position: absolute; right: calc(var(--safe-r) + 16px); top: calc(9vh + 16px); font: 700 14px/1 var(--cond); letter-spacing: 0.08em; text-transform: uppercase;
       color: var(--cream); background: rgba(0,0,0,0.45); border: 1px solid rgba(255,255,255,0.15); padding: 10px 14px; border-radius: 999px; }
     body.replaying #topRight { visibility: hidden; }
-    #twirlBtn { position: fixed; z-index: 6; right: calc(var(--safe-r, 0px) + 16px); bottom: calc(var(--safe-b, 0px) + 18px); display: flex; align-items: center; gap: 7px; padding: 10px 16px; font: 700 15px/1 var(--cond); letter-spacing: 0.03em; }
-    #twirlBtn svg { width: 18px; height: 18px; }
-    #twirlBtn.hidden { display: none; }
     #pracBtn { display: flex; align-items: center; justify-content: center; gap: 7px; align-self: flex-start; padding: 10px 14px; font: 700 15px/1 var(--cond); letter-spacing: 0.03em; transition: opacity 0.2s; }
     #pracBtn { border-color: var(--flag); }
+    #pracNote { position: fixed; z-index: 6; left: 50%; top: calc(var(--safe-t, 0px) + 74px); transform: translate(-50%, -8px); opacity: 0; pointer-events: none; transition: opacity 0.25s, transform 0.25s; padding: 10px 18px; text-align: center; max-width: min(88vw, 420px); }
+    #pracNote.show { opacity: 1; transform: translate(-50%, 0); }
+    #pracNote b { display: block; font: 700 19px/1.15 var(--cond); letter-spacing: 0.02em; }
+    #pracNote span { display: block; margin-top: 3px; font-size: 14px; opacity: 0.85; }
+    #skipHint { position: fixed; z-index: 7; right: calc(var(--safe-r, 0px) + 18px); bottom: calc(var(--safe-b, 0px) + 7vh + 14px); font: 600 14px/1 var(--cond); letter-spacing: 0.04em; color: #fff; opacity: 0; pointer-events: none; text-shadow: 0 1px 4px rgba(0,0,0,.6); transition: opacity 0.4s; }
+    .teeing #skipHint { opacity: 0.8; }
+    .teeing #flyBtn, .practising #flyBtn { visibility: hidden; }
     #pracBtn svg { width: 18px; height: 18px; color: var(--flag); }
     #pracBtn.busy { opacity: 0.45; }
     #pracBtn.hidden { display: none; }
@@ -555,7 +560,6 @@
     body::after { bottom: 0; transform-origin: bottom; }
     .watching::before, .watching::after { transform: none; transition: transform 0.45s cubic-bezier(.3,.7,.2,1); }
     .watching #holeCard, .watching #topRight, .watching #flyBtn { opacity: 0; }
-    .watching #twirlBtn { bottom: calc(7vh + 12px); }
     @media (orientation: portrait) { .reacting #report { place-items: end center; padding-right: 12px; padding-bottom: calc(14px + var(--safe-b, 0px)); } }
     .sheet { width: min(460px, 100%); padding: 22px 20px 20px; border-radius: 14px; background: #101b16; border: 1px solid rgba(255,255,255,0.1); box-shadow: 0 20px 60px rgba(0,0,0,0.45); }
     .sheet h1 { font-family: var(--cond); font-weight: 700; font-size: 40px; line-height: 1; }
@@ -905,7 +909,8 @@
 
   <div id="replayBar" class="hud card hidden"><b>Replay</b><small id="replayCam"></small><button id="replaySkip">Skip ▸▸</button></div>
 
-  <button id="twirlBtn" class="hud card hidden" aria-label="Twirl the club"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V8M12 8l4-3.5"/><path d="M5 9c0-3 3-5.500 7-5.500M19 12c0 2.500-3 4.500-7 4.500-2.200 0-4.200-.6-5.500-1.600"/><path d="M6 18v-3.500h3.500"/></svg><span>Twirl</span></button>
+  <div id="pracNote" class="card" role="status"><b id="pracTitle"></b><span id="pracText"></span></div>
+  <div id="skipHint" aria-hidden="true">Tap to Skip</div>
 
   <div id="bottomLeft" class="hud">
     <div id="lieToast" class="card" aria-live="polite"><label>Lie</label><b id="lieToastName"></b><small id="lieToastCost"></small><small id="lieToastSlope"></small></div>
@@ -1042,6 +1047,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=my8qxozf"></script>
+  <script type="module" src="src/main.js?v=my9iy296"></script>
 </body>
 </html>

@@ -18,21 +18,30 @@ export const VIEWS = {
 };
 // what each move is best seen from, and the rest to fall back on if a tree's in the way
 const FROM = {
-  twirl: ['behind', 'behind', 'quarter', 'far', 'low'],
-  twirlQuick: ['behind', 'behind', 'quarter', 'low'],
-  admire: ['behind', 'low', 'far', 'back'],
-  letgo: ['behind', 'far', 'back'],
-  pump: ['quarter', 'side', 'front', 'low'],
-  uppercut: ['quarter', 'side', 'low', 'front'],
-  roar: ['far', 'behind', 'low', 'front'],
-  raise: ['quarter', 'side', 'behind'],
-  cap: ['quarter', 'far', 'side'],
-  tee: ['quarter', 'side', 'behind', 'far'],
+  teeup: ['quarter', 'side', 'front', 'low'],
+  teeup2: ['quarter', 'side', 'front', 'low'],
+  setup: ['behind', 'back', 'quarter'],
+  setup2: ['behind', 'back', 'quarter'],
+  read: ['front', 'side', 'quarter'],
+  plumb: ['front', 'side', 'quarter'],
+  watch: ['behind', 'quarter', 'far', 'low'],
+  steer: ['behind', 'far', 'back'],
+  pickup: ['behind', 'quarter', 'back', 'far'],
+  spin: ['behind', 'far', 'quarter'],
+  turn: ['behind', 'far', 'back'],
+  despair: ['behind', 'far', 'quarter'],
+  tee: ['quarter', 'behind', 'far'],
+  tee2: ['quarter', 'behind', 'far'],
   stroll: ['behind', 'far', 'back'],
-  sag: ['behind', 'side', 'far', 'back'],
-  fling: ['behind', 'far', 'quarter'],
-  agony: ['side', 'quarter', 'far'],
   stare: ['behind', 'far', 'back'],
+  what: ['behind', 'far', 'quarter'],
+  wave: ['quarter', 'side', 'far'],
+  pump: ['quarter', 'side', 'front', 'low'],
+  fist: ['quarter', 'side', 'front', 'low'],
+  big: ['quarter', 'side', 'low', 'front'],
+  fetch: ['side', 'quarter', 'front'],
+  miss: ['quarter', 'side', 'far'],
+  crouch: ['side', 'quarter', 'far'],
 };
 
 const any = (a, rnd) => a[Math.min(a.length - 1, Math.floor(rnd() * a.length))];
@@ -59,68 +68,105 @@ export function cast(acts, rnd = Math.random, all = false) {
   return { act, view, views: [view, ...views.filter((v) => v !== view)] };
 }
 
+const POOR = new Set(['bunker', 'deep', 'rough']);
+
 /**
  * As the ball leaves: { act, view, views, watch } for a full shot, watch: does the camera stay with him for it?
  * s = { contact, end (the lie it'll finish in, or 'water' / 'ob'), close (it'll stop by the hole), T (s in the air), often (0–1),
- *       always (never go without) }
+ *       tee (was it off a tee?), always (never go without) }
  */
 export function asItFlies(s, rnd = Math.random) {
-  const lost = s.end === 'water' || s.end === 'ob';
-  const poor = s.contact < 0.62 || lost || s.end === 'deep' || s.end === 'bunker';
-  if (s.always) return { ...cast(poor ? ['letgo'] : s.end === 'rough' ? ['letgo', 'admire'] : ['twirl', 'admire', 'twirlQuick'], rnd, true), watch: s.T > 3 };
-  const chance = rnd();
-  let acts;
-  if (poor) acts = chance < 0.75 ? ['letgo'] : null;
-  else if (s.end === 'rough') acts = chance < 0.45 ? ['letgo'] : chance < 0.7 ? ['admire'] : null;
-  else if (s.close || s.contact >= 0.95) acts = chance < 0.88 ? ['twirl', 'twirlQuick', 'twirl', 'admire'] : null;
-  else acts = chance < 0.65 ? ['twirl', 'admire'] : null;
+  const pick = s.tee && s.T > 5.2 ? ['pickup'] : []; // (time enough to see him do it)
+  // (how likely he is to do anything, and what)
+  const [p, acts] =
+    s.end === 'water' || s.end === 'ob' ? [0.9, ['despair', 'turn']]
+    : s.contact < 0.62 || s.end === 'deep' ? [0.8, ['spin', 'turn']]
+    : s.end === 'bunker' ? [0.7, ['spin', 'steer']]
+    : s.end === 'rough' ? [0.6, ['steer', 'steer', 'spin']]
+    : s.close || s.contact >= 0.95 ? [0.85, ['watch', ...pick]]
+    : [0.6, ['watch', 'steer', ...pick]];
+  if (s.always) return { ...cast(acts, rnd, true), watch: s.T > 3 };
+  const does = rnd() < p;
   const watch = s.T > 3.6 && rnd() < s.often;
-  if (!acts && !watch) return null;
-  return { ...cast(acts || ['admire'], rnd), watch };
+  if (!does && !watch) return null;
+  return { ...cast(does ? acts : ['watch'], rnd), watch };
 }
 
-/** Every move that would do for how it's turned out. */
-function anyFor(s) {
-  if (s.ev === 'holed') return s.over >= 2 ? ['sag', 'cap'] : s.putt ? ['raise', 'pump', 'uppercut', 'cap', 'roar'] : ['roar', 'uppercut'];
-  if (s.putt) return s.left < 1 && s.from > 4 ? ['cap', 'agony', 'stroll'] : ['agony', 'sag', 'stare'];
-  const lost = s.ev === 'water' || s.ev === 'ob' || ['bunker', 'deep', 'rough'].includes(s.lie);
-  if (lost || (s.contact < 0.62 && s.left > 12)) return ['sag', 'fling', 'stare'];
-  return s.was === 'tee' ? ['tee', 'uppercut', 'stroll', 'pump', 'cap'] : ['stroll', 'pump', 'cap', 'uppercut'];
+/**
+ * What it was worth, once it's done: [how likely he is to show it (0–1), the moves that would do]; null: nothing in it.
+ * What counts is what it was for (par, birdie…), how far it came and how close it finished. The distances aren't
+ * exact: each is judged a little long or short, a different way every time.
+ */
+export function worth(s, rnd = Math.random) {
+  const about = (d) => d * (0.86 + 0.28 * rnd());
+  const ft = about(s.from * 3); // how far it had to go
+  const yds = about(s.from);
+  const left = about(s.left * 3); // …and how far it still has (ft)
+  if (s.ev === 'water' || s.ev === 'ob') return s.sour ? [0.35, ['stare', 'what']] : [0.9, ['despair', 'turn', 'what']];
+  if (s.ev === 'holed') {
+    if (s.strokes === 1 || s.over <= -3) return [1, ['big']];
+    if (!s.putt) {
+      // holed from off the green
+      if (s.over > 0) return [0.5, ['wave']];
+      if (yds >= 50 || s.over <= -2) return [1, ['big']];
+      return yds >= 18 || s.over < 0 ? [1, ['fist', 'pump']] : [0.95, ['pump']];
+    }
+    if (s.over > 0) return s.over >= 3 ? [0.3, ['stare']] : null; // (a bogey or worse is nothing to shout about, however long the putt)
+    if (s.over === 0) return ft >= 45 ? [1, ['fist']] : ft >= 20 ? [0.9, ['pump']] : ft >= 9 ? [0.45, ['fetch', 'pump']] : [0.15, ['fetch']];
+    if (s.over === -1) return ft >= 58 ? [1, ['big']] : ft >= 38 ? [1, ['fist', 'fist', 'big']] : ft >= 20 ? [0.95, ['pump', 'pump', 'fist']] : ft >= 8 ? [0.6, ['fetch', 'pump']] : [0.35, ['fetch']];
+    return ft >= 25 ? [1, ['big']] : ft >= 10 ? [1, ['fist', 'big']] : [0.95, ['pump', 'fist']]; // eagle
+  }
+  if (s.putt) {
+    const matters = s.over <= 0; // (it was for par, or better)
+    if (s.lip) return matters && ft < 15 ? [0.95, ['crouch', 'miss']] : [0.7, ['miss']];
+    if (ft < 9 && ft > 1.5) return matters ? [0.7, ['crouch', 'miss']] : [0.35, ['stare', 'miss']];
+    if (s.left * 3 > Math.max(6, s.from * 3 * 0.3)) return [0.45, ['miss', 'stare']];
+    return ft >= 40 && left < 2 ? [0.35, ['wave']] : null; // (a long one, stone dead)
+  }
+  if (POOR.has(s.lie) || (s.power > 0.6 && (s.contact < 0.62 || s.went < s.reach * 0.55) && s.left > 12)) {
+    const bad = s.lie === 'deep' || s.lie === 'bunker' || s.contact < 0.62;
+    if (s.was !== 'tee' && s.left < 12 && !bad) return null; // (just off the green: no harm done)
+    return s.sour ? [0.2, ['stare']] : bad ? [0.6, ['what', 'stare', 'turn']] : [0.25, ['stare', 'what']];
+  }
+  if (s.was === 'tee' && s.par > 3) {
+    // a drive: it has to be long and in the fairway
+    const yd = s.went * (0.98 + 0.04 * rnd());
+    if (s.lie === 'fairway' && yd >= 330) return [1, ['fist', 'pump']];
+    if (s.lie === 'fairway' && yd >= 300) return [0.95, ['pump']];
+    return s.picked ? null : [s.lie === 'fairway' && yd >= 275 ? 0.5 : 0.4, ['tee', 'tee2']];
+  }
+  // at the green: how close, for how far it came (from sand, it's a better one than it looks)
+  const far = yds * (s.was === 'bunker' ? 2 : 1);
+  if (left <= 3.2) return far >= 150 ? [1, ['fist', 'pump']] : far >= 95 ? [1, ['pump']] : far >= 55 ? [0.7, ['pump', 'wave']] : far >= 28 ? [0.5, ['wave']] : [0.12, ['wave']];
+  if (left <= 7) return far >= 150 ? [0.85, ['pump']] : far >= 95 ? [0.6, ['wave', 'pump']] : far >= 55 ? [0.3, ['wave']] : null;
+  if (left <= 14 && far >= 120) return [0.45, ['wave']];
+  if (s.was === 'tee') return s.picked ? null : [0.4, ['tee', 'tee2']];
+  return s.went > 60 ? [0.22, ['stroll']] : null;
 }
 
 /**
  * Once it's come to rest: { act, view, views } or null.
- * s = { ev, putt, from, left, went (yards), lie, was (the lie it was hit from), contact, power, reach (the club's full carry),
- *       par, over (strokes to par, holed), lip, watched (we've been with him already this shot), often,
+ * s = { ev, putt, from, left, went (yards), lie, was (the lie it was hit from), contact, power, reach (the club's full carry), par, strokes,
+ *       over (strokes to par), lip, sour (he's shown what he thought of it already), picked (his tee's in his pocket), often,
  *       always (never go without: something that suits, a different one each time) }
  */
 export function onceDone(s, rnd = Math.random) {
-  const FT = 1 / 3;
-  if (s.always) return cast(anyFor(s), rnd, true);
-  const some = (p) => rnd() < Math.min(1, p * (0.55 + s.often)); // (often: 0.45 for "sometimes")
-  const play = (p, ...acts) => (some(p) ? cast(acts, rnd) : null);
-  if (s.ev === 'water' || s.ev === 'ob') return play(0.85, 'fling', 'sag', 'stare');
-  if (s.ev === 'holed') {
-    if (s.over <= -2 || (!s.putt && s.from > 5)) return play(1, 'roar', 'uppercut');
-    if (s.putt && s.from >= 20 * FT) return play(0.9, 'raise', 'uppercut', 'raise', 'pump');
-    if (s.over === -1) return play(0.8, 'pump', 'raise', 'pump', 'cap');
-    if (s.putt && s.from >= 10 * FT) return play(0.6, 'pump', 'raise', 'cap');
-    if (s.over >= 2) return play(0.5, 'sag');
-    return s.from > 3 * FT ? play(0.12, 'cap') : null;
-  }
-  if (s.putt) {
-    if (s.lip) return play(0.9, 'agony');
-    if (s.from < 9 * FT && s.from > 1.5 * FT) return play(0.6, 'agony', 'sag');
-    return s.left > Math.max(2.4, s.from * 0.35) ? play(0.5, 'sag', 'stare') : null;
-  }
-  const poor = s.power > 0.6 && (s.contact < 0.62 || s.went < s.reach * 0.55) && s.left > 12;
-  if (poor) return play(0.8, 'fling', 'sag', 'stare');
-  const safe = s.lie === 'fairway' || s.lie === 'firstcut' || s.lie === 'green' || s.lie === 'fringe';
-  if (s.was === 'tee' && s.went >= 300 && s.lie !== 'bunker' && s.lie !== 'deep') return play(1, 'uppercut', 'pump', 'uppercut');
-  if (s.from > 25 && s.left < Math.max(2.2, s.from * 0.028)) return s.left < 1.4 ? play(1, 'uppercut', 'roar') : play(0.85, 'pump', 'pump', 'cap');
-  if (s.lie === 'bunker' || s.lie === 'deep') return play(0.65, 'sag', 'fling', 'stare');
-  if (s.lie === 'rough' && some(0.4)) return cast(['sag', 'stare'], rnd);
-  // an ordinary one: just golf
-  if (s.was === 'tee') return play(s.watched ? 0.5 : 0.42, 'tee');
-  return safe && s.went > 60 ? play(s.watched ? 0.12 : 0.24, 'stroll', 'stroll', 'cap') : null;
+  const it = worth(s, rnd);
+  if (s.always) return cast(it ? it[1] : [s.putt ? 'stare' : 'stroll'], rnd, true);
+  // (the bigger the moment, the less it's left to chance: "sometimes" is 0.45)
+  return it && rnd() < it[0] * Math.min(1, 0.5 + s.often + it[0] * 0.25) ? cast(it[1], rnd) : null;
+}
+
+/** Before he hits one: { act, view, views } or null. s = { putt, from (yards), lie, often, always } */
+export function before(s, rnd = Math.random) {
+  const acts = s.putt ? (s.from > 3.3 ? ['read', 'plumb'] : null) : s.from > 60 && s.lie === 'fairway' ? ['setup', 'setup2'] : null; // (in the trees there's nowhere for a camera)
+  if (!acts) return null;
+  return s.always || rnd() < s.often * (s.putt ? 0.5 : 0.25) ? cast(acts, rnd, true) : null;
+}
+
+/** How a swing of this size ends (one of ACTS); null: just as it was captured. back: how far back it went (0–1); went: how far a putt rolls (yards). */
+export function finishFor({ putt, back, went }, rnd = Math.random) {
+  if (putt) return went < 4 ? 'puttShort' : went < 10 ? 'putt' : 'puttLong';
+  if (back > 0.85) return any(['drive1', 'drive2', 'drive4', null], rnd);
+  return back > 0.72 ? 'pitch' : back > 0.55 ? 'chipLong' : back > 0.35 ? 'chip' : 'chipShort';
 }
