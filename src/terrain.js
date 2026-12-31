@@ -314,14 +314,8 @@ export function buildTerrain(hole) {
   const tBase = clear(tn.roll * 0.25 + settle(tn.broad, t.x, t.y) + 0.4 + lift, t.x, t.y, lift);
 
   const field = new Float32Array(W * H);
-  /**
-   * A green cut into a hillside: level with it all round for a few yards of rough, then up. Behind it (away from the
-   * tee) that's a ridge of rock, too steep to roll up; towards the tee, an easy bank. Only ever cuts ground away.
-   */
-  const carveShelf = () => {
-    const { room, rock } = hole.shelf;
-    const FAR = 40;
-    // how far outside the green each spot is (yd)
+  /** How far outside the green each spot is (yd, up to FAR). */
+  const greenOut = (FAR) => {
     const out = new Float32Array(W * H).fill(FAR);
     const on = mask((c) => c.fill(hole.greenPath), 0);
     for (let k = 0; k < out.length; k++) if (on[k] > 0.5) out[k] = 0;
@@ -329,6 +323,30 @@ export function buildTerrain(hole) {
     const step = (k, q, d) => out[q] + d < out[k] && (out[k] = out[q] + d);
     for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) for (const [o, d] of [[-1, 1], [-W, 1], [-W - 1, D], [-W + 1, D]]) step(y * W + x, y * W + x + o, d);
     for (let y = H - 2; y > 0; y--) for (let x = W - 2; x > 0; x--) for (const [o, d] of [[1, 1], [W, 1], [W + 1, D], [W - 1, D]]) step(y * W + x, y * W + x + o, d);
+    return out;
+  };
+  /**
+   * On a hillside, the slope above a green is cut back to a bank that starts gently at its edge. (Left standing, the
+   * smoothing below would build the ground up against it, right over the edge of the green.) Only ever cuts ground away.
+   */
+  const cutBack = () => {
+    const FAR = 60;
+    const out = greenOut(FAR);
+    for (let k = 0; k < out.length; k++) {
+      const d = out[k];
+      if (d >= FAR) continue;
+      const cap = greenZ(x0 + (k % W), y0 + Math.floor(k / W)) + Math.max(0, d - 2) * 0.17 + Math.max(0, d - 9) * 0.17;
+      if (field[k] > cap) field[k] = cap;
+    }
+  };
+  /**
+   * A green cut into a hillside: level with it all round for a few yards of rough, then up. Behind it (away from the
+   * tee) that's a ridge of rock, too steep to roll up; towards the tee, an easy bank. Only ever cuts ground away.
+   */
+  const carveShelf = () => {
+    const { room, rock } = hole.shelf;
+    const FAR = 40;
+    const out = greenOut(FAR);
     const l = Math.hypot(g.cx - hole.tee.x, g.cy - hole.tee.y) || 1;
     const [fx, fy] = [(g.cx - hole.tee.x) / l, (g.cy - hole.tee.y) / l];
     for (let k = 0; k < out.length; k++) {
@@ -402,6 +420,7 @@ export function buildTerrain(hole) {
     const f = Math.max(0.92 * smooth(0, 0.7, sandWide[k]), 0.6 * play[k]) * (1 - keep) * (1 - pondHold[k]);
     field[k] = field[k] + (soft[k] - field[k]) * f;
   }
+  if (hole.world && !hole.shelf) cutBack();
   // No cliffs: wherever ground drops away steeper than it should (about 17° on fairways, 27° in the
   // rough), build the low side up into a bank. Greens, tees and pond beds stay as they are.
   {

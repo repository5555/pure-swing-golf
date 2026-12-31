@@ -1,0 +1,151 @@
+// What a swing did and what to do about it, in plain words. It works from the numbers the swing pad gives (analyzeSwing in
+// swing.js), so what it says is what really made the ball do that.
+import { TUNING } from './swing.js';
+import { HAND, handed } from './hand.js';
+
+const secs = (t) => `${t.toFixed(2)} s`;
+const HOW = {
+  Pure: 'Pure', Solid: 'Solid', Thin: 'Thin', Heavy: 'Fat', Topped: 'Topped', Chunked: 'Chunked', Toe: 'Off the toe', Heel: 'Off the heel', Shank: 'Shank', 'Mis-hit': 'Off center',
+};
+// what each kind of poor strike does to the ball
+const DOES = {
+  Thin: 'you caught it thin (too high on the ball): low, and short',
+  Topped: 'you topped it (hit the top of the ball)',
+  Heavy: 'you hit it fat (the ground before the ball): it came up short',
+  Chunked: 'you chunked it (dug into the ground first)',
+};
+
+/** How fast the downswing was, next to what it should have been. */
+export function speedOf(r) {
+  const p = r.paceLn;
+  if (r.tapIn) return ['Just right', 'good'];
+  const ok = Math.max(0.16, TUNING.paceTolerance * 0.55);
+  if (Math.abs(p) <= ok) return ['Just right', 'good'];
+  const far = Math.abs(p) > TUNING.paceTolerance + 0.25;
+  return p > 0 ? [far ? 'Much too fast' : 'Fast', far ? 'bad' : 'ok'] : [far ? 'Much too slow' : 'Slow', far ? 'bad' : 'ok'];
+}
+
+function pathOf(r) {
+  const lean = r.fingerAngle;
+  if (r.straightScore < 0.85) return ['Wobbly', 'bad'];
+  if (Math.abs(lean) >= 6) return [lean > 0 ? 'Up to the right' : 'Up to the left', 'ok'];
+  if (r.putter) return ['Straight', 'good'];
+  return r.lineScore > 0.8 ? ['Right on the line', 'good'] : r.lineScore > 0.45 ? ['Close to the line', 'good'] : ['Off the curve', 'ok'];
+}
+
+/** Which way it bent, and how much. c: degrees, + to the right. */
+export function bendOf(c) {
+  const a = Math.abs(c);
+  if (a < 1.5) return 'Straight';
+  return c < 0 ? (a >= 5 ? 'Hook, hard left' : 'Draw, bends left') : a >= 5 ? 'Slice, hard right' : 'Fade, bends right';
+}
+
+/**
+ * r: the swing. curve: how much the ball really bent, lie and all (degrees, + right; leave it out for the swing's own).
+ * Gives { rows: [name, words, good|ok|bad], why, fix }.
+ */
+export function coach(r, how) {
+  const s = talk(r, how);
+  if (!HAND.left) return s;
+  return { rows: s.rows.map(([k, v, c]) => [k, handed(v), c]), why: handed(s.why), fix: handed(s.fix) };
+}
+function talk(r, { curve = r.curveDeg } = {}) {
+  if (r.whiff) {
+    const left = r.strikePx < 0;
+    return {
+      rows: [['Strike', 'Missed it', 'bad'], ['Path', left ? 'Left of the ball' : 'Right of the ball', 'bad']],
+      why: `You swung past the ${left ? 'left' : 'right'} side of the ball and missed it.`,
+      fix: 'Come back up the dotted line, through the middle of the ball.',
+    };
+  }
+  const [spd, spdG] = speedOf(r);
+  const [pth, pthG] = pathOf(r);
+  const pure = r.contactLabel === 'Pure';
+  const strikeG = pure ? 'good' : r.contactLabel === 'Solid' ? 'good' : r.contact > 0.55 && !r.shank ? 'ok' : 'bad';
+  const side = r.strikeOff >= 0.15 && !r.shank && !['Toe', 'Heel'].includes(r.contactLabel) ? `, a bit off the ${r.strikeSide.toLowerCase()}` : '';
+  const rows = [['Strike', HOW[r.contactLabel] + side, side ? 'ok' : strikeG], ['Speed', `${spd} · ${secs(r.tD)}`, spdG], ['Path', pth, pthG]];
+  if (r.putter) return { rows, ...puttWords(r) };
+  if (!r.shank) rows.push(['Ball', bendOf(curve), Math.abs(curve) < 1.5 ? 'good' : Math.abs(curve) < 5 ? 'ok' : 'bad']);
+  return { rows, ...words(r, curve) };
+}
+
+const TARGET = (r) => `Aim for about ${secs(r.idealD)} coming down.`;
+
+function words(r, curve) {
+  if (r.shank)
+    return r.strikePx > 0
+      ? { why: 'You came up past the right side of the ball and caught it on the heel of the club. That’s a shank: it shoots off to the right.', fix: 'Come up through the middle of the ball.' }
+      : { why: 'You came up past the left side of the ball and caught it on the very tip of the club, so it squirted off to the right.', fix: 'Come up through the middle of the ball.' };
+  if (r.contactLabel === 'Toe' || r.contactLabel === 'Heel') {
+    const heel = r.contactLabel === 'Heel';
+    return {
+      why: `You came up through the ${heel ? 'right' : 'left'} side of the ball, so it came off the ${heel ? 'heel' : 'toe'} of the club and lost distance.${r.risk > 0.2 ? ' Swinging that hard makes the sweet spot smaller.' : ''}`,
+      fix: 'Come up through the middle of the ball.',
+    };
+  }
+  // hit badly: whatever cost it the most
+  const worst = Object.entries(r.losses).sort((a, b) => b[1] - a[1])[0][0];
+  const does = DOES[r.contactLabel];
+  if (does) {
+    if (worst === 'over') return { why: `You pulled back past 100%, so ${does}.`, fix: 'Stop at the yellow 100% line. Past it, everything else has to be just right.' };
+    if (worst === 'wobble') return { why: `Your swing wobbled on the way up, so ${does}.`, fix: 'Make it one smooth line, following the dots.' };
+    if (worst === 'pace') return r.paceLn > 0 ? { why: `Your downswing was too fast, so ${does}.`, fix: TARGET(r) } : { why: `Your downswing was too slow, so ${does}.`, fix: `Keep it moving through the ball. ${TARGET(r)}` };
+    return r.tempo < r.idealTempo
+      ? { why: `Your backswing was rushed, so ${does}.`, fix: 'Pull back slower: about three times as long going back as coming down.' }
+      : { why: `Your backswing was very slow for how fast you came down, so ${does}.`, fix: 'Keep it flowing: about three times as long going back as coming down.' };
+  }
+  // hit well enough: what bent it?
+  const c = curve;
+  const way = c < 0 ? 'left' : 'right';
+  const name = Math.abs(c) >= 5 ? (c < 0 ? 'hooked' : 'sliced') : c < 0 ? 'drew' : 'faded';
+  const s = Math.sign(c);
+  if (Math.abs(c) >= 1.5) {
+    const lean = -(r.path - (r.stancePath || 0)); // (what your line did)
+    const from = {
+      path: lean * s,
+      speed: r.faceSpeed * s,
+      strike: r.gear * s,
+      stance: (r.stanceCurve || 0) * s,
+      wobble: r.faceLuck * s,
+      lie: (c - r.curveDeg) * s,
+    };
+    const [cause] = Object.entries(from).sort((a, b) => b[1] - a[1])[0];
+    if (cause === 'path') {
+      // (up to the ball in a straight line, cutting the corner of the curve: that comes out as a little to the right)
+      if (c < 0 && r.lineScore < 0.6 && Math.abs(r.fingerAngle) < 9) return { why: `You cut straight across to the ball instead of following the curve, so it ${name} ${way}.`, fix: 'Follow the dots: the last part is almost straight up.' };
+      return { why: `You swung up toward the ${c < 0 ? 'right' : 'left'}, so the ball ${name} ${way}.`, fix: Math.abs(c) >= 5 ? `Lean less for a gentle ${c < 0 ? 'draw' : 'fade'}. For a straight shot, follow the dots.` : `That’s how to hit a ${c < 0 ? 'draw' : 'fade'}. For a straight shot, follow the dots.` };
+    }
+    if (cause === 'speed') return c < 0 ? { why: `Your downswing was too fast, so the club face closed and the ball ${name} left.`, fix: TARGET(r) } : { why: `Your downswing was too slow, so the club face stayed open and the ball ${name} right.`, fix: TARGET(r) };
+    if (cause === 'strike') return { why: `You caught it off the ${r.strikeSide.toLowerCase()} of the club, and that made it bend ${way}.`, fix: 'Come up through the middle of the ball.' };
+    if (cause === 'stance') return { why: `Your ${c < 0 ? 'closed' : 'open'} stance made it ${c < 0 ? 'draw left' : 'fade right'}, as planned.`, fix: '' };
+    if (cause === 'lie') return { why: `The ground did that: the lie made the ball bend ${way}.`, fix: `Next time, aim a little ${c < 0 ? 'right' : 'left'} to allow for it.` };
+    return {
+      why: r.overswing > 0.03 ? `You pulled back past 100%, so the club was harder to control and the ball ${name} ${way}.` : r.straightScore < 0.85 ? `Your swing wobbled, so the club face turned and the ball ${name} ${way}.` : `Your timing was a little off, so the club face turned and the ball ${name} ${way}.`,
+      fix: r.overswing > 0.03 ? 'Stop at the yellow 100% line for more control.' : r.tempoScore < 0.8 ? 'Pull back about three times as long as you come down.' : 'Stay close to the dots, all the way up.',
+    };
+  }
+  if (r.paceLn < -0.2) return { why: `Your downswing was ${speedOf(r)[1] === 'bad' ? 'much too' : 'a little'} slow, so it came up about ${Math.max(1, Math.round((1 - r.paceMult) * 100))}% short.`, fix: TARGET(r) };
+  if (r.startDeg < -2.5 || r.startDeg > 2.5) return { why: `It flew straight, but started ${r.startDeg < 0 ? 'left' : 'right'} of where you aimed.`, fix: r.faceSpeed < -1 ? `Your downswing was too fast. ${TARGET(r)}` : r.faceSpeed > 1 ? `Your downswing was too slow. ${TARGET(r)}` : 'Stay close to the dots, all the way up.' };
+  if (r.strikeOff >= 0.15) return { why: `Good swing, but a little off the ${r.strikeSide.toLowerCase()} side of the sweet spot, so you lost about ${Math.max(1, Math.round((1 - r.strikeMult * r.contactMult) * 100))}% of your distance.`, fix: 'Come up through the middle of the ball.' };
+  const extra = Math.round((r.paceMult - 1) * 100);
+  if (extra >= 3) return { why: `Fast, and right in the sweet spot: about ${extra}% extra distance!`, fix: '' };
+  if (r.contactLabel === 'Pure' && speedOf(r)[1] === 'bad') return { why: 'You hit it cleanly, but that was too fast to add any distance.', fix: `A little quicker than ${secs(r.idealD)} is plenty.` };
+  if (r.contactLabel === 'Pure') return { why: r.lineScore > 0.8 ? 'Right on the line, with great timing. That’s the swing!' : 'Pure. Great timing.', fix: r.lineScore < 0.45 ? 'Stay closer to the dots and your sweet spot gets bigger.' : '' };
+  const small = { over: [`You pulled back to ${Math.round(r.rawPower * 100)}%, and that cost you a perfectly clean strike.`, 'Stop at the yellow line for more control.'], wobble: ['Good swing, with a small wobble.', 'Make it one smooth line.'], pace: r.paceLn > 0 ? ['A good hit, but a bit too fast to be pure.', TARGET(r)] : ['A good hit, but a bit too slow to be pure.', TARGET(r)], tempo: r.tempo < r.idealTempo ? ['A good hit, but your backswing was a bit quick.', 'Pull back about three times as long as you come down.'] : ['A good hit, but your backswing was very slow.', 'Keep it flowing: three times as long back as down.'] }[worst];
+  return { why: small[0], fix: small[1] };
+}
+
+function puttWords(r) {
+  if (r.tapIn) return { why: 'Tapped in.', fix: '' };
+  const off = r.startDeg;
+  if (Math.abs(off) >= 1) {
+    const way = off < 0 ? 'left' : 'right';
+    const face = 0.8 * r.faceSpeed * 0.3;
+    if (Math.abs(face) > 0.5 && Math.sign(face) === Math.sign(off)) return { why: off < 0 ? 'Your stroke was too fast, so the putt started left.' : 'Your stroke was too slow, so the putt started right.', fix: TARGET(r) };
+    if (r.strikeOff > 0.15) return { why: `You hit it off the ${r.strikeSide.toLowerCase()} of the putter, so it started ${way}.`, fix: 'Come up through the middle of the ball.' };
+    return { why: `Your stroke wasn’t quite straight, so the putt started ${way}.`, fix: 'Straight back, and straight up through the ball.' };
+  }
+  if (r.paceLn < -0.25) return { why: 'A slow stroke, so it rolled a little short of the mark.', fix: TARGET(r) };
+  if (speedOf(r)[1] !== 'good') return { why: 'It started on line, but the stroke was too fast. That can pull a putt left.', fix: TARGET(r) };
+  return { why: 'Smooth stroke, started right on line.', fix: '' };
+}

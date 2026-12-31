@@ -4,6 +4,7 @@ import { drawLie } from './ballart.js';
 import { lieEffect, flightName } from './shot.js';
 import { TUNING, strikeColor } from './swing.js';
 import { renderClub, BALL_R } from './clubart.js';
+import { HAND, putText, sideLetter } from './hand.js';
 
 const condFont = () => getComputedStyle(document.body).getPropertyValue('--cond');
 /** A soft studio backdrop: lighter behind the subject, falling off to the panel colour. */
@@ -28,15 +29,16 @@ const $ = (id) => document.getElementById(id);
 
 export function setHole(hole, holeCount) {
   $('holeEyebrow').textContent = 'Hole';
-  $('holeNum').textContent = hole.index + 1;
+  $('holeNum').textContent = hole.number;
   $('holeName').textContent = hole.name;
   $('holePar').textContent = `Par ${hole.par}`;
   $('holeYards').textContent = `${hole.length} Yds`;
   setLabels('Shot', 'To Pin', '');
-  $('chHole').textContent = `Hole ${hole.index + 1}`;
+  $('chHole').textContent = `Hole ${hole.number}`;
   $('chPar').textContent = `Par ${hole.par}`;
   $('padPinLabel').textContent = 'to pin';
   $('padPinLabel').classList.remove('read');
+  document.body.classList.remove('on-range');
 }
 
 /** In the tournament: where you stand, beside the shot you're on. */
@@ -55,8 +57,7 @@ export function setRange() {
   setLabels('Ball', 'Last', 'Best');
   $('chHole').textContent = 'Range';
   $('chPar').textContent = 'Practice';
-  $('padPinLabel').textContent = 'last';
-  $('padPinLabel').classList.remove('read');
+  document.body.classList.add('on-range'); // (there's no pin to be so far from: nothing on the swing pad)
 }
 
 function setLabels(a, b, c) {
@@ -70,7 +71,6 @@ export function setRangeStatus({ ball, last, best }) {
   $('stroke').textContent = ball;
   $('toPin').textContent = last == null ? '—' : `${Math.round(last)} y`;
   $('chShot').textContent = `Ball ${ball}`;
-  $('padPinVal').textContent = last == null ? '—' : `${Math.round(last)} y`;
   $('lie').textContent = best == null ? '—' : `${Math.round(best)} y`;
 }
 
@@ -91,7 +91,7 @@ function turnWindArrow() {
   if (windShown !== null) r = windShown + Math.atan2(Math.sin(r - windShown), Math.cos(r - windShown)); // the short way round
   if (windShown !== null && Math.abs(r - windShown) < 0.05) return; // (about 3°: no restyling every frame as the camera drifts)
   windShown = r;
-  $('windArrow').style.transform = `rotate(${r}rad)`;
+  $('windArrow').style.transform = `rotate(${HAND.left ? -r : r}rad)`;
 }
 export function setWind(w) {
   $('windMph').textContent = Math.round(w.mph);
@@ -242,7 +242,8 @@ export function readText(read, short = false) {
   let rise = riseText(read.rise, read.yards);
   if (read.yards && rise !== 'Level') rise = rise.replace(/^(.) (.+) (Uphill|Downhill)$/, (m, a, amt, w) => `${a} ${short ? '' : 'Pin '}${amt} ${w === 'Uphill' ? 'above' : 'below'}`);
   else if (short) rise = rise.replace(/ (Uphill|Downhill)$/, '');
-  return `${rise} · ${short ? 'plays' : 'Plays'} ${len}`;
+  if (short) return `<span>${rise}</span> <span>plays ${len}</span>`;
+  return `${rise} · Plays ${len}`;
 }
 
 export function setLie(lie, club, slope, read = null) {
@@ -253,17 +254,16 @@ export function setLie(lie, club, slope, read = null) {
   $('lieLabel').textContent = LIE_NAMES[lie] || lie;
   // A sloping lie: tilt the picture (seen from behind, the golfer on the left) and say which way.
   const sl = !club.putter && slope ? slope : { across: 0, along: 0 };
-  const tilt = Math.max(-17, Math.min(17, -sl.across * 1.5));
+  const tilt = Math.max(-17, Math.min(17, -sl.across * 1.5)) * (HAND.left ? -1 : 1);
   for (const id of ['lieBack', 'lieFront']) $(id).style.transform = `rotate(${tilt.toFixed(1)}deg)`;
   $('lieSlope').textContent = slopeText(sl);
   // the hole above or below, and the distance it plays (putting: the flat-green length to pull the meter to)
   $('lieElev').textContent = read ? readText(read) : '';
   const cost = $('lieCost');
   const pinLabel = $('padPinLabel');
-  if (pinLabel.textContent !== 'last') {
-    pinLabel.textContent = read ? readText(read, true) : 'to pin';
-    pinLabel.classList.toggle('read', !!read);
-  }
+  const say = read ? readText(read, true) : 'to pin';
+  if (pinLabel.innerHTML !== say) pinLabel.innerHTML = say;
+  pinLabel.classList.toggle('read', !!read);
   if (club.putter) {
     cost.textContent = lie === 'green' ? 'Putting' : '';
     cost.classList.remove('bad');
@@ -319,7 +319,6 @@ export function showReport(r, clubName, launch, shot, club) {
   c.className = `pill ${grade(r.contact)}`;
   $('repFlight').textContent = r.flight && r.flight !== 'Stock' ? r.flight : '';
   $('repEyebrow').textContent = clubName;
-  $('repTip').textContent = r.tip;
   el.classList.add('hidden');
   el.classList.remove('pop');
 
@@ -340,7 +339,7 @@ export function showReport(r, clubName, launch, shot, club) {
   // Launch monitor numbers.
   const lm = $('repLaunch');
   if (launch && launch.ballMph > 0) {
-    const axis = Math.abs(launch.axisDeg) < 1 ? ['0', '°'] : [Math.round(Math.abs(launch.axisDeg)), `° ${launch.axisDeg > 0 ? 'R' : 'L'}`];
+    const axis = Math.abs(launch.axisDeg) < 1 ? ['0', '°'] : [Math.round(Math.abs(launch.axisDeg)), `° ${sideLetter(launch.axisDeg)}`];
     const f2p = r.face - r.path;
     const tiles = [
       ['Ball Speed', Math.round(launch.ballMph), 'mph'],
@@ -368,6 +367,28 @@ export function showReport(r, clubName, launch, shot, club) {
   $('repSwing').innerHTML = meters.join('');
 }
 
+/** What happened and what to do about it, on the result card (said: from coach.js; null: not telling). */
+export function setWhy(said) {
+  $('repWhy').classList.toggle('hidden', !said);
+  if (!said) return;
+  $('repWhyTxt').textContent = said.why;
+  $('repFixTxt').textContent = said.fix;
+}
+
+let saysTimer = 0;
+/** The same by the swing pad, the moment it's hit: strike, speed, path and what the ball's doing. */
+export function swingSays(said, { ms = 7000, show = true } = {}) {
+  clearTimeout(saysTimer);
+  const el = $('swingSays');
+  if (!said) return el.classList.remove('show');
+  $('saysRows').innerHTML = said.rows.map(([k, v, g]) => `<div class="${g}"><span>${k}</span><b>${v}</b></div>`).join('');
+  $('saysWhy').textContent = said.why;
+  $('saysFix').textContent = said.fix;
+  $('saysShow').classList.toggle('hidden', !show);
+  el.classList.add('show');
+  saysTimer = setTimeout(() => el.classList.remove('show'), ms);
+}
+
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 function meter(label, value, g, pos, zone, ends) {
   return `<div class="meter ${g}"><span>${label}</span><div class="track"><i class="zone" style="left:${zone[0] * 100}%;width:${(zone[1] - zone[0]) * 100}%"></i><i class="mark" style="left:${pos * 100}%"></i><div class="ends"><i>${ends[0]}</i><i>${ends[1]}</i><i>${ends[2]}</i></div></div><b>${value}</b></div>`;
@@ -381,7 +402,7 @@ const strikeHeight = (r) => ({ Thin: 0.5, Topped: 0.85, Heavy: -0.25, Chunked: -
 function strikeTxt(r, club) {
   if (r.shank) return 'Shank';
   if (r.strikeOff < 0.05) return 'Center';
-  const mm = Math.round((Math.abs(r.strikePx) / TUNING.strikeRadius) * faceMm(club));
+  const mm = Math.round((Math.abs(r.strikePx) / (r.reach || TUNING.strikeRadius)) * faceMm(club));
   if (mm === 0) return 'Center';
   return `${mm} mm ${r.strikeSide}`;
 }
@@ -420,7 +441,7 @@ function drawImpact(c, r, club) {
   });
   // sweet spot
   const [cx, cy] = project(fc.x, fc.y, 0.002);
-  const sw = (TUNING.sweetSpot / TUNING.strikeRadius) * fc.hw * pxPerM;
+  const sw = ((r.sweet || TUNING.sweetSpot) / (r.reach || TUNING.strikeRadius)) * fc.hw * pxPerM;
   ctx.strokeStyle = 'rgba(127,216,143,0.8)';
   ctx.setLineDash([3, 3]);
   ctx.lineWidth = 1.2;
@@ -429,7 +450,7 @@ function drawImpact(c, r, club) {
   ctx.stroke();
   ctx.setLineDash([]);
   // the strike, in head space: toe is +x, thin is low on the face
-  let sx = fc.x + Math.max(-1.05, Math.min(1.05, -r.strikePx / TUNING.strikeRadius)) * fc.hw;
+  let sx = fc.x + Math.max(-1.05, Math.min(1.05, -r.strikePx / (r.reach || TUNING.strikeRadius))) * fc.hw;
   let sy = fc.y - strikeHeight(r) * fc.hh;
   if (r.shank) {
     sx = fc.x - fc.hw * 1.15;
@@ -468,9 +489,9 @@ function drawImpact(c, r, club) {
   ctx.font = '600 11px ' + condFont();
   ctx.textBaseline = 'bottom';
   ctx.textAlign = 'left';
-  ctx.fillText('Heel', 6, h - 4);
+  putText(ctx, 'Heel', 6, h - 4);
   ctx.textAlign = 'right';
-  ctx.fillText('Toe', w - 6, h - 4);
+  putText(ctx, 'Toe', w - 6, h - 4);
 }
 
 /** From above, target straight up: the head turned to its face angle, the club path through the ball. */
@@ -534,10 +555,10 @@ function drawPathFace(c, r, club) {
   ctx.textAlign = 'left';
   const faceTxt = Math.abs(r.face) < 0.5 ? 'Face Square' : `Face ${Math.abs(r.face).toFixed(1)}° ${r.face > 0 ? 'Open' : 'Closed'}`;
   ctx.fillStyle = C_FACE;
-  ctx.fillText(faceTxt, 6, 5);
+  putText(ctx, faceTxt, 6, 5);
   ctx.textAlign = 'right';
   ctx.fillStyle = 'rgba(244,241,234,0.5)';
-  ctx.fillText('Target ↑', w - 6, 5);
+  putText(ctx, 'Target ↑', w - 6, 5);
 }
 
 /** Side-on and overhead views of the flight, launch-monitor style. */
@@ -555,7 +576,7 @@ function drawTrajectory(c, shot, launch) {
     const dx = sim.x[i] - shot.sx;
     const dy = sim.y[i] - shot.sy;
     along.push(dx * fx + dy * fy);
-    side.push(dx * -fy + dy * fx);
+    side.push((dx * -fy + dy * fx) * (HAND.left ? -1 : 1));
     up.push(sim.z[i]);
   }
   for (let i = 1; i < up.length; i++)
@@ -775,11 +796,11 @@ export function showHoleDone({ hole, strokes, scores, holes, last }) {
     .map((h, i) => {
       const s = scores[i];
       const cls = s == null ? '' : s < h.par ? 'under' : s > h.par ? 'over' : 'even';
-      return `<tr><td>${i + 1}</td><td>${h.name}</td><td>${h.par}</td><td class="${cls}">${s ?? '–'}</td></tr>`;
+      return `<tr${h === holes[hole.index] ? ' class="now"' : ''}><td>${h.number}</td><td>${h.name}</td><td>${h.par}</td><td class="${cls}">${s ?? '–'}</td></tr>`;
     })
     .join('');
   const played = scores.filter((s) => s != null);
-  const parPlayed = holes.slice(0, played.length).reduce((a, h) => a + h.par, 0);
+  const parPlayed = holes.reduce((a, h, i) => a + (scores[i] != null ? h.par : 0), 0);
   const total = played.reduce((a, b) => a + b, 0);
   const diff = total - parPlayed;
   $('doneCard').innerHTML = `<table><thead><tr><th>#</th><th>Hole</th><th>Par</th><th>Score</th></tr></thead><tbody>${rows}</tbody>
@@ -787,6 +808,7 @@ export function showHoleDone({ hole, strokes, scores, holes, last }) {
   $('doneNext').textContent = last ? 'Play Again' : 'Next Hole';
   $('doneMenu').classList.toggle('hidden', !last);
   $('holeDone').classList.remove('hidden');
+  $('doneCard').querySelector('.now')?.scrollIntoView({ block: 'center' }); // (eighteen of them don't all fit)
 }
 
 export function hideHoleDone() {

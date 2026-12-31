@@ -5,7 +5,7 @@ land, so the coastline, cliffs, river, creeks, hills and mountains are identical
 camera angle and map. Everything shared lives in `src/world.js`; the holes live in `src/course.js`.
 
 **Status:** the 3-hole demo (the original holes) is still the main game on the title screen. The
-coastal nine is a smaller "work in progress" option below it, until it's polished.
+course is called **Saltspruce**: play its front nine, its back nine or all 18 (par 72, about 6,820 yd).
 
 **Rules the code enforces on the property:**
 - A bunker never touches a green. One that would is moved off it, or dropped if there's no room.
@@ -49,22 +49,25 @@ coastal nine is a smaller "work in progress" option below it, until it's polishe
 The routing is a loop: holes 1–3 go inland, 4–6 head out to the coast, and 7–9 come back to the
 clubhouse. Each green is 40–80 yd from the next tee.
 
-## The back nine (reserved)
+## The back nine (built): par 36, about 3,410 yd
 
-All the land north of the river is kept free for holes 10–18. That includes roughly 2,000 yd of
-coast north of the cove and the river valley itself.
+North of the river: over the cove, up the cliffs, round through the big timber and home.
 
-The suggested routing starts at the clubhouse and crosses the river on a bridge (10). It runs up
-the river valley with river-crossing holes (11–13), turns west through the forest to the north
-headland (14–15), and comes back south along the north cliffs (16–17). The finish (18) plays along
-the cove to the clubhouse, so both nines start and end at the clubhouse.
-
-**Room for a practice area:** the open ground in the middle of the front nine, between 8, 9, 4 and
-5, is empty and nearly level. It's a good spot for the driving range and practice greens.
+| # | Hole | Par | Character |
+|---|------|-----|-----------|
+| 10 | Over the Cove | 4 | From beside the clubhouse, over the cove to the far bank |
+| 11 | The Ledge | 3 | Out to a green on the cliff, nothing but sea behind |
+| 12 | The Bite | 4 | Round a bay: bite off as much of it as you dare |
+| 13 | Big Timber | 5 | Long, inland and tree-lined, climbing to the green |
+| 14 | Heron Pond | 4 | Downhill, a pond short and right of the green |
+| 15 | Fern Creek | 3 | From a high tee over the creek |
+| 16 | River Bend | 4 | Falling and bending right, towards the river |
+| 17 | Temptation | 4 | Short enough to go for: creek and sand if you miss |
+| 18 | The Long Crossing | 5 | Down off the hill and over the river to the clubhouse |
 
 ## How to add a hole
 
-1. Add an entry to `NINE` in `src/course.js` (or a `BACK` list for 10–18). Give it a playing line
+1. Add an entry to `NINE` or `BACK` in `src/course.js`. Give it a playing line
    drawn on the property from tee to pin, with fairways, bunkers and the green measured along that
    line (`s` yd from the tee, `o` yd right or left).
 2. The hole picks up the shared coast, sea, rivers, creeks, terrain and mountains by itself.

@@ -1951,16 +1951,16 @@ export class Golfer {
    * Stand on a slope. Heights (m) of the ground under each foot and the ball, against the root; the slope
    * out towards the ball under each foot. Uphill and downhill he leans part of the way with the ground, about
    * the ball, and his knees take up the rest. A ball above or below his feet is a different set-up: hands
-   * and posture are fitted to it again (only when it has really changed, as that takes a moment).
+   * and posture are fitted to it again (only when it has really changed, as that takes a moment). hold: just the feet.
    */
-  setGround({ lead, trail, ball, leadOut, trailOut }) {
+  setGround({ lead, trail, ball, leadOut, trailOut }, hold = false) {
     const m = this.m;
     if (!m || !m.legs[0].toe0) return;
     const lim = (v, a) => Math.max(-a, Math.min(a, v));
     const up = lim(ball - (lead + trail) / 2, 0.22);
     const w = Math.max(0.2, m.legs[0].toe0.x - m.legs[1].toe0.x);
     const g = { lead, trail, along: lim((lead - trail) / w, 0.3), leadOut: lim(leadOut, 0.35), trailOut: lim(trailOut, 0.35) };
-    if (Math.abs(up - this.ballUp) > 0.008) {
+    if (!hold && Math.abs(up - this.ballUp) > 0.008) {
       this.ballUp = up;
       m.slope = g;
       const M = this.mood;

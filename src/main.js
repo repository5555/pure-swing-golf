@@ -1,7 +1,9 @@
-import { HOLES, buildHole, buildRange, forgetHoles, surfaceAt, lieAt, LIE_NAMES, useCourse, currentCourse } from './course.js';
+import { HOLES, buildHole, buildRange, forgetHoles, surfaceAt, lieAt, LIE_NAMES, useCourse, currentCourse, COURSES, COURSE_NAME, about } from './course.js';
 import { offerRecord, holeDone as bestHole, roundDone, bestsHTML, clearBests } from './bests.js';
 import { Renderer } from './render.js';
 import { SwingPad, shapeName, setDifficulty, TUNING } from './swing.js';
+import { coach } from './coach.js';
+import { showMe, showMeOpen, hideShowMe } from './showme.js';
 import { CLUBS, flightName, createShot, advance, shotLanding, prepareClubs, expectedCarry, powerToCarry, powerToPutt, puttRoll, PUTT_MAX, elevationLoss } from './shot.js';
 import * as hud from './hud.js';
 import * as sfx from './audio.js';
@@ -10,6 +12,7 @@ import { ShotView, CUP_DEPTH, CUP_R, TIMES } from './view3d.js';
 import { golferKind, GOLFERS, OUTFIT, outfit, builds, build } from './golfer.js';
 import { SETTINGS, LEVELS, onPhone } from './quality.js';
 import { buildTerrain } from './terrain.js';
+import { LITE } from './lite.js';
 import { PHYS, SURF, GRAV, YD } from './physics.js';
 import { Tutorial } from './tutorial.js';
 import { golfBallURL } from './ballart.js';
@@ -17,6 +20,7 @@ import { Show } from './show.js';
 import { Partner, layOut } from './partner.js';
 import { PLAYERS, loadCup, saveCup, toPar } from './field.js';
 import { setUp, chosen, picked, board, face, standing } from './tourney.js';
+import { HAND, acrossOf, handed, sideLetter } from './hand.js';
 import { asItFlies, greatOne, wideOne, before, cast, finishFor, onceDone } from './scenes.js';
 
 const $ = (id) => document.getElementById(id);
@@ -122,10 +126,78 @@ const pad = new SwingPad($('pad'), {
   onWhiff: whiff,
   onMessage: (m) => hud.padHint(m),
   onAddress: () => {
+    hud.swingSays(null);
     sfx.initAudio();
     hud.setMulligan(false);
   },
 });
+
+/**
+ * Swing Tips: how each shot was struck, why it did what it did, and Show Me. On or off, as you like, on any level; till you've
+ * said, they're off for a round on the two hardest (but there on the range and for a practice swing). Never in a tournament.
+ */
+const tipsWanted = () => G.tips ?? !['hard', 'expert'].includes(TUNING.level);
+const tipsOn = () => (G.tips == null && (G.mode === 'range' || !!G.prac)) || (!G.tourney && tipsWanted());
+pad.telling = () => tipsOn();
+/** Say how that swing went. shot: what the ball does (for how much it really bends, lie and all). */
+function tell(r, shot) {
+  G.said = null;
+  hud.setWhy(null);
+  if (r.tapIn || !tipsOn()) return hud.swingSays(null);
+  const axis = shot?.launch?.axisDeg;
+  const curve = axis == null || G.club.putter ? undefined : axis / (2.2 * (G.club.curveK || 1));
+  const said = coach(r, { curve });
+  G.said = { r, said, curve: curve ?? r.curveDeg };
+  hud.swingSays(said, { ms: G.prac || G.quickFire ? 12000 : 7000 });
+  hud.setWhy(said);
+}
+/**
+ * In the Zone: the ball looks huge and the club finds the line. G.zone: 'off'; 'earn' (three pure shots in a row, till you hit one
+ * that isn't); 'on' (all the time). Never in a tournament.
+ */
+const zoneNow = () => !G.tourney && G.mode !== 'title' && (G.zone === 'on' || (G.zone === 'earn' && G.inZone));
+function syncZone() {
+  const on = zoneNow();
+  if (on === !!TUNING.zone) return;
+  setDifficulty(TUNING.level, on);
+  document.body.classList.toggle('in-zone', on);
+  syncZoneBtn();
+  if (on) hud.toast('In the Zone!', 'good', 1600);
+}
+/** The switch beside Practice Swing: what it's like in the zone, there and then. */
+function syncZoneBtn() {
+  const b = $('zoneBtn');
+  b.classList.toggle('on', !!TUNING.zone);
+  b.setAttribute('aria-pressed', String(!!TUNING.zone));
+}
+function setZone(v) {
+  G.zone = v;
+  savePref('pureSwing.zone', v);
+  G.streak = 0;
+  G.inZone = false;
+  syncZone();
+}
+$('zoneBtn').addEventListener('click', () => G.state === 'aim' && setZone(TUNING.zone ? 'off' : 'on'));
+/** Another shot hit: how the run of pure ones stands. */
+function zoneCount(r) {
+  if (r.tapIn) return;
+  const pure = r.contactLabel === 'Pure';
+  G.streak = pure ? (G.streak || 0) + 1 : 0;
+  if (G.streak >= 3) G.inZone = true;
+  else if (!pure) G.inZone = false;
+}
+function openShowMe() {
+  if (!G.said) return;
+  hud.swingSays(null);
+  showMe(G.said.r, G.said.said, { curve: G.said.curve });
+}
+$('saysShow').addEventListener('click', openShowMe);
+$('repShow').addEventListener('click', openShowMe);
+window.addEventListener('keydown', (e) => {
+  if (!showMeOpen()) return;
+  if (e.key === 'Escape') hideShowMe();
+  if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') e.stopImmediatePropagation();
+}, true);
 
 const lieMult = () => (G.club.putter ? 1 : expectedCarry(G.club, G.lie) / G.club.carry);
 pad.estimate = (p) =>
@@ -212,7 +284,7 @@ function startHole(i) {
   prepareShot();
   G.cam = { ...G.camTarget };
   if (G.tourney) mateTees(hole);
-  hud.toast(`Hole ${i + 1} · Par ${hole.par}${G.tourney?.scores.length ? ` · ${standing(G.tourney, HOLES).text}` : ''}`, 'title', G.tourney ? 2400 : 1600);
+  hud.toast(`Hole ${hole.number} · Par ${hole.par}${G.tourney?.scores.length ? ` · ${standing(G.tourney, HOLES).text}` : ''}`, 'title', G.tourney ? 2400 : 1600);
   teeUp(i);
 }
 
@@ -276,6 +348,7 @@ function prepareShot() {
     G.showSlope = G.lie === 'green' || G.lie === 'fringe' || distToPin() < 30;
   }
   updateSlope();
+  syncZone();
   pad.setEnabled(true);
   pad.trace = null; // (a new shot starts with a clean meter, not the last swing's stroke)
   pad.impactAt = 0;
@@ -325,8 +398,8 @@ function setUpFor(r) {
   r.flight = flightName(G.club, loft);
   r.stance = G.club.putter ? 0 : G.stance;
   if (r.stance && !r.shank) {
-    r.path += r.stance * 0.5;
-    r.curveDeg -= r.stance * 0.4;
+    r.path += r.stancePath = r.stance * 0.5;
+    r.curveDeg += r.stanceCurve = -r.stance * 0.4;
     r.startDeg += r.stance * 0.15;
     r.shape = shapeName(r);
   }
@@ -345,6 +418,8 @@ function takeShot(r) {
   G.strokes++;
   G.shot = struck(r, setUpFor(r));
   G.shot.tapIn = !!r.tapIn;
+  tell(r, G.shot);
+  zoneCount(r);
   sfx.impact(r.contact, G.club, G.shot.launch.ballMph, { lie: G.lie, label: r.contactLabel, rollMph: G.shot.launch.rollMph });
   shotView.impactFx({ x: G.ball.x, y: G.ball.y, aim: G.aim, lie: G.lie, club: G.club, label: r.contactLabel, path: r.path, power: r.power });
   if (G.shot.phase === 'flight') sfx.flight(G.shot.launch.ballMph, G.shot.T);
@@ -457,9 +532,13 @@ function startCupDrop() {
 }
 
 /** The swing missed the ball: it counts (like real golf), but the ball doesn't move. */
-function whiff() {
+function whiff(miss) {
   if (G.state !== 'aim') return;
-  if (G.prac) return practiceHit(null);
+  if (G.prac) return practiceHit(null, miss);
+  if (miss) tell(miss);
+  G.streak = 0;
+  G.inZone = false;
+  setTimeout(syncZone, 600);
   sfx.swoosh();
   navigator.vibrate?.([20, 40, 20]);
   G.strokes++;
@@ -1011,6 +1090,7 @@ function endRecharge() {
   $('quickBtn').classList.remove('charging');
   if (G.state === 'aim' && !G.replay) {
     pad.trace = null;
+    syncZone();
     pad.setEnabled(true);
   }
 }
@@ -1042,7 +1122,7 @@ function renderQfLog() {
   const avg = mine.length ? Math.round(mine.reduce((a, r) => a + r.carry, 0) / mine.length) : null;
   $('qfHead').textContent = `${G.qfLog.length} ball${G.qfLog.length === 1 ? '' : 's'}${avg != null ? ` · ${G.club.id} avg ${avg} y` : ''}`;
   const rows = G.qfLog.slice(0, 8).map((r, i) => {
-    const off = Math.abs(r.off) < 0.5 ? '—' : `${Math.round(Math.abs(r.off))}${r.off > 0 ? 'R' : 'L'}`;
+    const off = Math.abs(r.off) < 0.5 ? '—' : `${Math.round(Math.abs(r.off))}${sideLetter(r.off)}`;
     const strike = r.bad || (r.flyer ? 'Flyer' : r.strike);
     const cls = r.bad ? 'bad' : STRIKE_CLASS[r.strike] ? 'good' : r.strike === 'Shank' || r.strike === 'Topped' ? 'bad' : 'meh';
     return `<tr class="${i === 0 ? 'new' : ''}"><td>${r.club}</td><td><b>${Math.round(r.carry)}</b></td><td>${Math.round(r.total)}</td><td>${off}</td><td class="${cls}">${strike}</td></tr>`;
@@ -1057,7 +1137,12 @@ G.ballCam = pref('pureSwing.ballCam', 'variety', (v) => v in CAMS);
 G.scenes = pref('pureSwing.scenes', 'some', (v) => v in SCENES);
 G.replayCam = pref('pureSwing.replayCam', 'variety', (v) => v in CAMS);
 G.tracer = pref('pureSwing.tracer', 'yellow', (v) => v in TRACERS);
+G.zone = pref('pureSwing.zone', 'off', (v) => ['off', 'earn', 'on'].includes(v));
 G.quick = pref('pureSwing.quickNext', '0', (v) => v === '1') === '1';
+{
+  const t = pref('pureSwing.tips', '', (v) => v === '0' || v === '1'); // (never chosen: as the difficulty has it)
+  G.tips = t ? t === '1' : null;
+}
 G.timeOfDay = pref('pureSwing.timeOfDay', 'midday', (v) => v in TIMES);
 $('optTime').innerHTML = Object.entries(TIMES)
   .map(([k, v]) => `<option value="${k}">${v.label}</option>`)
@@ -1137,6 +1222,13 @@ function applyPrefs() {
   for (const b of $('optTracer').children) b.setAttribute('aria-pressed', String(b.dataset.v === G.tracer));
   shotView.setTracerColor(TRACERS[G.tracer]);
   renderer.trailColor = TRACERS[G.tracer];
+  const tips = !G.tourney && (G.mode === 'range' ? tipsOn() : tipsWanted());
+  syncTips();
+  $('optZone').value = G.zone;
+  $('optZone').disabled = !!G.tourney;
+  $('optTips').setAttribute('aria-checked', String(tips));
+  $('optTips').disabled = !!G.tourney;
+  $('optTips').querySelector('span').textContent = G.tourney ? 'Swing Tips: Off in Tournaments' : `Swing Tips: ${tips ? 'On' : 'Off'}`;
   $('optSummary').setAttribute('aria-checked', String(!G.quick));
   $('optSummary').querySelector('span').textContent = `Shot Summary: ${G.quick ? 'Off' : 'On'}`;
   hud.setQuickResults(G.quick);
@@ -1150,6 +1242,28 @@ $('optReplayCam').addEventListener('change', (e) => {
   G.replayCam = e.target.value;
   savePref('pureSwing.replayCam', G.replayCam);
   applyPrefs();
+});
+/** The one on the front page, by the difficulty. */
+function syncTips() {
+  for (const b of $('tipsPick').children) {
+    const on = (b.dataset.tips === '1') === tipsWanted();
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+  }
+}
+const setTips = (on) => {
+  G.tips = on;
+  savePref('pureSwing.tips', on ? '1' : '0');
+  syncTips();
+};
+for (const b of $('tipsPick').children) b.addEventListener('click', () => setTips(b.dataset.tips === '1'));
+$('optTips').addEventListener('click', () => {
+  setTips(!(G.mode === 'range' ? tipsOn() : tipsWanted()));
+  if (!G.tips) hud.swingSays(null), hud.setWhy(null);
+  applyPrefs();
+});
+$('optZone').addEventListener('change', (e) => {
+  setZone(e.target.value);
 });
 $('optSummary').addEventListener('click', () => {
   G.quick = !G.quick;
@@ -1260,14 +1374,19 @@ function practiceNote(title, text) {
   $('pracNote').classList.add('show');
 }
 /** Swung, away from the ball (r: how; null: it would have missed): what it would have done. */
-function practiceHit(r) {
+function practiceHit(r, miss = null) {
   if (G.prac !== 'ready') return;
   G.prac = 'hit';
   pad.setEnabled(false);
   sfx.swoosh();
-  if (!r) return practiceNote('Missed It', 'That one would have gone past the ball.');
+  if (!r) {
+    if (miss) tell(miss);
+    return practiceNote('Missed It', 'That one would have gone past the ball.');
+  }
   navigator.vibrate?.(12);
-  const { sim } = struck(r, setUpFor(r));
+  const would = struck(r, setUpFor(r));
+  const { sim } = would;
+  tell(r, would);
   const n = sim.x.length - 1;
   const far = dist(sim.x[0], sim.y[0], sim.x[n], sim.y[n]);
   const lost = sim.events.find((e) => e.type === 'water' || e.type === 'ob');
@@ -1350,6 +1469,7 @@ function updateButtons() {
   $('readBtn').classList.toggle('hidden', !putting);
   $('pracBtn').classList.toggle('hidden', !(G.state === 'aim' && G.club && !G.replay && !G.flyby && !G.teeing && G.view === '3d' && shotView.golfer.shown));
   $('pracName').textContent = G.prac === 'ready' ? 'Back to the Ball' : G.club?.putter ? 'Practice Stroke' : 'Practice Swing';
+  $('zoneBtn').classList.toggle('hidden', $('pracBtn').classList.contains('hidden') || !!G.tourney);
   $('pracBtn').classList.toggle('busy', !!G.prac && G.prac !== 'ready');
   const nearPin = G.state === 'aim' && G.mode !== 'range' && !G.replay && G.view === '3d' && G.hole && (G.club?.putter || dist(G.ball.x, G.ball.y, G.hole.pin.x, G.hole.pin.y) < 25);
   $('pinBtn').classList.toggle('hidden', !nearPin);
@@ -1361,11 +1481,11 @@ function updateButtons() {
   $('reaimBtn').classList.toggle('hidden', !(G.state === 'aim' && !G.replay && !G.reading && turned));
   // the hole preview: only before the hole's first shot
   const preview = G.state === 'aim' && G.mode === 'course' && G.strokes === 0 && !G.replay && !G.reading && !G.flyby;
-  if (preview && G.hole && $('flyBtn').dataset.hole !== G.hole.index + G.hole.name) {
+  if (preview && G.hole && $('flyBtn').dataset.hole !== G.hole.number + G.hole.name) {
     const h = G.hole;
     const secs = Math.round(6 + h.length / 50);
-    $('flyBtn').dataset.hole = h.index + h.name;
-    $('flyBtnHole').textContent = `Hole ${h.index + 1} · Par ${h.par}`;
+    $('flyBtn').dataset.hole = h.number + h.name;
+    $('flyBtnHole').textContent = `Hole ${h.number} · Par ${h.par}`;
     $('flyBtnTime').textContent = `0:${String(secs).padStart(2, '0')}`;
   }
   $('flyBtn').classList.toggle('hidden', !preview);
@@ -1429,7 +1549,7 @@ function flybyNotes(hole) {
     if (wd.river) return;
     const p = project(wd.cx, wd.cy);
     if (p.d - Math.max(wd.rx, wd.ry) > hole.clear + 12 || p.d < Math.min(wd.rx, wd.ry)) return;
-    notes.push({ s: p.s, html: `Water ${p.side} · <b>${from(wd.cx, wd.cy)} y</b>` });
+    notes.push({ s: p.s, html: `Water ${handed(p.side)} · <b>${from(wd.cx, wd.cy)} y</b>` });
   });
   // bunkers in play (the ones round the green are told with the green)
   let guard = 0;
@@ -1440,7 +1560,7 @@ function flybyNotes(hole) {
     }
     const p = project(b.cx, b.cy);
     if (p.d > hole.clear + 16) continue;
-    notes.push({ s: p.s, html: `Bunker ${p.side} · <b>${from(b.cx, b.cy)} y</b>` });
+    notes.push({ s: p.s, html: `Bunker ${handed(p.side)} · <b>${from(b.cx, b.cy)} y</b>` });
   }
   notes.sort((a, b) => a.s - b.s);
   // (two things close together are told as one)
@@ -1462,7 +1582,7 @@ function startFlyby() {
   endPractice();
   const hole = G.hole;
   G.flyby = { t: 0, prevView: G.view, note: null, ...flybyNotes(hole) };
-  $('flyEyebrow').textContent = `Hole ${hole.index + 1} · Par ${hole.par}`;
+  $('flyEyebrow').textContent = `Hole ${hole.number} · Par ${hole.par}`;
   $('flyName').textContent = hole.name;
   $('flyYards').textContent = `${hole.length} yards`;
   $('flyNote').classList.remove('show');
@@ -1581,7 +1701,7 @@ function rangeResult({ banner = '', bad = false }) {
   const h = G.shotStart.aim;
   const off = (G.ball.x - G.shotStart.x) * Math.cos(h) + (G.ball.y - G.shotStart.y) * Math.sin(h);
   const outcome = [...shotOutcome()];
-  if (!G.shot?.putt) outcome.push(['Offline', Math.abs(off) < 0.5 ? '0' : `${Math.round(Math.abs(off))}`, Math.abs(off) < 0.5 ? 'y' : `y ${off > 0 ? 'R' : 'L'}`]);
+  if (!G.shot?.putt) outcome.push(['Offline', Math.abs(off) < 0.5 ? '0' : `${Math.round(Math.abs(off))}`, Math.abs(off) < 0.5 ? 'y' : `y ${sideLetter(off)}`]);
   if (G.best[G.club.id]) outcome.push(['Best', Math.round(G.best[G.club.id]), 'y']);
   hud.showResult({ banner, bad, outcome, next: 'Next Ball' });
   G.after = nextBall;
@@ -1977,6 +2097,8 @@ function showSpeed(now) {
 
 let last = performance.now();
 function loop(now) {
+  // (behind the start screen a phone draws every other frame: half the work, and half the battery)
+  if (show.on && LITE.on && now - last < 26) return void requestAnimationFrame(loop);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   if (G.hole) update(dt, now);
@@ -2009,12 +2131,12 @@ const pinchNow = () => {
   return { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 };
 function aimAt(e) {
-  const w = renderer.toWorld(e.clientX, e.clientY, G.cam);
+  const w = renderer.toWorld(acrossOf(e), e.clientY, G.cam);
   if (dist(w.x, w.y, G.ball.x, G.ball.y) < 1) return;
   G.aim = headingTo(G.ball.x, G.ball.y, w.x, w.y);
 }
 canvas.addEventListener('pointerdown', (e) => {
-  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  touches.set(e.pointerId, { x: acrossOf(e), y: e.clientY });
   if (touches.size === 2 && G.overview && G.state === 'aim') {
     // a second finger: pinch to zoom the map (and leave the aim as it was)
     if (aimPointer != null) G.aim = aimBefore;
@@ -2025,7 +2147,7 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (G.state !== 'aim' || aimPointer != null || pinch) return;
   if (G.overview && G.mapZoom > 1.01) {
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    drag = { id: e.pointerId, x: acrossOf(e), y: e.clientY, moved: false };
     canvas.setPointerCapture(e.pointerId);
     return;
   }
@@ -2035,7 +2157,7 @@ canvas.addEventListener('pointerdown', (e) => {
   aimAt(e);
 });
 canvas.addEventListener('pointermove', (e) => {
-  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: acrossOf(e), y: e.clientY });
   if (pinch && touches.size >= 2) {
     const p = pinchNow();
     zoomMapAt(p.d / pinch.d, p.x, p.y, true);
@@ -2044,10 +2166,10 @@ canvas.addEventListener('pointermove', (e) => {
     return;
   }
   if (drag && e.pointerId === drag.id) {
-    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8) return;
-    if (drag.moved) panMap(e.clientX - drag.x, e.clientY - drag.y);
+    if (!drag.moved && Math.hypot(acrossOf(e) - drag.x, e.clientY - drag.y) < 8) return;
+    if (drag.moved) panMap(acrossOf(e) - drag.x, e.clientY - drag.y);
     drag.moved = true;
-    drag.x = e.clientX;
+    drag.x = acrossOf(e);
     drag.y = e.clientY;
     return;
   }
@@ -2076,7 +2198,7 @@ canvas.addEventListener(
   'wheel',
   (e) => {
     e.preventDefault();
-    if (G.overview && G.state === 'aim') return zoomMapAt(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY, false);
+    if (G.overview && G.state === 'aim') return zoomMapAt(Math.exp(-e.deltaY * 0.0015), acrossOf(e), e.clientY, false);
     G.userZoom = clamp(G.userZoom * Math.exp(-e.deltaY * 0.0012), 0.4, 3);
     if (G.state === 'aim') frameShot();
   },
@@ -2097,8 +2219,9 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     return endTeeUp();
   }
-  if (e.key === 'ArrowLeft') G.aim -= rad(e.shiftKey ? 3 : 0.5);
-  else if (e.key === 'ArrowRight') G.aim += rad(e.shiftKey ? 3 : 0.5);
+  const back = HAND.left ? 'ArrowRight' : 'ArrowLeft';
+  if (e.key === back) G.aim -= rad(e.shiftKey ? 3 : 0.5);
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') G.aim += rad(e.shiftKey ? 3 : 0.5);
   else if (e.key === 'ArrowUp') changeClub(-1);
   else if (e.key === 'ArrowDown') changeClub(1);
   else if ((e.key === 'p' || e.key === 'P') && !e.ctrlKey && !e.metaKey) practiceSwing();
@@ -2131,14 +2254,15 @@ $('mapBtn').addEventListener('click', () => {
 // Difficulty (remembered on this device): how forgiving the swing is.
 const LEVEL_KEY = 'pureSwing.level';
 function applyLevel(level) {
-  setDifficulty(level);
+  setDifficulty(level, !!TUNING.zone);
   for (const b of document.querySelectorAll('#levelPick button')) {
     const on = b.dataset.level === TUNING.level;
     b.classList.toggle('on', on);
     b.setAttribute('aria-checked', String(on));
   }
-  const note = { easy: 'Very Forgiving — Close Is Good Enough', medium: 'Some Help on Mis-hits', hard: 'Every Fault Counts' };
+  const note = { beginner: 'Huge Ball, Almost Anything Works', easy: 'Close Is Good Enough', medium: 'Some Help on Mis-hits', hard: 'A Little Help', expert: 'Every Fault Counts' };
   $('levelNote').textContent = note[TUNING.level];
+  syncTips();
 
 }
 let startLevel = 'medium';
@@ -2206,15 +2330,15 @@ view3d.addEventListener('pointerdown', (e) => {
   swiveling = shotView.canSwivel() && (G.state !== 'aim' || shotView.mode === 'read');
   if (G.state !== 'aim' && !swiveling) return;
   turnPointer = e.pointerId;
-  turnX = e.clientX;
+  turnX = acrossOf(e);
   turnY = e.clientY;
   view3d.setPointerCapture(e.pointerId);
 });
 view3d.addEventListener('pointermove', (e) => {
   if (e.pointerId !== turnPointer) return;
-  if (swiveling) shotView.swivel(e.clientX - turnX, e.clientY - turnY);
-  else if (G.state === 'aim') G.aim += (e.clientX - turnX) * 0.0035;
-  turnX = e.clientX;
+  if (swiveling) shotView.swivel(acrossOf(e) - turnX, e.clientY - turnY);
+  else if (G.state === 'aim') G.aim += (acrossOf(e) - turnX) * 0.0035;
+  turnX = acrossOf(e);
   turnY = e.clientY;
 });
 const endTurn = (e) => {
@@ -2245,7 +2369,7 @@ function dragControl(el, onMove, onReset) {
   el.addEventListener('pointerdown', (e) => {
     if (G.state !== 'aim') return;
     id = e.pointerId;
-    x0 = e.clientX;
+    x0 = acrossOf(e);
     y0 = e.clientY;
     el.setPointerCapture(id);
     const now = performance.now();
@@ -2257,8 +2381,8 @@ function dragControl(el, onMove, onReset) {
   });
   el.addEventListener('pointermove', (e) => {
     if (e.pointerId !== id) return;
-    if (onMove(e.clientX - x0, e.clientY - y0)) {
-      x0 = e.clientX;
+    if (onMove(acrossOf(e) - x0, e.clientY - y0)) {
+      x0 = acrossOf(e);
       y0 = e.clientY;
       updateSetup();
     }
@@ -2356,7 +2480,7 @@ function openShotMenu() {
     b.className = 'shot-opt' + (cur === p ? ' on' : '');
     b.setAttribute('role', 'menuitemradio');
     b.setAttribute('aria-checked', String(cur === p));
-    b.innerHTML = `<b>${p.name}</b><small>${p.note}</small>`;
+    b.innerHTML = `<b>${p.name}</b><small>${handed(p.note)}</small>`;
     b.addEventListener('click', () => {
       applyShot(p);
       if (isCompact()) setOpts(false);
@@ -2422,26 +2546,43 @@ $('bestsClear').addEventListener('click', () => {
   clearBests();
   showBests();
 });
-// the coastal nine: a work in progress, played the same way
-$('coastBtn').addEventListener('click', () => {
-  sfx.initAudio();
-  whenReady($('coastBtn'), startCoast);
-});
-function startCoast() {
+// Saltspruce: the front nine, the back nine or all eighteen
+{
+  const all = about('full');
+  $('coastNote').textContent = `18 Holes · Par ${all.par}`;
+  $('courseName').textContent = COURSE_NAME;
+  $('courseSub').textContent = `Eighteen holes on the coast · Par ${all.par} · ${all.yds.toLocaleString()} yards`;
+  for (const b of document.querySelectorAll('#coursePick [data-course]')) {
+    const { par, yds } = about(b.dataset.course);
+    b.querySelector('small').textContent = `Par ${par} · ${yds.toLocaleString()} Yds`;
+    b.addEventListener('click', () => {
+      sfx.initAudio();
+      getSet(true);
+      whenReady(b, () => startCoast(b.dataset.course));
+    });
+  }
+}
+$('coastBtn').addEventListener('click', () => $('course').classList.remove('hidden'));
+$('courseBack').addEventListener('click', () => $('course').classList.add('hidden'));
+function startCoast(key = 'coast') {
+  $('course').classList.add('hidden');
   G.tourney = G.mate = null;
-  useCourse('coast');
+  useCourse(key);
   G.scores = [];
   startHole(0);
 }
 // ───────────────────────────── The tournament ─────────────────────────────
 // (its field and scores: field.js; its pages: tourney.js; the man you're with: partner.js)
 const cup = loadCup();
-const cupOver = () => !!cup.now && cup.now.scores.length >= 9;
+// (begun when there were three levels: the hardest of those is Expert now)
+if (cup.now?.level === 'hard' && !cup.now.five) cup.now.level = 'expert';
+const cupCourse = () => (cup.now ? cup.now.course || 'coast' : picked().course);
+const cupOver = () => !!cup.now && cup.now.scores.length >= COURSES[cupCourse()].holes.length;
 /** What the start screen's button says. */
 function showCupNow() {
   if (!cup.now) return void ($('tourneyNow').textContent = 'Against 40 Players');
   const was = currentCourse();
-  useCourse('coast');
+  useCourse(cupCourse());
   $('tourneyNow').textContent = `${standing(cup.now, HOLES).text} · ${cupOver() ? 'Final' : `Thru ${cup.now.scores.length}`}`;
   useCourse(was);
 }
@@ -2449,7 +2590,7 @@ showCupNow();
 /** The leaderboard, or setting a new one up. after: { news, go } straight after a hole. */
 function openCup(after) {
   const was = currentCourse();
-  useCourse('coast');
+  useCourse(cupCourse());
   if (cup.now) {
     const n = cup.now.scores.length;
     board(cup.now, HOLES, { mine: cup.face, go: `Play Hole ${n + 1}`, ...after });
@@ -2501,13 +2642,13 @@ $('cupGo').addEventListener('click', () => {
 });
 async function playCup() {
   if (!cup.now) {
-    cup.now = { seed: 1 + Math.floor(Math.random() * 2e9), level: TUNING.level, ...picked(), scores: [] };
+    cup.now = { five: 1, seed: 1 + Math.floor(Math.random() * 2e9), level: TUNING.level, ...picked(), scores: [] };
     saveCup(cup);
   }
   const T = cup.now;
   // (whoever you're with is got ready before you start: he can't turn up half way down the hole)
   if (T.partner != null && T.see !== 'scores') await Promise.race([shotView.golfer.invite(), new Promise((ok) => setTimeout(ok, 15000))]);
-  useCourse('coast');
+  useCourse(cupCourse());
   G.scores = T.scores.slice();
   G.tourney = T;
   G.sitting = true;
@@ -2698,7 +2839,7 @@ function fillHolePicker() {
   const on = G.mode === 'course' && G.state !== 'title' && !G.tourney;
   $('optHoleGroup').classList.toggle('hidden', !on);
   if (!on) return;
-  $('optHole').innerHTML = HOLES.map((h, i) => `<option value="${i}">${i + 1} · ${h.name} · Par ${h.par}</option>`).join('');
+  $('optHole').innerHTML = HOLES.map((h, i) => `<option value="${i}">${h.number} · ${h.name} · Par ${h.par}</option>`).join('');
   $('optHole').value = String(G.holeIdx);
 }
 $('optHole').addEventListener('change', (e) => {
@@ -2712,15 +2853,21 @@ $('optHole').addEventListener('change', (e) => {
 const setOptsMenu = (open) => {
   $('optsMenu').classList.toggle('hidden', !open);
   if (open) {
+    applyPrefs(); // (what they say can hang on where you are: the range, a tournament, how hard it is)
     fillHolePicker();
     // beside the burger when the buttons stack, below it when they sit in a row
     const b = $('menuBtn');
-    const row = getComputedStyle($('topRight')).flexDirection === 'row';
-    $('optsMenu').style.top = (row ? b.offsetTop + b.offsetHeight + 6 : b.offsetTop) + 'px';
-    $('optsMenu').style.right = row ? '0px' : '52px';
+    const row = getComputedStyle($('topRight')).flexDirection !== 'column';
+    const at = b.getBoundingClientRect();
+    const toLeft = at.left < window.innerWidth / 2; // (which side of the screen they're on)
+    const m = $('optsMenu').style;
+    m.top = (row ? b.offsetTop + b.offsetHeight + 6 : b.offsetTop) + 'px';
+    m.right = toLeft ? 'auto' : row ? '0px' : '52px';
+    m.left = toLeft ? (row ? Math.min(b.offsetLeft, window.innerWidth - at.left + b.offsetLeft - 244) : 52) + 'px' : 'auto';
   }
   $('menuBtn').setAttribute('aria-expanded', String(open));
 };
+$('menuBtn').addEventListener('click', () => applyPrefs()); // (what's on offer depends on where you are)
 $('menuBtn').addEventListener('click', () => setOptsMenu($('optsMenu').classList.contains('hidden')));
 $('optMenu').addEventListener('click', () => {
   setOptsMenu(false);
@@ -2732,43 +2879,79 @@ document.addEventListener('pointerdown', (e) => {
 });
 // Phones and tablets: play full screen where the browser allows it (Android; on an iPhone, add the
 // game to the home screen and it opens full screen from there).
-const goFullscreen = () => {
+const goFullscreen = async () => {
   const el = document.documentElement;
   if (document.fullscreenElement || !el.requestFullscreen || !matchMedia('(pointer: coarse)').matches) return;
   if (window.matchMedia('(display-mode: fullscreen)').matches) return; // opened from the home screen
-  el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  await el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
 };
 // Full screen goes when the phone's Back is pressed: a button brings it back, and so does the
 // next tap on Next Shot or Next Hole.
 const fsOK = () => !!(document.fullscreenEnabled && document.documentElement.requestFullscreen) && matchMedia('(pointer: coarse)').matches;
-for (const id of ['startBtn', 'coastBtn', 'rangeBtn', 'resumeBtn', 'repNext', 'doneNext', 'fsBtn']) $(id).addEventListener('click', goFullscreen);
-// Phones: played on its side the picture's wider. Android can turn itself; an iPhone has to be turned by hand.
+// Phones are played on their side unless you'd rather not: the picture's wider, and there's room for everything. Android can
+// turn itself; an iPhone has to be turned by hand, so it's asked for as you start.
 const canTurn = () => fsOK() && !!screen.orientation?.lock;
-let turned = false;
-const syncSide = () => {
-  const flat = window.innerWidth > window.innerHeight;
-  const b = $('sideBtn');
-  b.classList.toggle('hidden', !onPhone() || (flat && !turned));
-  b.classList.toggle('can', canTurn());
-  b.querySelector('span').textContent = canTurn() ? (turned ? 'Play Upright' : 'Play Sideways') : 'Turn your phone sideways for a wider view.';
-};
-$('sideBtn').addEventListener('click', async () => {
-  if (!canTurn()) return;
-  try {
-    if (turned) screen.orientation.unlock();
-    else {
-      if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+let sideways = pref('pureSwing.sideways', '1', (v) => v === '0' || v === '1') === '1';
+const isUpright = () => window.innerHeight > window.innerWidth;
+async function getSet(ask) {
+  await goFullscreen();
+  if (!onPhone() || !sideways) return;
+  if (canTurn()) {
+    try {
       await screen.orientation.lock('landscape');
+      return;
+    } catch {
+      /* it won't be turned: ask, then */
     }
-    turned = !turned;
-  } catch {
-    hud.toast?.('Turn your phone sideways');
   }
+  if (ask && isUpright()) $('turn').classList.remove('hidden');
+}
+for (const id of ['startBtn', 'rangeBtn', 'resumeBtn', 'cupGo']) $(id).addEventListener('click', () => getSet(true));
+for (const id of ['repNext', 'doneNext', 'fsBtn']) $(id).addEventListener('click', () => getSet(false));
+function setSideways(on) {
+  sideways = on;
+  savePref('pureSwing.sideways', on ? '1' : '0');
+  $('turn').classList.add('hidden');
+  if (on) getSet(true);
+  else screen.orientation?.unlock?.();
   syncSide();
-});
+}
+$('turnNo').addEventListener('click', () => setSideways(false));
+const syncSide = () => {
+  if (!isUpright()) $('turn').classList.add('hidden');
+  const b = $('sideBtn');
+  b.classList.toggle('hidden', !onPhone() || (!isUpright() && !canTurn()));
+  b.querySelector('span').textContent = sideways ? 'Play Upright' : 'Play Sideways';
+};
+$('sideBtn').addEventListener('click', () => setSideways(!sideways));
+
+// Left-handed: everything's turned round, as in a mirror (see hand.js).
+function setLefty(on) {
+  HAND.left = on;
+  document.documentElement.classList.toggle('lefty', on);
+  for (const b of document.querySelectorAll('.handPick button')) {
+    const it = (b.dataset.hand === 'left') === on;
+    b.classList.toggle('on', it);
+    b.setAttribute('aria-checked', String(it));
+    b.setAttribute('aria-pressed', String(it));
+  }
+  $('stanceCtl').title = handed('Stance: drag left to open (fade), right to close (draw). Double-tap to reset.');
+}
+setLefty(HAND.left);
+for (const b of document.querySelectorAll('.handPick button'))
+  b.addEventListener('click', () => {
+    const on = b.dataset.hand === 'left';
+    if (on === HAND.left) return;
+    setLefty(on);
+    savePref('pureSwing.left', on ? '1' : '0');
+    // (what's been painted with words on it, or placed to one side)
+    if (G.hole) renderer.setHole(G.hole);
+    shotView.turnRound();
+    hud.setWindView(0);
+    relayout();
+  });
 const syncFs = () => $('fsBtn').classList.toggle('hidden', !fsOK() || !!document.fullscreenElement);
 document.addEventListener('fullscreenchange', () => {
-  if (!document.fullscreenElement) turned = false; // (that lets go of it)
   syncFs();
   setTimeout(layoutView, 120); // the screen changed size
 });
@@ -2798,28 +2981,6 @@ function showTick(dt) {
     show.off = true;
   }
 }
-// (on the start screen, with no round under way, it goes round the holes of both courses)
-show.dark = (on) => $('showDark').classList.toggle('on', on);
-show.elsewhere = () => {
-  const all = [...[0, 1, 2].map((i) => ['demo', i]), ...[...Array(9).keys()].map((i) => ['coast', i])];
-  // (the first of them by the sea: whatever the graphics have to get ready for that is done here, behind the fade)
-  const fresh = !show.toured;
-  show.toured = true;
-  const at = (show.places ||= all.sort(() => Math.random() - 0.5)).findIndex(([c, i]) => (c !== currentCourse() || i !== (show.holeIdx || 0)) && (!fresh || (c === 'coast' && i > 1 && i < 7)));
-  const [[course, i]] = show.places.splice(at, 1);
-  if (!show.places.length) show.places = null;
-  let hole;
-  return [
-    () => {
-      useCourse(course);
-      show.holeIdx = G.holeIdx = i;
-      hole = buildHole(i);
-      hole.world?.(0, 0);
-    },
-    () => buildTerrain(hole),
-    () => atTee(hole),
-  ];
-};
 function endShow() {
   if (!show.on) return;
   show.stop();
@@ -2856,7 +3017,8 @@ function layoutView() {
   pad.resize();
   shotView.resize();
   if (renderer.W < 700) {
-    const padLeft = $('pad').getBoundingClientRect().left;
+    const box = $('pad').getBoundingClientRect();
+    const padLeft = HAND.left ? renderer.W - box.right : box.left;
     renderer.vcx = Math.max(renderer.W * 0.36, (padLeft - 4) / 2);
   }
 }

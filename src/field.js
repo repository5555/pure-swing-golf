@@ -1,4 +1,4 @@
-// The tournament on the coastal nine: who's in it, what they shoot and how it stands. Forty made-up players, none of them
+// The tournament at Saltspruce (nine holes or eighteen): who's in it, what they shoot and how it stands. Forty made-up players, none of them
 // after anybody real. Their scores for the whole round are drawn when it begins (from the one seed, so it's the same round
 // when it's picked up again) and come out as you play; how good they are goes by the difficulty.
 import { mulberry32 } from './util.js';
@@ -53,7 +53,7 @@ export const PLAYERS = [
 }));
 
 /** How a round of nine comes out on average, over par: some have a good day, some a bad one. */
-const USUAL = { easy: 5, medium: 2.5, hard: 0.4 };
+const USUAL = { beginner: 7, easy: 5, medium: 2.5, hard: 1.3, expert: 0.4 };
 
 /** Everybody's card, and how far ahead of you (or behind) each one is out on the course. */
 export function draw(seed, level, holes) {
@@ -61,7 +61,7 @@ export function draw(seed, level, holes) {
   const about = () => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(6.2832 * r());
   const tough = holes.map(() => (r() - 0.5) * 0.3); // (some holes are playing harder than others today)
   return PLAYERS.map((p) => {
-    const day = (USUAL[level] ?? USUAL.medium) + p.skill * 1.1 + about() * 1.6;
+    const day = ((USUAL[level] ?? USUAL.medium) + p.skill * 1.1) * (holes.length / 9) + about() * 1.6 * Math.sqrt(holes.length / 9);
     const card = holes.map((h, k) => {
       if (h.par === 3 && r() < 0.003) return 1;
       const d = Math.round(day / holes.length + tough[k] + about() * 0.75);

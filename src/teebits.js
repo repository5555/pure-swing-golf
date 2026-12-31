@@ -2,6 +2,7 @@
 // with the hole's number, par and length. Made once and moved from tee to tee (so its shaders are only ever built
 // once); it's part of the still background, so it costs next to nothing.
 import * as THREE from 'three';
+import { putText } from './hand.js';
 
 const APART = 2.9; // each marker from the ball, across the line (yd)
 
@@ -65,7 +66,8 @@ export class TeeBits {
     this.key = '';
   }
 
-  letter(no, par, yards, name) {
+  letter(...words) {
+    const [no, par, yards, name] = (this.words = words);
     const g = this.canvas.getContext('2d');
     const { width: W, height: H } = this.canvas;
     g.fillStyle = '#173a2a';
@@ -77,13 +79,13 @@ export class TeeBits {
     g.fillStyle = '#f4efe0';
     const font = "'Barlow Condensed', 'Arial Narrow', sans-serif";
     g.font = `800 112px ${font}`;
-    g.fillText(no, W / 2, 112);
+    putText(g, no, W / 2, 112);
     g.fillStyle = '#d9c48a';
     g.font = `700 32px ${font}`;
-    g.fillText(name.toUpperCase(), W / 2, 156, W - 40);
+    putText(g, name.toUpperCase(), W / 2, 156, W - 40);
     g.fillStyle = '#f4efe0';
     g.font = `600 36px ${font}`;
-    g.fillText(`PAR ${par}  ·  ${yards} YDS`, W / 2, 202, W - 40);
+    putText(g, `PAR ${par}  ·  ${yards} YDS`, W / 2, 202, W - 40);
     this.tex.needsUpdate = true;
   }
 

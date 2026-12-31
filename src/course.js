@@ -183,6 +183,110 @@ const NINE = [
   { ...ORIGINAL[2], water: [], place: { at: [832, 1330], heading: 4.5 }, teeHeight: 2 },
 ];
 
+// ── The back nine, north of the river: over the cove, up the cliffs, round through the big timber and home. ──
+const BACK = [
+  {
+    name: 'Over the Cove',
+    par: 4,
+    seed: 89,
+    line: [[640, 766], [650, 640], [664, 520], [654, 430], [638, 372]],
+    fairways: [{ s: [196, 362], widths: [15, 20, 20, 14] }],
+    green: { rx: 15, ry: 13, rot: 0.2, slope: { x: 0.2, y: 0.26 } },
+    bunkers: [[238, -19, 7, 4.2, 0.3], [276, 19, 7, 4, -0.4], [382, 17, 6, 3.6, 0.8], [392, -15, 6, 3.6, -0.5]],
+    clear: 32,
+    teeHeight: 2,
+  },
+  {
+    name: 'The Ledge',
+    par: 3,
+    seed: 97,
+    line: [[600, 304], [454, 216]],
+    fairways: [{ s: [128, 146], widths: [9, 12] }],
+    green: { rx: 14, ry: 12, rot: 0.35, slope: { x: 0.18, y: 0.28 } },
+    bunkers: [[146, -17, 5.5, 3.4, 0.6], [152, 17, 6, 3.6, -0.5]],
+    clear: 36,
+    teeHeight: 2,
+  },
+  {
+    name: 'The Bite',
+    par: 4,
+    seed: 101,
+    line: [[452, 92], [520, 24], [572, -66], [556, -170], [500, -262]],
+    fairways: [{ s: [130, 352], widths: [14, 20, 21, 18, 14] }],
+    green: { rx: 15, ry: 12, rot: -0.3, slope: { x: 0.22, y: 0.2 } },
+    bunkers: [[214, 20, 7, 4.2, 0.4], [262, 20, 6.5, 4, -0.3], [388, 17, 6, 3.6, 0.7], [394, -15, 5.5, 3.4, -0.4]],
+    clear: 32,
+    teeHeight: 2,
+  },
+  {
+    name: 'Big Timber',
+    par: 5,
+    seed: 103,
+    line: [[470, -330], [600, -362], [740, -352], [860, -400], [956, -486]],
+    fairways: [{ s: [180, 492], widths: [16, 21, 21, 18, 19, 14] }],
+    green: { rx: 15, ry: 13, rot: 0.4, slope: { x: -0.2, y: 0.3 } },
+    bunkers: [[236, 20, 7, 4, 0.3], [262, -20, 7, 4.2, -0.5], [398, 18, 6.5, 3.8, 0.5], [430, -17, 6, 3.6, -0.2], [512, 16, 6, 3.6, 0.9], [520, -15, 5.5, 3.4, -0.6]],
+    clear: 29,
+    teeHeight: 2,
+  },
+  {
+    name: 'Heron Pond',
+    par: 4,
+    seed: 107,
+    line: [[1016, -410], [1034, -280], [1050, -170], [1072, -80], [1092, -14]],
+    fairways: [{ s: [180, 376], widths: [15, 20, 19, 13] }],
+    green: { rx: 14, ry: 13, rot: -0.2, slope: { x: 0.26, y: 0.18 } },
+    bunkers: [[232, -19, 7, 4.2, 0.4], [394, -15, 6, 3.6, 0.8], [424, -4, 5.5, 3.2, 0.1]],
+    ponds: [[352, 40, 17, 30, 0.1]],
+    clear: 30,
+    teeHeight: 2.5,
+  },
+  {
+    name: 'Fern Creek',
+    par: 3,
+    seed: 109,
+    line: [[1126, 32], [1296, 84]],
+    fairways: [{ s: [142, 160], widths: [9, 13] }],
+    green: { rx: 16, ry: 12, rot: 0.1, slope: { x: -0.24, y: 0.22 } },
+    bunkers: [[162, -18, 6, 3.6, 0.5], [172, 19, 6, 3.6, -0.6], [199, 4, 6, 3.2, 0.1]],
+    clear: 36,
+    teeHeight: 2,
+  },
+  {
+    name: 'River Bend',
+    par: 4,
+    seed: 113,
+    line: [[1344, 80], [1384, 200], [1376, 320], [1310, 416], [1236, 470]],
+    fairways: [{ s: [190, 414], widths: [15, 20, 20, 18, 13] }],
+    green: { rx: 15, ry: 13, rot: 0.3, slope: { x: 0.2, y: 0.28 } },
+    bunkers: [[226, 20, 7, 4.2, -0.3], [268, -20, 7, 4, 0.4], [430, 17, 6, 3.6, 0.7], [438, -15, 6, 3.6, -0.7]],
+    clear: 30,
+    teeHeight: 1.8,
+  },
+  {
+    name: 'Temptation',
+    par: 4,
+    seed: 127,
+    line: [[1196, 412], [1142, 296], [1056, 176]],
+    fairways: [{ s: [108, 246], widths: [14, 18, 17, 11] }],
+    green: { rx: 13, ry: 11, rot: -0.4, slope: { x: 0.2, y: 0.3 } },
+    bunkers: [[186, 16, 7, 4.2, 0.5], [214, -15, 7, 4, -0.4], [256, 13, 6.5, 3.8, 0.2], [262, -14, 6, 3.6, 0.8], [290, 9, 5.5, 3.2, -0.2]],
+    clear: 30,
+    teeHeight: 2,
+  },
+  {
+    name: 'The Long Crossing',
+    par: 5,
+    seed: 131,
+    line: [[1000, 228], [928, 330], [844, 430], [776, 548], [708, 740]],
+    fairways: [{ s: [180, 448], widths: [16, 21, 22, 19, 14] }],
+    green: { rx: 16, ry: 13, rot: 0.2, slope: { x: -0.18, y: 0.26 } },
+    bunkers: [[232, 20, 7, 4.2, 0.4], [270, -20, 7, 4, -0.3], [392, 19, 6.5, 3.8, 0.6], [556, 17, 6, 3.6, -0.5], [562, -17, 6, 3.6, 0.6]],
+    clear: 31,
+    teeHeight: 2.5,
+  },
+];
+
 /**
  * The property's ground over a hole (and 40 yd round it), a yard a cell, worked out the first time it's
  * asked for: the terrain, the painted shore and the 3D view all ask the same points many times over.
@@ -300,20 +404,29 @@ function localize(def) {
     slope: g.slope,
     shelf: def.shelf,
     bunkers: bunkers.map((b) => ({ ...b, cx: sh([b.cx, b.cy])[0], cy: sh([b.cx, b.cy])[1] })),
-    water: [],
+    // (a pond is given like a bunker: s, o, rx, ry, rot)
+    water: (def.ponds || []).map(([sv, o, rx, ry, rot], i) => ({ cx: sh(at(sv, o))[0], cy: sh(at(sv, o))[1], rx, ry, rot, seed: def.seed + 41 + i })),
   };
   hole.frame = makeFrame({ at: [tx, ty], local: [T[0], T[1]], heading });
   return hole;
 }
 
 /**
- * The courses: the three-hole demo (the original holes, each on its own ground) and the coastal nine
- * (work in progress, all on the one property). HOLES is whichever is being played.
+ * The courses: the three-hole demo (the original holes, each on its own ground) and Saltspruce, eighteen holes on the one
+ * property: its front nine (coast), its back nine (back) or the lot (full). HOLES is whichever is being played. A hole's
+ * `number` is what's on its flag; its place in HOLES is its index.
  */
+export const COURSE_NAME = 'Saltspruce';
+const numbered = (list) => list.map((h, i) => ({ ...h, number: i + 1 }));
+const EIGHTEEN = numbered([...NINE, ...BACK].map(localize));
 export const COURSES = {
-  demo: { name: '3-Hole Demo', holes: ORIGINAL },
-  coast: { name: 'Coastal Nine', holes: NINE.map(localize) },
+  demo: { name: '3-Hole Demo', holes: numbered(ORIGINAL) },
+  coast: { name: `${COURSE_NAME}, Front Nine`, holes: EIGHTEEN.slice(0, 9) },
+  back: { name: `${COURSE_NAME}, Back Nine`, holes: EIGHTEEN.slice(9) },
+  full: { name: `${COURSE_NAME}, All 18`, holes: EIGHTEEN },
 };
+/** Its par and length. */
+export const about = (key) => ({ holes: COURSES[key].holes.length, par: COURSES[key].holes.reduce((a, h) => a + h.par, 0), yds: COURSES[key].holes.reduce((a, h) => a + Math.round(polylineLength(h.centerline)), 0) });
 export let HOLES = COURSES.demo.holes;
 let courseKey = 'demo';
 export const currentCourse = () => courseKey;

@@ -5,7 +5,7 @@ import { CUP, PLAYERS, standings, placeOf, toPar } from './field.js';
 const $ = (id) => document.getElementById(id);
 const ACROSS = 8; // (faces to a row in the picture of them all, see models/field.jpg)
 const DOWN = Math.ceil(PLAYERS.length / ACROSS);
-const LEVELS = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+const LEVELS = { beginner: 'Beginner', easy: 'Easy', medium: 'Medium', hard: 'Hard', expert: 'Expert' };
 export const SEE = { watch: ['Watch Every Shot', 'You can skip any time'], quick: ['Just the Highlights', 'His tee shot and his best one'], scores: ['Only the Scores', 'He plays, you don’t wait'] };
 const cls = (d) => (d < 0 ? 'under' : d > 0 ? 'over' : 'even');
 
@@ -25,7 +25,7 @@ export function standing(T, holes) {
 const nth = (n) => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || 'th');
 const said = (q) => (q.tied ? placeOf(q) : nth(q.place));
 
-let choice = { partner: null, see: 'watch', offer: [] };
+let choice = { partner: null, see: 'watch', course: 'coast', offer: [] };
 const deal = (keep) => {
   const all = PLAYERS.map((_, i) => i).sort(() => Math.random() - 0.5).filter((i) => i !== keep);
   return (keep == null ? all : [keep, ...all]).slice(0, 5);
@@ -36,9 +36,10 @@ export function setUp(cup, level, holes) {
   if (!choice.offer.length) choice.offer = deal(null);
   const par = holes.reduce((a, h) => a + h.par, 0);
   $('cupTitle').textContent = CUP;
-  $('cupSub').textContent = `You against 40 players over the Coastal Nine. Nine holes, par ${par}, on ${LEVELS[level]}.`;
+  $('cupSub').textContent = `You against 40 players at Saltspruce. ${holes.length === 18 ? 'Eighteen' : 'Nine'} holes, par ${par}, on ${LEVELS[level]}.`;
   const card = (i) => `<button class="mate" role="radio" aria-checked="${choice.partner === i}" data-mate="${i ?? ''}">${i == null ? '<i class="face none"></i><b>Nobody</b>' : `${face(i)}<b>${PLAYERS[i].name.replace(' ', '<br>')}</b>`}</button>`;
   $('cupBody').innerHTML = `
+    <div class="cup-long" role="radiogroup" aria-label="How many holes">${[['coast', '9 Holes'], ['full', '18 Holes']].map(([k, name]) => `<button role="radio" aria-checked="${choice.course === k}" data-long="${k}">${name}</button>`).join('')}</div>
     <div class="cup-head"><h4>Play With</h4><button id="cupDeal" type="button">Show Others</button></div>
     <div class="mates" role="radiogroup" aria-label="Play with">${[null, ...choice.offer].map(card).join('')}</div>
     <div class="cup-see ${choice.partner == null ? 'hidden' : ''}"><h4>His Shots</h4><div role="radiogroup" aria-label="His shots">${Object.entries(SEE)
@@ -54,10 +55,11 @@ export function chosen(e) {
   if (b.id === 'cupDeal') choice.offer = deal(choice.partner);
   else if (b.dataset.mate != null) choice.partner = b.dataset.mate === '' ? null : +b.dataset.mate;
   else if (b.dataset.see) choice.see = b.dataset.see;
+  else if (b.dataset.long) choice.course = b.dataset.long;
   else return null;
   return choice;
 }
-export const picked = () => ({ partner: choice.partner, see: choice.see });
+export const picked = () => ({ partner: choice.partner, see: choice.see, course: choice.course });
 
 /** The leaderboard. news: what you've just made at the last hole, if it's straight after one. mine: your picture. */
 export function board(T, holes, { news = '', mine = '', go = 'Next Hole' } = {}) {

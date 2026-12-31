@@ -3,6 +3,7 @@
 import { mulberry32, fwd, clamp } from './util.js';
 import { valueNoise } from './course.js';
 import { LITE } from './lite.js';
+import { putText } from './hand.js';
 
 const C = {
   forest: '#1c3520',
@@ -431,8 +432,8 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
       g.moveTo(20, y);
       g.lineTo(hole.bounds.w - 20, y);
       g.stroke();
-      g.fillText(String(yd), 34, y - 2);
-      g.fillText(String(yd), hole.bounds.w - 34, y - 2);
+      putText(g, String(yd), 34, y - 2);
+      putText(g, String(yd), hole.bounds.w - 34, y - 2);
     }
     g.restore();
   }
@@ -872,7 +873,7 @@ export class Renderer {
     ctx.fillStyle = gold ? '#ffd65a' : '#fff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, p.x, p.y + 1 * d);
+    putText(ctx, text, p.x, p.y + 1 * d);
     ctx.restore();
   }
 

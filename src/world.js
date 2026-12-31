@@ -4,8 +4,9 @@
 // above the sea. The ocean lies to the west and south; a river comes down out of the mountains in the
 // north-east, winds through a valley and reaches the sea in a sheltered cove; two creeks run down from
 // the hills to join it, and a third cuts a ravine to the south shore. The clubhouse stands on the rise
-// above the cove. The front nine loops out south of the river (inland, then back along the cliffs);
-// the land north of the river, with more coast, is kept for holes 10 to 18.
+// above the cove. The front nine loops out south of the river (inland, then back along the cliffs); the
+// back nine goes over the cove to the land north of the river: up the cliffs, round through the big timber,
+// down along the river and home across it.
 //
 // Every hole has its own frame: its "local" coordinates are the game's usual ones (tee at the bottom,
 // playing up the screen), turned and moved onto the property. Everything shared — coast, cliffs,
@@ -50,7 +51,9 @@ function fbm(x, y, seed, oct = 3) {
 
 // ── The coastline, north to south and round to the east (the land is on its left as you walk it) ──
 export const COAST = [
-  [520, -1500], [490, -1200], [450, -950], [395, -720], [430, -520], [372, -300], [380, -80], [430, 120],
+  [520, -1500], [490, -1200], [450, -950], [395, -720], [430, -520], [378, -330],
+  // the bay the 12th plays round
+  [384, -230], [418, -178], [476, -150], [514, -104], [512, -46], [470, -8], [418, 14], [396, 50], [418, 124],
   [405, 300], [440, 470], [470, 560],
   // the cove where the river meets the sea, under the clubhouse
   [520, 600], [585, 618], [632, 650], [646, 690], [618, 724], [560, 744], [500, 760],
@@ -109,6 +112,17 @@ export const WATERS = [
       [610, 840], [592, 790], [565, 732],
     ],
   },
+  // out of the hills in the north-east, across the 15th in front of its green and the 17th, to the river
+  {
+    id: 'fern',
+    kind: 'creek',
+    w: [5, 9],
+    joins: 'river',
+    line: [
+      [1620, -520], [1500, -380], [1390, -250], [1300, -130], [1240, -20], [1218, 70], [1206, 170], [1186, 270],
+      [1150, 360], [1132, 440], [1136, 520], [1130, 590],
+    ],
+  },
   // a ravine down to the little cove on the south shore, crossing the 4th short of its green
   {
     id: 'ravine',
@@ -131,6 +145,18 @@ const LANDFORMS = [
   [1122, 1334, 1122, 1334, 60, 7], // the 4th tee, high above the ravine
   [930, 1850, 930, 1850, 40, 5], // the 5th tee, up where you can see along the cliffs
   [600, 1450, 900, 1560, 140, -8], // the low ground in the middle of the course
+  [610, 310, 610, 310, 70, 7], // the 11th tee, up above its green on the cliff
+  [440, 100, 440, 100, 45, 4], // the 12th tee, out on the point
+  [700, -350, 760, -345, 90, -7], // a dip in the 13th fairway
+  [1010, -400, 1010, -400, 70, 9], // the 14th tee, looking down over its pond
+  [1122, 30, 1122, 30, 40, 12], // the 15th tee, above the creek
+  [1168, 45, 1300, 86, 50, -9], // …and its green, down below it
+  [1344, 78, 1344, 78, 45, 6], // the 16th tee
+  [638, 374, 638, 368, 90, 9], // the 10th green, up where it can be seen
+  [500, -262, 500, -262, 75, 5], // the 12th's
+  [956, -486, 956, -486, 80, 5], // the 13th's
+  [704, 742, 710, 742, 75, 9], // the 18th green, level under the clubhouse
+  [1000, 230, 1000, 230, 75, 10], // the 18th tee: the whole way home in view
 ];
 
 export const CLUBHOUSE = { x: 690, y: 800, heading: 120 }; // faces the 1st tee and the 9th green
@@ -279,6 +305,8 @@ function buildGrid() {
       run += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
     }
     lv[lv.length - 1] = endLv;
+    // (and never lower than what it runs into, or the river's mouth would lie under the sea)
+    for (let i = lv.length - 2; i >= 0; i--) lv[i] = Math.max(lv[i], lv[i + 1]);
     const hw = line.map((p, i) => (W.w[0] + (W.w[1] - W.w[0]) * (i / (line.length - 1))) / 2);
     WATER_LINES.push({ ...W, pts: line, level: lv, hw });
     // the line itself, cell by cell, as the seeds of the distance
@@ -361,7 +389,7 @@ function chamfer(d, nx, ny, cell, carry) {
   pass(b, ny - 1, -1, -1, nx - 1, -1, -1);
 }
 
-const UP = { x: -400, y: -400, cell: 8, nx: 376, ny: 351, a: null };
+const UP = { x: -400, y: -840, cell: 8, nx: 376, ny: 406, a: null };
 /** The upland, from its grid where there is one. */
 function uplandAt(x, y, d) {
   const U = UP;
@@ -490,7 +518,9 @@ export function worldAt(x, y) {
   }
   if (stack > 1.5) cliff = Math.max(cliff, smooth(1.5, 4, stack));
   const coastal = (1 - smooth(40, 200, d)) * (d > -2 ? 1 : 0);
-  return { h, d, cliff, beach: beach * (1 - smooth(0, 60, d)), coastal, sea: d < 0, bank, land };
+  // (bare sand down by the water; grown over with dune grass further up)
+  const sand = beach > 0 && d > 0 ? 1 - smooth(4, 8.5, h + (fbm(x / 14, y / 14, 121, 2) - 0.5) * 7) : 1;
+  return { h, d, cliff, beach: beach * (1 - smooth(0, 60, d)) * sand, coastal, sea: d < 0, bank, land };
 }
 export const worldHeight = (x, y) => worldAt(x, y).h;
 

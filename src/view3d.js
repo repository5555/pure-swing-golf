@@ -28,6 +28,7 @@ import { TeeBits } from './teebits.js';
 import { warmClubs } from './clubart.js';
 import { VIEWS } from './scenes.js';
 import { LITE, lite, setLite } from './lite.js';
+import { HAND, putText } from './hand.js';
 
 
 /*
@@ -245,7 +246,7 @@ function flagTexture(num, cloth = '#f3c531', ink = '#1d2a4a') {
   g.font = `bold ${String(num).length > 2 ? 84 : 104}px Arial, sans-serif`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText(String(num), 136, 92);
+  putText(g, String(num), 136, 92);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
@@ -1742,16 +1743,26 @@ export class ShotView {
     this.camera.setViewOffset(window.innerWidth, window.innerHeight, s.x, s.y, window.innerWidth, window.innerHeight);
   }
 
+  /** Turned round for a left-hander, or back: the words on things are painted again, so they read the right way. */
+  turnRound() {
+    this.holeGroup.traverse((o) => o.userData.letter?.());
+    if (this.teeBits.words) this.teeBits.letter(...this.teeBits.words);
+    this.applyOffset();
+  }
+
   placeView() {
     const w = window.innerWidth;
     const h = window.innerHeight;
     // On narrow screens the swing pad covers the right side: centre the picture in the space left of it.
+    // (left-handed, the picture's turned round after it's drawn: what isn't turned round with it, the menus and the result, is on
+    // the other side as far as this goes)
+    const m = HAND.left ? -1 : 1;
     const pad = document.getElementById('pad');
     if (this.onGolfer && this.fixed.live && !this._title) this.camera.clearViewOffset();
     else if (this.onGolfer && !this._title) {
       // clear of the result card: to the left of it, or above it on an upright phone
       if (h > w) this.camera.setViewOffset(w, h, 0, h * 0.19, w, h);
-      else this.camera.setViewOffset(w, h, w / 2 - Math.max(w * 0.18, (w - Math.min(460, w * 0.56) - Math.max(12, w * 0.07)) / 2), 0, w, h); // (the middle of what's left of it)
+      else this.camera.setViewOffset(w, h, m * (w / 2 - Math.max(w * 0.18, (w - Math.min(460, w * 0.56) - Math.max(12, w * 0.07)) / 2)), 0, w, h); // (the middle of what's left of it)
     } else if (this._title) {
       // Portrait: lift the golfer above the title. Wide: push the golfer right of the menu.
       if (h > w) {
@@ -1764,11 +1775,12 @@ export class ShotView {
       }
       else {
         this._tight = 1;
-        this.camera.setViewOffset(w, h, -w * 0.2, 0, w, h);
+        this.camera.setViewOffset(w, h, -m * w * (h < 520 && !this._dressing ? 0.27 : 0.2), 0, w, h); // (a phone's menu is wider)
       }
     } else if (w < 700 && pad && !this.away) {
       // (the pad is see-through, so the picture can run a little behind it: this keeps the whole golfer in view)
-      const visibleCentre = pad.getBoundingClientRect().left * (this.club?.putter && h > w ? 0.9 : 0.77);
+      const box = pad.getBoundingClientRect();
+      const visibleCentre = (HAND.left ? w - box.right : box.left) * (this.club?.putter && h > w ? 0.9 : 0.77);
       this.camera.setViewOffset(w, h, w / 2 - visibleCentre, 0, w, h);
     } else if (h < 520 && w > h && !this.away) {
       // (on its side: the club and the buttons are on the left, so he's stood a little to the right of them)
@@ -2437,6 +2449,8 @@ export class ShotView {
         const lv = me?.world ? this.hole.waterLevel(x, y) + 0.04 : level;
         pos.set([x, lv, y], q * 3);
         depth[q] = me && T.pondOut(me, x, y) > 0 ? -0.05 : lv - H(x, y);
+        // at its mouth it melts away into the sea (it would end there in a straight edge, lying on the waves)
+        if (this.hole.coastDist) depth[q] = Math.min(depth[q], Math.max(-0.05, (this.hole.coastDist(x, y) + 8) * 0.0032));
       }
     }
     const idx = [];
@@ -2547,6 +2561,12 @@ export class ShotView {
     }
   }
 
+  /** On the start screen the camera's all round him, the shaded side too: a softer light then, so he's not a dark shape. */
+  star(on) {
+    this.starring = on;
+    this.hemi.intensity = (TIMES[this.timeKey] || TIMES.midday).hemi[2] * (on ? 1.7 : 1);
+  }
+
   applyTime(hole) {
     const t = TIMES[this.timeKey] || TIMES.midday;
     useSky(t.sky, this.scene.fog, THREE.MathUtils.degToRad(t.az));
@@ -2554,7 +2574,7 @@ export class ShotView {
     this.sun.intensity = t.sunI;
     this.hemi.color.setHex(t.hemi[0]);
     this.hemi.groundColor.setHex(t.hemi[1]);
-    this.hemi.intensity = t.hemi[2];
+    this.hemi.intensity = t.hemi[2] * (this.starring ? 1.7 : 1);
     this.renderer.toneMappingExposure = t.exposure;
     this.placeLight();
     this.scene.fog.near = t.fog[0];
@@ -3122,13 +3142,17 @@ export class ShotView {
     const flagGeo = new THREE.PlaneGeometry(0.6, 0.4, COLS, ROWS);
     flagGeo.translate(0.3 + 0.011, -0.2, 0);
     // cloth: matte (no shine at all, so Lambert), with the weave as a fine bump
-    const flagMat = new THREE.MeshLambertMaterial({ map: flagTexture(label ?? (this.hole.index ?? 0) + 1, ...(colors || [])), bumpMap: weaveBump(), bumpScale: 0.6, side: THREE.DoubleSide });
+    const flagMat = new THREE.MeshLambertMaterial({ map: flagTexture(label ?? this.hole.number ?? 1, ...(colors || [])), bumpMap: weaveBump(), bumpScale: 0.6, side: THREE.DoubleSide });
     if (waving) addTranslucency(flagMat, FLAG_SUN);
     const flag = new THREE.Mesh(flagGeo, flagMat);
     flag.position.set(x, gy + H - 0.025, y);
     flag.frustumCulled = !waving;
     flag.castShadow = true;
     stick.userData.mapHide = flag.userData.mapHide = true; // (the overhead map draws its own flags)
+    flag.userData.letter = () => {
+      flagMat.map.dispose();
+      flagMat.map = flagTexture(label ?? this.hole.number ?? 1, ...(colors || []));
+    };
     this.holeGroup.add(cup, stick, flag);
     if (waving) {
       this.cup = cup;
@@ -3265,7 +3289,7 @@ export class ShotView {
     this.mode = 'address';
     if (G.lie === 'tee' && this.teeFor !== this.hole) {
       this.teeFor = this.hole;
-      this.teeBits.place(G.ball, G.aim, this.hAt, SUN_DIR, G.mode === 'range' ? null : { number: G.holeIdx + 1, par: G.hole.par, length: G.hole.length, name: G.hole.name });
+      this.teeBits.place(G.ball, G.aim, this.hAt, SUN_DIR, G.mode === 'range' ? null : { number: G.hole.number, par: G.hole.par, length: G.hole.length, name: G.hole.name });
     }
     this.ball.visible = true;
     this.userYaw = 0;
@@ -3880,16 +3904,20 @@ export class ShotView {
     const legs = go.m.legs;
     if (!legs[0].toe0) return;
     const F = { x: D.z, z: -D.x }; // towards the target: the golfer's +x
-    const key = `${gp.x.toFixed(2)},${gp.z.toFixed(2)},${D.x.toFixed(2)},${go.clubDef?.id},${go.modelNo}`;
+    // (by the ball, not by where he is: how he fits the ground moves him a little, and beside a bunker that's other ground, which
+    // would fit him another way and move him back again, for ever. A few goes at it, then he stands as he is)
+    const key = `${ball.x.toFixed(2)},${ball.z.toFixed(2)},${D.x.toFixed(2)},${go.clubDef?.id},${go.modelNo}`;
     if (key !== this._standKey) {
       this._standKey = key;
       this._standAt = now;
       this._standNew = true;
+      this._standTry = 0;
     }
     if (this._ground && Math.hypot(gp.x - this._ground.x, gp.z - this._ground.z) > 0.7) this._ground = null; // somewhere new
     if (this._ground) gp.y = this._ground.y;
     // wait for the aim to settle: fitting him to a new lie takes a few milliseconds
     if (!this._standNew || (this._ground && now - this._standAt < 90)) return;
+    const hold = ++this._standTry > 3;
     this._standNew = false;
     const U = 1.0936; // yards per metre
     const h = (x, z) => this.surfaceAt(gp.x + (F.x * x + D.x * z) * U, gp.z + (F.z * x + D.z * z) * U);
@@ -3904,7 +3932,10 @@ export class ShotView {
     const y = ((a.y + b.y) / 2) * U;
     this._ground = { x: gp.x, y, z: gp.z };
     gp.y = y;
-    go.setGround({ lead: a.y - y / U, trail: b.y - y / U, ball: (this.surfaceAt(ball.x, ball.z) - y) / U, leadOut: a.out, trailOut: b.out });
+    go.setGround({ lead: a.y - y / U, trail: b.y - y / U, ball: (this.surfaceAt(ball.x, ball.z) - y) / U, leadOut: a.out, trailOut: b.out }, hold);
+    // (moved by it: once more, from where he is now)
+    const now2 = Math.hypot(ball.x - gp.x, ball.z - gp.z) - go.standOff;
+    if (!hold && Math.abs(now2) > 0.012) this._standNew = true;
   }
 
   update(dt, now, G, swing) {
@@ -4005,8 +4036,8 @@ export class ShotView {
     this.golfer.narrow = this.portrait;
     // the picture behind him may be kept while the ball's at rest, and freshened unless he's in mid-swing
     // (what he does as his shot flies, he does whether or not the camera's stayed with him)
-    if (this.golfer.cheer && !this.onGolfer) this.golfer.react(null);
-    if (this.golfer.mood && !this.onGolfer && (!this.golfer.mood.A.live || this.mode === 'address' || G.replay)) this.golfer.react(null);
+    if (this.golfer.cheer && !this.onGolfer && !this.starring) this.golfer.react(null);
+    if (this.golfer.mood && !this.onGolfer && !this.starring && (!this.golfer.mood.A.live || this.mode === 'address' || G.replay)) this.golfer.react(null);
     this.frameGolfer();
     // (…or stay with him once his shot's well away: its tracer's part of the background then)
     const him = this.onGolfer && this.fixed.live;

@@ -1,5 +1,6 @@
 import { drawGolfBall } from './ballart.js';
 import { strikeColor } from './swing.js';
+import { handed, putText } from './hand.js';
 // Quick tutorial in three parts:
 //  1. A tour of the screen: a spotlight on each control with a short note.
 //  2. Swing examples: a finger swings on a mini swing pad (left) and the
@@ -57,7 +58,7 @@ const SWINGS = [
     title: 'Flush It',
     tag: 'Pure',
     tagClass: 'good',
-    text: 'Pull down <b>slowly</b> along the curved guide, then swing back up the same arc <b>through the middle</b> of the ball. Smooth rhythm: about three times longer going back than coming down.',
+    text: 'Pull down <b>slowly</b> along the curved guide, then swing back up the same arc <b>through the middle</b> of the ball. Smooth rhythm: about three times longer going back than coming down. The closer you stay to the <b>dots</b>, the bigger your sweet spot.',
     top: 0, // finger x offset at the top of the backswing (px, mini pad)
     strike: 0, // where the downswing crosses the ball (− toe, + heel)
     flight: { start: 0, curve: 0, len: 1 },
@@ -79,6 +80,24 @@ const SWINGS = [
     top: 16,
     strike: 0,
     flight: { start: -34, curve: 44, len: 1 },
+  },
+  {
+    title: 'Swing Harder',
+    tag: 'Risky',
+    tagClass: 'ok',
+    text: 'Coming down <b>faster</b> adds a few yards, but only if you catch it in the middle. Where the guide turns <b>yellow</b> your sweet spot starts to shrink. In the <b>red</b>, past 100%, there’s more distance still, if everything else is just right.',
+    top: 0,
+    strike: 0,
+    flight: { start: 0, curve: 0, len: 1.06 },
+  },
+  {
+    title: 'Fat and Thin',
+    tag: 'Avoid!',
+    tagClass: 'bad',
+    text: 'It’s your <b>timing</b>. <b>Rush</b> it and you catch the ball <b>thin</b>: low and short. Come down too <b>slowly</b>, or reach too far back, and you hit it <b>fat</b>: the ground first. Smooth and steady fixes both.',
+    top: 0,
+    strike: 0,
+    flight: { start: 0, curve: 0, len: 0.55 },
   },
   {
     title: 'Shank',
@@ -197,13 +216,13 @@ export class Tutorial {
     const root = tour ? this.bubble : this.el.querySelector('.sheet');
     root.querySelector('.tut-step').textContent = `${st.section} · ${st.n + 1} of ${st.of}`;
     root.querySelector('.tut-title').textContent = st.title;
-    root.querySelector('.tut-text').innerHTML = st.text;
+    root.querySelector('.tut-text').innerHTML = handed(st.text);
     root.querySelector('.tut-back').style.visibility = this.i === 0 ? 'hidden' : 'visible';
     root.querySelector('.tut-next').textContent = this.i === STEPS.length - 1 ? 'Let’s play' : 'Next';
     root.querySelector('.tut-bar i').style.width = `${((this.i + 1) / STEPS.length) * 100}%`;
     if (!tour) {
       const tag = $('tutTag');
-      tag.textContent = st.tag;
+      tag.textContent = handed(st.tag);
       tag.className = `pill ${st.tagClass}`;
       const first = this.i - st.n;
       $('tutDots').innerHTML = Array.from({ length: st.of }, (_, k) =>
@@ -435,7 +454,7 @@ export class Tutorial {
       ctx.font = '600 10px system-ui, -apple-system, "Segoe UI", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = label === 'fast through' ? 'rgba(242,193,78,0.95)' : 'rgba(243,236,219,0.7)';
-      ctx.fillText(label.toUpperCase(), w / 2, h - 12);
+      putText(ctx, label.toUpperCase(), w / 2, h - 12);
     }
     ctx.restore();
   }
@@ -541,9 +560,9 @@ export class Tutorial {
     ctx.font = '600 10px system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = st.spin > 0 ? 'rgba(242,193,78,0.95)' : 'rgba(243,236,219,0.35)';
-    ctx.fillText('▲ TOP', cx, cy - R - 14);
+    putText(ctx, '▲ TOP', cx, cy - R - 14);
     ctx.fillStyle = st.spin < 0 ? 'rgba(242,193,78,0.95)' : 'rgba(243,236,219,0.35)';
-    ctx.fillText('BACK ▼', cx, cy + R + 22);
+    putText(ctx, 'BACK ▼', cx, cy + R + 22);
     // ball
     drawGolfBall(ctx, cx, cy, R);
     ctx.setLineDash([3, 3]);
@@ -580,7 +599,7 @@ export class Tutorial {
     const pct = Math.round(k * 100);
     ctx.font = '650 12px system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.fillStyle = 'rgba(243,236,219,0.9)';
-    ctx.fillText(pct < 8 ? 'Normal' : `${st.spin < 0 ? 'Back' : 'Top'} ${pct}%`, cx, h - 14);
+    putText(ctx, pct < 8 ? 'Normal' : `${st.spin < 0 ? 'Back' : 'Top'} ${pct}%`, cx, h - 14);
     ctx.restore();
   }
 
@@ -692,7 +711,7 @@ export class Tutorial {
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(16,34,22,0.85)';
       const label = back ? 'checks & spins back' : 'releases & runs';
-      ctx.fillText(label, clamp(ball.x, 60, w - 60), gy + (h - gy) / 2 + 4);
+      putText(ctx, label, clamp(ball.x, 60, w - 60), gy + (h - gy) / 2 + 4);
     }
     ctx.restore();
   }
