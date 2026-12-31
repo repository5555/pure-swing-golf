@@ -1,0 +1,592 @@
+// The gallery: people along the ropes, watching. Each is one flat picture that always faces the camera (as the far trees are), taken from
+// models/crowd.webp: 32 people, each in four poses seen from four sides. All of them together are one thing to draw, and the
+// graphics chip does the work of turning them to watch the ball and of their clapping, so a few thousand cost next to nothing.
+import * as THREE from 'three';
+import { mulberry32, dist } from './util.js';
+import { openGround, openMap } from './course.js';
+
+export const GALLERY = { grow: 'Follows Your Play', small: 'Small', big: 'Big', off: 'Off' };
+const MOST = 4200; // the biggest crowd, on a computer
+const SMALL = 220;
+const FEW = 45; // whoever turns up for a beginner
+const ACROSS = 32;
+const DOWN = 16;
+const WIDE = 1.0936; // what one picture covers (yd)
+const TALL = 2.5;
+const FILE = new URL('../models/crowd.webp', import.meta.url).href;
+
+let pic = null;
+/** Their picture: fetched the first time there's a gallery. half: for phones, at half the size. */
+const fetchPic = (half) =>
+  (pic ??= (async () => {
+    const img = new Image();
+    img.src = FILE + (import.meta.url.match(/\?.*/)?.[0] || '');
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width / (half ? 2 : 1);
+    c.height = img.height / (half ? 2 : 1);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.premultiplyAlpha = true; // (so nothing dark creeps in round their edges)
+    t.anisotropy = 4;
+    return t;
+  })().catch((e) => {
+    pic = null;
+    throw e;
+  }));
+
+const PERSON = `
+  attribute vec4 aAt;  // where, and a number of their own
+  attribute vec4 aWho; // which picture, how tall, how far down the ground is at the tip of their shadow, brightness`;
+
+function peopleMaterial() {
+  return new THREE.ShaderMaterial({
+    fog: true,
+    alphaToCoverage: true,
+    uniforms: THREE.UniformsUtils.merge([
+      THREE.UniformsLib.fog,
+      { uPic: { value: null }, uBall: { value: new THREE.Vector3() }, uTime: { value: 0 }, uClap: { value: 0 }, uUp: { value: 0 }, uFrom: { value: new THREE.Vector4(0, 0, 0, 1e4) }, uLight: { value: new THREE.Vector3(1, 1, 1) } },
+    ]),
+    vertexShader: `${PERSON}
+      uniform vec3 uBall; uniform float uTime; uniform float uClap; uniform float uUp; uniform vec4 uFrom;
+      varying vec2 vUv; varying float vLit;
+      #include <fog_pars_vertex>
+      float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+      void main() {
+        float s = aAt.w;
+        vec3 cam = cameraPosition - aAt.xyz;
+        float far = length(cam.xz);
+        vec2 to = cam.xz / max(far, 1e-3);
+        // which way they face: towards the ball, more or less
+        vec2 b = uBall.xz - aAt.xz;
+        float face = atan(b.x, b.y) + (h1(s + 3.0) - 0.5) * 0.9;
+        float a = face - atan(to.x, to.y);
+        a = mod(a + 3.14159265, 6.2831853) - 3.14159265;
+        float turned = abs(a);
+        float view = turned < 0.42 ? 0.0 : turned < 1.2 ? 1.0 : turned < 2.15 ? 2.0 : 3.0;
+        // what they're doing: most of them the same thing, those nearest the shot the most
+        float near = 1.0 - smoothstep(uFrom.w * 0.5, uFrom.w, distance(aAt.xz, uFrom.xz));
+        float k = h1(s + 7.0);
+        float up = uUp * near;
+        float clap = uClap * near;
+        float pose = 0.0;
+        float hop = 0.0;
+        if (k < up) {
+          pose = 3.0;
+          hop = max(0.0, sin(uTime * (7.0 + 3.0 * h1(s)) + s * 50.0)) * 0.13 * up;
+        } else if (k < up + clap) pose = fract(uTime * (2.6 + 1.2 * h1(s + 1.0)) + h1(s + 2.0)) < 0.5 ? 1.0 : 2.0;
+        vec2 q = position.xy;
+        vec2 side = vec2(to.y, -to.x);
+        vec3 at = aAt.xyz;
+        float sway = sin(uTime * (0.5 + 0.5 * h1(s + 5.0)) + s * 60.0) * 0.025 * q.y;
+        at.xz += side * (q.x * ${WIDE.toFixed(4)} * (0.95 + 0.1 * h1(s + 9.0)) + sway) * aWho.y;
+        at.y += (q.y * ${TALL.toFixed(2)} - 0.03) * aWho.y + hop;
+        // (never one of them up against the lens)
+        float seen = step(4.5, far);
+        float flip = a < 0.0 ? -1.0 : 1.0;
+        vUv = vec2((aWho.x + 0.5 + q.x * flip * 0.98) / ${ACROSS}.0, 1.0 - (pose * 4.0 + view + 1.0 - q.y * 0.995) / ${DOWN}.0);
+        vLit = aWho.w;
+        vec4 mvPosition = viewMatrix * vec4(at, 1.0);
+        gl_Position = projectionMatrix * mvPosition * seen + vec4(0.0, 0.0, -2.0, 0.0) * (1.0 - seen);
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `
+      uniform sampler2D uPic; uniform vec3 uLight;
+      varying vec2 vUv; varying float vLit;
+      #include <common>
+      #include <fog_pars_fragment>
+      void main() {
+        vec4 t = texture2D(uPic, vUv);
+        float a = clamp((t.a - 0.45) / max(fwidth(t.a), 0.001) + 0.5, 0.0, 1.0);
+        if (a < 0.02) discard;
+        gl_FragColor = vec4(t.rgb / pow(max(t.a, 0.2), 2.2) * uLight * vLit, a);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+  });
+}
+
+/** Their shadows: a soft shape on the ground, lying away from the sun. */
+function shadeMaterial(sun) {
+  const l = Math.hypot(sun.x, sun.z);
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -6,
+    uniforms: { uAway: { value: new THREE.Vector3(-sun.x / l, -sun.z / l, l / sun.y) } },
+    vertexShader: `${PERSON}
+      uniform vec3 uAway; varying vec2 vQ; varying float vFade;
+      void main() {
+        vQ = vec2(position.x * 2.0, position.y);
+        float len = 1.95 * uAway.z * aWho.y;
+        float along = position.y * (len + 0.3) - 0.15;
+        vec3 at = aAt.xyz;
+        at.xz += uAway.xy * along + vec2(-uAway.y, uAway.x) * position.x * 0.62;
+        at.y += aWho.z * clamp(along / len, 0.0, 1.0) + 0.02;
+        float far = distance(cameraPosition.xz, aAt.xz);
+        vFade = 1.0 - smoothstep(130.0, 200.0, far);
+        gl_Position = far > 200.0 || far < 4.5 ? vec4(0.0, 0.0, -2.0, 0.0) : projectionMatrix * viewMatrix * vec4(at, 1.0);
+      }`,
+    fragmentShader: `
+      varying vec2 vQ; varying float vFade;
+      void main() {
+        float w = mix(0.55, 0.95, smoothstep(0.0, 0.5, vQ.y)) * (1.0 - 0.55 * smoothstep(0.78, 0.9, vQ.y));
+        float a = (1.0 - smoothstep(w * 0.55, w, abs(vQ.x))) * smoothstep(0.0, 0.05, vQ.y) * (1.0 - smoothstep(0.9, 1.0, vQ.y));
+        gl_FragColor = vec4(0.02, 0.03, 0.05, a * 0.42 * vFade);
+      }`,
+  });
+}
+
+/** The ropes and their stakes. Let down on the ground where the ball's going to be played through. */
+function ropeMaterial() {
+  return new THREE.ShaderMaterial({
+    fog: true,
+    alphaToCoverage: true,
+    side: THREE.DoubleSide,
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uFar: { value: 45 }, uGate: { value: new THREE.Vector4(0, 0, 0, 1) }, uLight: { value: new THREE.Vector3(1, 1, 1) } }]),
+    vertexShader: `
+      attribute vec4 aUp; // how high off the ground, which edge of it this is, half its thickness, stake or rope
+      uniform vec4 uGate; uniform float uFar; varying float vA; varying float vStake;
+      #include <fog_pars_vertex>
+      void main() {
+        vec3 at = position;
+        vec2 d = at.xz - uGate.xy;
+        float s = dot(d, uGate.zw);
+        float open = (1.0 - smoothstep(5.0, 8.0, abs(d.x * uGate.w - d.y * uGate.z) - max(s, 0.0) * 0.05)) * step(-14.0, s) * step(s, uFar);
+        at.y += aUp.x * (1.0 - open) + 0.02;
+        // (never thinner than the screen can show: fainter instead)
+        float far = distance(cameraPosition, at);
+        float thick = max(aUp.z, far * 0.0007);
+        vA = aUp.z / thick;
+        vStake = aUp.w;
+        if (aUp.w < 0.5) at.y += aUp.y * thick;
+        else {
+          vec2 to = normalize(cameraPosition.xz - at.xz);
+          at.xz += vec2(to.y, -to.x) * aUp.y * thick;
+        }
+        vec4 mvPosition = viewMatrix * vec4(at, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `
+      uniform vec3 uLight; varying float vA; varying float vStake;
+      #include <common>
+      #include <fog_pars_fragment>
+      void main() {
+        gl_FragColor = vec4(mix(vec3(0.78, 0.76, 0.66), vec3(0.012, 0.05, 0.028), vStake) * uLight, vA);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+  });
+}
+
+/**
+ * Where they can stand on this hole, the best places first: { x, z, y, seed, who, tall }, and the ropes in front of them.
+ * H: the ground's height.
+ */
+export function lineUp(hole, H, most) {
+  const rnd = mulberry32(hole.seed * 31 + 9);
+  const out = [];
+  const ropes = [];
+  // the trunks (and cactuses) to stand clear of
+  const cells = new Map();
+  for (const t of hole.trees || []) {
+    const k = Math.floor(t.x / 4) + ',' + Math.floor(t.y / 4);
+    cells.has(k) ? cells.get(k).push(t) : cells.set(k, [t]);
+  }
+  const clear = (x, y) => {
+    const a = Math.floor(x / 4);
+    const b = Math.floor(y / 4);
+    for (let i = a - 1; i <= a + 1; i++) for (let j = b - 1; j <= b + 1; j++) for (const t of cells.get(i + ',' + j) || []) if (dist(t.x, t.y, x, y) < (t.bush || t.as === 'gorse' ? 1.6 : 0.95)) return false;
+    return true;
+  };
+  const dry = (x, y) => !hole.world || (hole.coastDist(x, y) > 5 && hole.world(x, y).cliff < 0.05);
+  const steep = (x, y) => Math.hypot(H(x + 1, y) - H(x - 1, y), H(x, y + 1) - H(x, y - 1)) / 2;
+  const open = {};
+  const fits = (x, y, r) => (open[r] ??= openMap(hole, r))(x, y) && dry(x, y);
+  const { w, h } = hole.bounds;
+  const inside = (x, y) => x > -14 && y > -14 && x < w + 14 && y < h + 14;
+
+  /**
+   * People in rows behind a rope: line = [[x, y, outward x, outward y]], step by step along it. rows: how deep; draw: how good a
+   * place it is (0 the best), apart: how close together.
+   */
+  const fill = (line, rows, draw, apart) => {
+    for (let i = 0; i < line.length; i++) {
+      const p = line[i];
+      if (!p) continue;
+      for (let r = 0; r < rows; r++) {
+        if (rnd() > apart) continue;
+        const o = 1.1 + r * 0.95 + rnd() * 0.45;
+        const j = (rnd() - 0.5) * 0.7;
+        const x = p[0] + p[2] * o - p[3] * j;
+        const y = p[1] + p[3] * o + p[2] * j;
+        if (!inside(x, y) || !clear(x, y) || !fits(x, y, 0.6) || steep(x, y) > 0.62) continue;
+        out.push({ x, z: y, rank: draw + r * 0.8 + rnd() * 3.2 });
+      }
+    }
+    // the rope: straight runs from stake to stake
+    let run = [];
+    const close = () => run.length > 5 && ropes.push(run);
+    for (const p of line) {
+      if (p) run.push(p);
+      else {
+        close();
+        run = [];
+      }
+    }
+    close();
+  };
+  /** Smooth out a line of offsets, never closer in than it has to be. */
+  const ease = (d, k, round) => {
+    const n = d.length;
+    const at = (i) => (round ? d[(i + n) % n] : d[Math.min(n - 1, Math.max(0, i))]);
+    const wide = d.map((_, i) => {
+      let m = 0;
+      for (let j = -k; j <= k; j++) m = Math.max(m, at(i + j));
+      return m;
+    });
+    const w2 = (i) => (round ? wide[(i + n) % n] : wide[Math.min(n - 1, Math.max(0, i))]);
+    return d.map((_, i) => {
+      let s = 0;
+      for (let j = -k; j <= k; j++) s += w2(i + j);
+      return s / (2 * k + 1);
+    });
+  };
+  /** From a place, outwards until there's room behind the rope. */
+  const reach = (x, y, dx, dy, from, to, room) => {
+    for (let o = from; o < to; o += 1) if (fits(x + dx * o, y + dy * o, room)) return o;
+    return to;
+  };
+
+  // round the green, but for the way in
+  const g = hole.greenCenter || hole.pin;
+  const cl = hole.centerline;
+  const back = cl[Math.max(0, cl.length - 2)];
+  const inTo = Math.atan2(back[1] - g.y, back[0] - g.x);
+  const N = 110;
+  const ring = [];
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2;
+    ring.push(reach(g.x, g.y, Math.cos(a), Math.sin(a), 8, 44, 5));
+  }
+  const eased = ease(ring, 3, true);
+  const line = [];
+  for (let k = 0; k < N; k++) {
+    // (from one side of the way in, round the back to the other; about a step apart)
+    const u = k / N;
+    const a = inTo + 0.62 + u * (Math.PI * 2 - 1.24);
+    const at = (((a / (Math.PI * 2)) % 1) + 1) % 1;
+    const o = eased[Math.round(at * N) % N];
+    const steps = Math.max(1, Math.round((o * (Math.PI * 2 - 1.24)) / N / 0.72));
+    for (let q = 0; q < steps; q++) {
+      const b = a + ((q / steps) * (Math.PI * 2 - 1.24)) / N;
+      const x = g.x + Math.cos(b) * o;
+      const y = g.y + Math.sin(b) * o;
+      line.push(o < 43 && inside(x, y) && dry(x, y) ? [x, y, Math.cos(b), Math.sin(b)] : null);
+    }
+  }
+  fill(line, 9, 0, 0.94);
+
+  // round the tee: down both sides of it, a little way out in front, and behind
+  const { tee } = hole;
+  const next = cl[1] || [g.x, g.y];
+  const l0 = dist(tee.x, tee.y, next[0], next[1]);
+  const fx = (next[0] - tee.x) / l0;
+  const fy = (next[1] - tee.y) / l0;
+  for (const s of [-1, 1]) {
+    const ln = [];
+    for (let k = -11; k < 24; k += 0.72) {
+      const o = 11 + Math.max(0, k - 6) * 0.16;
+      const x = tee.x + fx * k - fy * s * o;
+      const y = tee.y + fy * k + fx * s * o;
+      ln.push(inside(x, y) && dry(x, y) ? [x, y, -fy * s, fx * s] : null);
+    }
+    fill(ln, 5, 0.6, 0.9);
+  }
+  const bk = [];
+  for (let o = -10.5; o < 10.5; o += 0.72) {
+    const x = tee.x - fx * 12.5 - fy * o;
+    const y = tee.y - fy * 12.5 + fx * o;
+    bk.push(inside(x, y) && dry(x, y) ? [x, y, -fx, -fy] : null);
+  }
+  fill(bk, 4, 1.2, 0.9);
+
+  // down both sides of the hole
+  const close = ropes.length; // (the ropes so far: by the green and the tee)
+  let total = 0;
+  const legs = cl.slice(1).map((p, i) => {
+    const a = cl[i];
+    const l = dist(a[0], a[1], p[0], p[1]);
+    total += l;
+    return { a, l, dx: (p[0] - a[0]) / l, dy: (p[1] - a[1]) / l, s: total - l };
+  });
+  const STEP = 2.5;
+  const from = hole.par === 3 ? 34 : 60;
+  for (const s of [-1, 1]) {
+    const pts = [];
+    const offs = [];
+    let nx = null;
+    let ny = 0;
+    for (let d = from; d < total - 6; d += STEP) {
+      const e = legs.find((q) => d <= q.s + q.l) || legs[legs.length - 1];
+      // (turning the corners of the hole gently)
+      nx = nx == null ? -e.dy * s : nx * 0.85 - e.dy * s * 0.15;
+      ny = ny * 0.85 + e.dx * s * (nx == null || !pts.length ? 1 : 0.15);
+      const l = Math.hypot(nx, ny) || 1;
+      const x = e.a[0] + e.dx * (d - e.s);
+      const y = e.a[1] + e.dy * (d - e.s);
+      pts.push([x, y, nx / l, ny / l, d]);
+      offs.push(reach(x, y, nx / l, ny / l, 10, 58, 7));
+    }
+    if (pts.length < 6) continue;
+    const off = ease(offs, 4, false);
+    const ln = [];
+    for (let i = 0; i < pts.length - 1; i++)
+      for (let q = 0; q < 3; q++) {
+        const t = q / 3;
+        const [x, y, ax, ay] = [0, 1, 2, 3].map((c) => pts[i][c] + (pts[i + 1][c] - pts[i][c]) * t);
+        const o = off[i] + (off[i + 1] - off[i]) * t;
+        const px = x + ax * o;
+        const py = y + ay * o;
+        const near = dist(px, py, g.x, g.y);
+        const last = line.length && near < 30; // (that's the green's own rope)
+        ln.push(o < 57 && !last && inside(px, py) && dry(px, py) ? [px, py, ax, ay] : null);
+      }
+    // thickest where the drives come down and on up to the green
+    const parts = [
+      [0, 0.45, 2, 5.5],
+      [0.45, 0.8, 4, 3],
+      [0.8, 1.01, 5, 1.8],
+    ];
+    for (const [a, b, rows, draw] of parts) fill(ln.map((p, i) => (i / ln.length >= a && i / ln.length < b ? p : null)), rows, draw, 0.88);
+  }
+
+  out.sort((a, b) => a.rank - b.rank);
+  out.length = Math.min(out.length, most);
+  out.forEach((p, i) => {
+    p.y = H(p.x, p.z);
+    p.seed = rnd();
+    p.who = (i * 13 + Math.floor(rnd() * 5)) % ACROSS;
+    p.tall = 0.94 + rnd() * 0.11;
+    p.lit = 0.88 + rnd() * 0.2;
+  });
+  return { people: out, ropes, close };
+}
+
+export class Gallery {
+  constructor(scene, sun) {
+    this.sun = sun;
+    this.group = new THREE.Group();
+    this.group.visible = false;
+    scene.add(this.group);
+    this.size = 'grow';
+    this.buzz = 0.1; // how much of a stir you're making, 0 to 1 (see main.js)
+    this.cap = 1; // the share of the biggest crowd this machine gets
+    this.up = this.clap = this.upTo = this.clapTo = 0;
+    this.seed = null;
+  }
+
+  /** How many there'd be, with everyone who could be here. */
+  want(all) {
+    const most = Math.min(all, MOST * this.cap);
+    if (this.size === 'off') return 0;
+    if (this.size === 'small') return Math.min(SMALL, most);
+    if (this.size === 'big') return Math.round(most);
+    const b = Math.min(1, Math.max(0, this.buzz));
+    return Math.round(FEW + (most - FEW) * (0.12 * b + 0.88 * b * b));
+  }
+  /** How loud a crowd it is, 0 to 1. */
+  get loud() {
+    return this.on ? Math.min(1, Math.pow(this.count / 2600, 0.42)) : 0;
+  }
+  get on() {
+    return this.count > 0;
+  }
+
+  /** A hole's laid out (or the gallery's been turned on). H: its ground. */
+  async setHole(hole, H, light) {
+    this.hole = hole;
+    this.H = H;
+    this.group.visible = false;
+    this.people = null;
+    this.count = 0;
+    this.calm();
+    if (!hole || hole.range || this.size === 'off') return;
+    this.light = light || this.light;
+    let tex;
+    try {
+      tex = await fetchPic(this.cap < 0.3);
+    } catch {
+      return void console.warn('The gallery could not be loaded.');
+    }
+    // (not in the same breath as the hole itself)
+    await new Promise((ok) => setTimeout(ok, 60));
+    if (this.hole !== hole || this.size === 'off') return;
+    if (!this.mesh) this.make(tex);
+    const { people, ropes, close } = lineUp(hole, H, Math.round(MOST * this.cap));
+    this.people = people;
+    this.ropes(ropes, close);
+    this.setLight(this.light);
+    this.placeAll();
+    this.resize();
+    this.onReady?.();
+  }
+
+  make(tex) {
+    const quad = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+    const n = Math.round(MOST * this.cap);
+    this.at = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
+    this.who = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
+    const geo = () => {
+      const g = new THREE.InstancedBufferGeometry();
+      g.index = quad.index;
+      g.setAttribute('position', quad.attributes.position);
+      g.setAttribute('aAt', this.at);
+      g.setAttribute('aWho', this.who);
+      g.instanceCount = 0;
+      return g;
+    };
+    this.mesh = new THREE.Mesh(geo(), peopleMaterial());
+    this.mesh.material.uniforms.uPic.value = tex;
+    this.shade = new THREE.Mesh(geo(), shadeMaterial(this.sun));
+    this.rope = new THREE.Mesh(new THREE.BufferGeometry(), ropeMaterial());
+    for (const m of [this.mesh, this.shade, this.rope]) {
+      m.frustumCulled = false;
+      m.renderOrder = -1; // (before the ground: see the trees)
+      this.group.add(m);
+    }
+    this.shade.renderOrder = 1;
+  }
+
+  ropes(lines, close) {
+    this.near = Infinity;
+    const p = [];
+    const up = [];
+    const idx = [];
+    const { H } = this;
+    const quad = (a, b, w, stake) => {
+      const i = p.length / 3;
+      for (const [q, hi] of [a, b]) for (const e of [-1, 1]) {
+        p.push(q[0], H(q[0], q[1]), q[1]);
+        up.push(hi, e, w, stake);
+      }
+      idx.push(i, i + 1, i + 2, i + 2, i + 1, i + 3);
+    };
+    for (const l of lines) {
+      if (l === lines[close]) this.near = idx.length;
+      const EVERY = 9;
+      for (let i = 0; i < l.length; i += EVERY) {
+        quad([l[i], 0], [l[i], 0.98], 0.028, 1);
+        const j = Math.min(l.length - 1, i + EVERY);
+        // (it sags a little between them)
+        for (let k = i; k < j; k += 3) {
+          const e = Math.min(j, k + 3);
+          const sag = (q) => 0.93 - 0.14 * Math.sin((Math.PI * (q - i)) / (j - i));
+          quad([l[k], sag(k)], [l[e], sag(e)], 0.018, 0);
+        }
+      }
+    }
+    const g = this.rope.geometry;
+    g.dispose();
+    const n = (this.rope.geometry = new THREE.BufferGeometry());
+    n.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    n.setAttribute('aUp', new THREE.Float32BufferAttribute(up, 4));
+    n.setIndex(idx);
+  }
+
+  /** The light of the time of day, next to midday's (what the pictures were taken in). */
+  setLight(l) {
+    this.light = l;
+    if (!this.mesh || !l) return;
+    this.mesh.material.uniforms.uLight.value.copy(l);
+    this.rope.material.uniforms.uLight.value.copy(l);
+  }
+
+  placeAll() {
+    const { at, who, people } = this;
+    people.forEach((p, i) => this.place(p, i, p.x, p.y, p.z));
+    at.needsUpdate = who.needsUpdate = true;
+    this.moved = [];
+  }
+  place(p, i, x, y, z) {
+    this.at.setXYZW(i, x, y, z, p.seed);
+    const l = Math.hypot(this.sun.x, this.sun.z);
+    const L = (1.95 * l) / this.sun.y;
+    this.who.setXYZW(i, p.who, p.tall, this.H(x - (this.sun.x / l) * L, z - (this.sun.z / l) * L) - y, p.lit);
+  }
+
+  /** As many as there should be now. */
+  resize() {
+    if (!this.people) return;
+    this.count = this.want(this.people.length);
+    this.mesh.geometry.instanceCount = this.shade.geometry.instanceCount = this.count;
+    this.group.visible = this.count > 0;
+    this.rope.visible = this.count > 120;
+    // (no rope down the fairways till there are people enough to line them)
+    this.rope.geometry.setDrawRange(0, this.count > 1300 ? Infinity : this.near);
+  }
+
+  /** They stand back to let you play: from (x, z), towards (fx, fz). The rope's let down there too. */
+  part(x, z, fx, fz, far = 60) {
+    if (!this.people) return;
+    this.gate = [x, z, fx, fz];
+    for (const i of this.moved) {
+      const p = this.people[i];
+      this.place(p, i, p.x, p.y, p.z);
+    }
+    this.moved = [];
+    this.people.forEach((p, i) => {
+      const dx = p.x - x;
+      const dz = p.z - z;
+      const s = dx * fx + dz * fz;
+      if (s < -16 || s > far) return;
+      const o = dx * -fz + dz * fx;
+      const w = 4.2 + Math.max(0, s) * 0.075;
+      if (Math.abs(o) > w) return;
+      // (those in the way stand in with the ones at the sides)
+      const to = (o < 0 ? -1 : 1) * (w + (w - Math.abs(o)) * 0.55 + p.seed * 1.2);
+      const nx = x + fx * s - fz * to;
+      const nz = z + fz * s + fx * to;
+      this.place(p, i, nx, openGround(this.hole, nx, nz, 0.4) ? this.H(nx, nz) : -60, nz);
+      this.moved.push(i);
+    });
+    this.at.needsUpdate = this.who.needsUpdate = true;
+    this.rope.material.uniforms.uGate.value.set(x, z, fx, fz);
+    this.rope.material.uniforms.uFar.value = Math.min(45, far);
+  }
+
+  /** What they make of it: { clap, up: how many of them (0 to 1), at: where, reach: how far off they can tell, time: how long (s) }. */
+  react({ clap = 0, up = 0, at = null, reach = 1e4, time = 3 }) {
+    if (!this.on) return;
+    this.clapTo = clap;
+    this.upTo = up;
+    this.left = time;
+    const u = this.mesh.material.uniforms.uFrom.value;
+    if (at) u.set(at.x, 0, at.y, reach);
+    else u.w = 1e4;
+  }
+  calm() {
+    this.up = this.clap = this.upTo = this.clapTo = this.left = 0;
+  }
+
+  /** ball: where they're looking; still: (part of a picture being drawn over several frames: nobody moves). */
+  update(dt, ball, still) {
+    if (!this.on) return;
+    if (this.left > 0 && (this.left -= dt) <= 0) this.upTo = this.clapTo = 0;
+    const k = (to, now) => now + (to - now) * Math.min(1, dt * (to > now ? 6 : 1.6));
+    this.up = k(this.upTo, this.up);
+    this.clap = k(this.clapTo, this.clap);
+    if (still) return;
+    const u = this.mesh.material.uniforms;
+    u.uTime.value = (u.uTime.value + Math.min(dt, 0.1)) % 1000;
+    u.uUp.value = this.up;
+    u.uClap.value = this.clap;
+    u.uBall.value.lerp(ball, Math.min(1, dt * 5));
+  }
+}

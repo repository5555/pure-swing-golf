@@ -4,6 +4,7 @@
 // physics treats the ground as flat; the ball, golfer, trees and flag are drawn on this surface.
 // Units are yards; (x, y) are map coordinates, the result is height.
 import { distToPolyline, distToSegment } from './util.js';
+import { desertHills } from './lands.js';
 
 export const MARGIN = 40; // matches the painted ground's margin round the hole
 export const WATER_LEVEL = -0.75;
@@ -74,6 +75,7 @@ function natural(hole, x, y, s, riverDist = Infinity, known = null) {
   // (and can rise gently away from the tee, as a range does, so the landing areas face you)
   const broad = ((fbm(x / 140, y / 140, s + 41, 2) - 0.5) * 28 + (fbm(x / 70, y / 70, s + 57, 2) - 0.5) * 7) * (rel.broad ?? 1) + (rel.rise || 0) * (hole.tee.y - y);
   const out = outside(hole, x, y);
+  if (hole.land === 'desert') return { roll: roll * 0.9, hills: desertHills(x, y, out, s) * (riverDist < Infinity ? smooth(10, 45, riverDist) : 1), broad: broad * 0.62, wild: 1, cliff: 0 };
   // nearby wooded hills, then higher ridges far off in the haze
   const hills =
     smooth(0, 90, out) * (8 + 34 * fbm(x / 110, y / 110, s + 13)) +

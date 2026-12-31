@@ -53,7 +53,7 @@ export const PLAYERS = [
 }));
 
 /** How a round of nine comes out on average, over par: some have a good day, some a bad one. */
-const USUAL = { beginner: 7, easy: 5, medium: 2.5, hard: 1.3, expert: 0.4 };
+export const USUAL = { beginner: 7, easy: 5, medium: 2.5, hard: 1.3, expert: 0.4 };
 
 /** Everybody's card, and how far ahead of you (or behind) each one is out on the course. */
 export function draw(seed, level, holes) {

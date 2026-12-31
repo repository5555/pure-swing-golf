@@ -55,10 +55,11 @@ export const LIES = {
   firstcut: { carry: 0.96, spin: 0.85, launch: 0.5, scatter: 0.6, comp: 0.99 },
   rough: { carry: 0.94, spin: 0.66, launch: 1, scatter: 1.4, comp: 0.98, flyer: 0.25 },
   deep: { carry: 0.84, spin: 0.42, launch: 2.5, scatter: 2.6, grab: 3, comp: 0.975, flyer: 0.08 },
+  waste: { carry: 0.93, spin: 0.72, launch: 0.5, scatter: 1.5, comp: 0.98 },
   bunker: { carry: 0.62, spin: 0.7, launch: 0, scatter: 1.2 },
 };
 const SAND_SHOT = { carry: 0.86, spin: 0.85, launch: 0, scatter: 0.6 }; // sand wedge out of a bunker
-const WOOD_PENALTY = { fairway: 0.94, fringe: 0.92, green: 0.92, firstcut: 0.9, rough: 0.85, deep: 0.7, bunker: 0.75 };
+const WOOD_PENALTY = { fairway: 0.94, fringe: 0.92, green: 0.92, firstcut: 0.9, rough: 0.85, deep: 0.7, bunker: 0.75, waste: 0.82 };
 
 export function lieEffect(club, lie) {
   const e = lie === 'bunker' && club.sand ? SAND_SHOT : LIES[lie] || LIES.fairway;
@@ -303,7 +304,7 @@ export function puttRoll(hole, ball, heading, v) {
  * (On a ledge or a tuft it would stop where nobody could play it.)
  */
 export function tumbleOf(hole) {
-  if (!hole.coastDist) return null;
+  if (!hole.coastDist || hole.land) return null; // (a links has a beach, not cliffs)
   const T = buildTerrain(hole);
   return (x, y) => {
     const d = hole.coastDist(x, y);
@@ -353,6 +354,7 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft
     heading,
     wind: { vx: wind.vx, vy: wind.vy },
     surface: (x, y) => surfaceAt(hole, x, y),
+    firm: hole.land === 'links',
     pin: hole.pin,
     pinIn,
     slope: hole.slope,

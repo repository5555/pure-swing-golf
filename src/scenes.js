@@ -73,7 +73,7 @@ export function cast(acts, rnd = Math.random, all = false) {
   return { act, view, views: [view, ...views.filter((v) => v !== view)] };
 }
 
-const POOR = new Set(['bunker', 'deep', 'rough']);
+const POOR = new Set(['bunker', 'deep', 'rough', 'waste']);
 
 /**
  * As the ball leaves: { act, view, views, watch } for a full shot, watch: does the camera stay with him for it?

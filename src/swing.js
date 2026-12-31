@@ -389,61 +389,139 @@ function through(ctx, pts, from = 0) {
 }
 
 export const ROUTE = { 1: '92,190,255', '-1': '214,150,255' }; // a draw's colour, and a fade's
+/** How the routes are drawn (the player's choice, see skillspanel.js). */
+export const LOOKS = { ribbon: 'Ribbon', gates: 'Gates', simple: 'Simple' };
+export const LOOK = { now: 'ribbon' };
 /**
- * The routes for a draw and a fade: a gate on the way down, through the ball, and out through the zone across from it.
+ * The routes for a draw and a fade. Both leave the dots at the top of the swing, swing out through a gate on the way down, come
+ * together again at the ball and go on out through the zone across from the gate.
  * came: the side it came down through (null: not there yet); out: the side it went out through, if it kept to the route.
  */
 export function drawRoutes(ctx, g, { came = null, out = 0, r1, L = g.lmax, only = 0 }) {
   const [z0, z1] = TUNING.fan;
   const r0 = g.br + 5;
   r1 = Math.max(r0 + 14, r1);
+  L = Math.max(L, g.lmax * 0.15);
   const dG = gateAt(g.lmax, L);
-  const tall = clamp(g.lmax * 0.045, 8, 14);
   const tan = (a) => Math.tan((a * Math.PI) / 180);
+  const kind = LOOK.now;
+  // how far out from the dots a line is, d below the ball: none at the top, a degrees' worth at the gate, then in through the
+  // ball at the angle it leaves by (z), all one smooth curve
+  const wide = (a, z, d) => {
+    const oG = tan(a) * dG;
+    const h = (t, p0, m0, p1, m1) => (2 * t ** 3 - 3 * t * t + 1) * p0 + (t ** 3 - 2 * t * t + t) * m0 + (3 * t * t - 2 * t ** 3) * p1 + (t ** 3 - t * t) * m1;
+    const mG = oG * 0.08;
+    if (d <= dG) return h(d / dG, 0, tan(z) * dG, oG, mG);
+    return h((d - dG) / Math.max(1, L - dG), oG, (mG * (L - dG)) / dG, 0, 0);
+  };
+  const edge = (sd, a, z, from, to) => {
+    const pts = [];
+    for (let i = 0; i <= 22; i++) {
+      const d = from + ((to - from) * i) / 22;
+      pts.push([g.arcX(g.ballY + d) - sd * wide(a, z, d), g.ballY + d]);
+    }
+    return pts;
+  };
+  const trace = (pts, go = true) => pts.forEach(([x, y], i) => ctx[i || !go ? 'lineTo' : 'moveTo'](x, y));
   ctx.save();
   ctx.shadowBlur = 0;
-  ctx.lineJoin = 'round';
+  ctx.lineJoin = ctx.lineCap = 'round';
   for (const sd of [-1, 1]) {
     if (only && only !== sd) continue;
     const [g0, g1] = gateOf(sd);
+    const far = Math.min(g1, 25);
     const col = ROUTE[sd];
-    const dim = came != null && came !== sd ? 0.35 : 1; // (once you've come down through one, it's that one's zone you're after)
-    const paint = (lit) => {
-      ctx.fillStyle = lit ? 'rgba(95,224,138,0.75)' : `rgba(${col},${0.36 * dim})`;
-      ctx.strokeStyle = lit ? 'rgba(200,255,216,0.95)' : `rgba(${col},${0.95 * dim})`;
-      ctx.lineWidth = 1.4;
-      ctx.fill();
+    const on = came === sd;
+    // (once you've come down through one, the other's out of it)
+    const dim = came != null && !on ? 0.14 : 1;
+    const hue = on ? '95,224,138' : col;
+    const mid = (g0 + far) / 2;
+    const zm = (z0 + z1) / 2;
+    const arc = (r) => ctx.arc(g.ballX, g.ballY, r, ((sd * z0 - 90) * Math.PI) / 180, ((sd * z1 - 90) * Math.PI) / 180, sd < 0);
+    const zoneShape = () => {
+      ctx.beginPath();
+      arc(r1);
+      ctx.arc(g.ballX, g.ballY, r0, ((sd * z1 - 90) * Math.PI) / 180, ((sd * z0 - 90) * Math.PI) / 180, sd > 0);
+      ctx.closePath();
+    };
+    const bar = (width, alpha, c = hue) => {
+      // the gate: a line across the way down, following the swing round
+      const inn = g.arcX(g.ballY + dG) - sd * wide(g0, zm, dG);
+      const outer = g.arcX(g.ballY + dG) - sd * wide(far, zm, dG);
+      ctx.strokeStyle = `rgba(${c},${alpha * dim})`;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(inn, g.ballY + dG);
+      ctx.lineTo(outer, g.ballY + dG);
       ctx.stroke();
     };
-    const at = (a, d) => [g.arcX(g.ballY + d) - sd * tan(a) * d, g.ballY + d];
-    // the way between them
-    const mid = (g0 + Math.min(g1, 24)) / 2;
-    const zm = ((z0 + z1) / 2) * sd;
-    ctx.strokeStyle = `rgba(${col},${0.8 * dim})`;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([2, 5]);
+    if (kind === 'ribbon') {
+      // one band from the top of the swing to the ball and out: narrow, wide at the gate, narrow, wide at the zone
+      const shade = ctx.createLinearGradient(0, g.ballY, 0, g.ballY + L);
+      const k = dG / L;
+      shade.addColorStop(0, `rgba(${hue},${0.12 * dim})`);
+      shade.addColorStop(k * 0.8, `rgba(${hue},${(on ? 0.5 : 0.34) * dim})`);
+      shade.addColorStop(Math.min(1, k * 1.3), `rgba(${hue},${(on ? 0.4 : 0.26) * dim})`);
+      shade.addColorStop(1, `rgba(${hue},${(on ? 0.34 : 0.2) * dim})`);
+      ctx.fillStyle = shade;
+      ctx.beginPath();
+      trace(edge(sd, g0, z0, 0, L));
+      trace(edge(sd, far, z1, L, 0), false);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(${hue},${(on ? 0.85 : 0.6) * dim})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      trace(edge(sd, far, z1, L, 0));
+      ctx.stroke();
+      bar(3, on ? 1 : 0.9);
+      const hit = out === sd;
+      const lit = ctx.createRadialGradient(g.ballX, g.ballY, r0, g.ballX, g.ballY, r1);
+      const c = hit ? '95,224,138' : col;
+      const wants = on && !hit ? 1.5 : 1;
+      lit.addColorStop(0, `rgba(${c},${0.1 * dim})`);
+      lit.addColorStop(1, `rgba(${c},${(hit ? 0.75 : 0.42 * wants) * dim})`);
+      ctx.fillStyle = lit;
+      zoneShape();
+      ctx.fill();
+      ctx.strokeStyle = `rgba(${c},${0.95 * dim})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      arc(r1);
+      ctx.stroke();
+      continue;
+    }
+    // the way through it all: dots that leave the middle line at the top and come back to it at the ball
+    if (kind === 'gates') {
+      ctx.strokeStyle = `rgba(${hue},${0.85 * dim})`;
+      ctx.lineWidth = 3.4;
+      ctx.setLineDash([0.1, 8]);
+      ctx.beginPath();
+      trace(edge(sd, mid, zm, L, r0));
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(g.ballX + sd * Math.sin((zm * Math.PI) / 180) * r0, g.ballY - Math.cos((zm * Math.PI) / 180) * r0);
+      ctx.lineTo(g.ballX + sd * Math.sin((zm * Math.PI) / 180) * r1, g.ballY - Math.cos((zm * Math.PI) / 180) * r1);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      bar(11, on ? 0.6 : 0.32);
+      bar(1.6, 1);
+      ctx.fillStyle = `rgba(${out === sd ? '95,224,138' : col},${(out === sd ? 0.7 : 0.32) * dim})`;
+      ctx.strokeStyle = `rgba(${out === sd ? '95,224,138' : col},${0.95 * dim})`;
+      ctx.lineWidth = 1.6;
+      zoneShape();
+      ctx.fill();
+      ctx.beginPath();
+      arc(r1);
+      ctx.stroke();
+      continue;
+    }
+    // simple: two marks to swing across, and no more
+    bar(4, on ? 1 : 0.8);
+    ctx.strokeStyle = `rgba(${out === sd ? '95,224,138' : col},${0.85 * dim})`;
+    ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.moveTo(...at(mid * 0.75, Math.min(L, dG * 1.75)));
-    ctx.quadraticCurveTo(...at(mid, dG * 1.3), ...at(mid, dG));
-    ctx.lineTo(g.ballX, g.ballY);
-    ctx.lineTo(g.ballX + tan(zm) * r1, g.ballY - r1);
+    arc(r1 - 4);
     ctx.stroke();
-    ctx.setLineDash([]);
-    // the gate
-    ctx.beginPath();
-    ctx.moveTo(...at(g0, dG - tall));
-    ctx.lineTo(...at(g1, dG - tall));
-    ctx.lineTo(...at(g1, dG + tall));
-    ctx.lineTo(...at(g0, dG + tall));
-    ctx.closePath();
-    paint(came === sd);
-    // the zone
-    const a = [z0, z1].map((d) => ((sd * d - 90) * Math.PI) / 180);
-    ctx.beginPath();
-    ctx.arc(g.ballX, g.ballY, r1, a[0], a[1], sd < 0);
-    ctx.arc(g.ballX, g.ballY, r0, a[1], a[0], sd > 0);
-    ctx.closePath();
-    paint(out === sd);
   }
   ctx.restore();
 }
@@ -772,7 +850,7 @@ export class SwingPad {
     // solid edges and a dashed centre line)
     const arc = (dx) => {
       ctx.beginPath();
-      for (let y = 6; y <= h - 6; y += 4) (y === 6 ? ctx.moveTo : ctx.lineTo).call(ctx, g.arcX(y) + dx, y);
+      for (let y = 6; y <= h + 24; y += 4) (y === 6 ? ctx.moveTo : ctx.lineTo).call(ctx, g.arcX(y) + dx, y); // (on past the bottom, so it ends flat along it)
     };
     ctx.strokeStyle = 'rgba(0,0,0,0.22)';
     ctx.lineWidth = 2 * g.br + 6;
@@ -798,7 +876,7 @@ export class SwingPad {
       ctx.strokeStyle = heat;
       ctx.lineWidth = 2 * g.br;
       ctx.beginPath();
-      for (let y = y0; y <= h - 6; y += 4) (y === y0 ? ctx.moveTo : ctx.lineTo).call(ctx, g.arcX(y), y);
+      for (let y = y0; y <= h + 24; y += 4) (y === y0 ? ctx.moveTo : ctx.lineTo).call(ctx, g.arcX(y), y);
       ctx.stroke();
       ctx.restore();
     }

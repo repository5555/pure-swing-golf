@@ -293,6 +293,23 @@ export function drawLie(back, front, lie, { cx, cy, r }) {
       if (lie !== 'green') field(ctx, lie === 'fringe' ? 34 : 26, bottom + 3, 2, lie === 'fringe' ? 6 : 4, r * 1.2, greens, 1.6);
       break;
     }
+    case 'waste': {
+      ground(B.ctx, bottom - 6, '#c0966c', '#9a6f4c');
+      shadow(B.ctx, bottom - 1);
+      const ctx = F.ctx;
+      ctx.fillStyle = '#c0966c';
+      ctx.beginPath();
+      ctx.ellipse(cx, bottom + 3, r * 1.25, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(cx - r * 1.25, bottom + 3, r * 2.5, F.h);
+      for (let i = 0; i < 16; i++) {
+        ctx.fillStyle = ['#8d6a4e', '#a98463', '#d8c3a4'][i % 3];
+        ctx.beginPath();
+        ctx.ellipse(cx + (rnd() * 2 - 1) * r * 1.15, bottom + 4 + rnd() * 8, 1 + rnd() * 2.4, 0.8 + rnd() * 1.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
     case 'firstcut':
     case 'rough':
     case 'deep': {

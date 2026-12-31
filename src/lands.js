@@ -1,0 +1,268 @@
+// The other kinds of country: a desert (Ember Mesa) and a seaside links (Gannet Links), three holes of each. The holes themselves,
+// how the land lies, its colours, and what grows there. (What the plants look like is in flora.js. Every hole here is made up.)
+import { mulberry32, distToPolyline, dist } from './util.js';
+import { fbm } from './terrain.js';
+
+const smooth = (a, b, x) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+export const LANDS = {
+  desert: {
+    // grass only where it's watered: this many yards of rough round the short grass, then open desert ('waste')
+    rim: { fairway: 7, green: 8, tee: 4 },
+    wind: 9,
+    paint: { forestFloor: '#bd9068', rough: '#6f9546', deep: '#628a3f', firstCut: '#6d9f49', fairway: '#76ae50', tee: '#7cb353', bank: '#8f7a52' },
+    waste: ['#c39a70', '#b5835a', '#cfae84', '#a8764f'],
+    fog: [260, 1500],
+    rock: [1.85, 0.98, 0.64], // the bare rock, next to the coast's grey
+    bare: '#bb8d63',
+    ridges: [
+      { r: 720, lo: 14, hi: 105, haze: 0.4, col: 0xa05a3c, mesa: 0.85 },
+      { r: 1050, lo: 60, hi: 210, haze: 0.64, col: 0x86586a, mesa: 0.6 },
+    ],
+  },
+  links: {
+    wind: 20,
+    calm: 5, // (never stiller than this)
+    firm: true, // the ground's hard and dry: the ball runs
+    paint: { forestFloor: '#8d8a4c', rough: '#9c9450', deep: '#a8954e', firstCut: '#86a04e', fairway: '#83aa52', tee: '#86ad54', fringe: '#7fa84c', green: '#8cbb59', bank: '#7b7a44' },
+    fog: [170, 1150],
+    ridges: [{ r: 1050, lo: 0, hi: 62, haze: 0.6, col: 0x5c6f52, mesa: 0 }],
+  },
+};
+
+const DESERT = [
+  {
+    name: 'First Light',
+    par: 4,
+    seed: 211,
+    line: [[0, 0], [4, -130], [16, -250], [52, -350], [78, -404]],
+    fairways: [{ s: [150, 382], widths: [14, 20, 21, 18, 13] }],
+    green: { rx: 15, ry: 13, rot: 0.3, slope: { x: 0.2, y: 0.26 } },
+    bunkers: [[228, 20, 7.5, 4.4, 0.4], [268, -20, 7, 4.2, -0.4], [398, -16, 6.5, 3.8, 0.8], [406, 17, 6.5, 3.8, -0.5]],
+    clear: 34,
+    teeHeight: 5,
+  },
+  {
+    name: 'Rattlesnake',
+    par: 3,
+    seed: 223,
+    line: [[0, 0], [10, -172]],
+    fairways: [{ s: [142, 160], widths: [10, 13] }],
+    green: { rx: 17, ry: 12, rot: -0.2, slope: { x: -0.2, y: 0.22 } },
+    bunkers: [[156, -19, 6.5, 3.8, 0.5], [160, 19, 6.5, 3.8, -0.6], [192, 3, 7, 3.4, 0.1]],
+    clear: 38,
+    teeHeight: 8,
+  },
+  {
+    name: 'The Oasis',
+    par: 5,
+    seed: 227,
+    line: [[0, 0], [-6, -140], [-34, -262], [-40, -372], [4, -470], [40, -524]],
+    fairways: [
+      { s: [410, 500], widths: [16, 18, 14] },
+      { s: [160, 366], widths: [15, 21, 22, 17] },
+    ],
+    green: { rx: 16, ry: 13, rot: 0.2, slope: { x: 0.18, y: 0.28 } },
+    bunkers: [[236, 21, 7.5, 4.4, 0.3], [276, -21, 7, 4.2, -0.5], [350, 19, 6.5, 4, 0.6], [452, -19, 6.5, 3.8, 0.2], [536, -16, 6.5, 3.8, 0.7]],
+    ponds: [[512, 31, 19, 27, 0.35]],
+    clear: 35,
+    teeHeight: 6,
+  },
+];
+
+// (sea: which side it's on, and how far from the tee's line the shore runs)
+const LINKS = [
+  {
+    name: 'Out Along the Strand',
+    par: 4,
+    seed: 239,
+    line: [[0, 0], [-4, -130], [6, -250], [22, -350], [26, -412]],
+    fairways: [{ s: [150, 392], widths: [16, 23, 24, 21, 15] }],
+    green: { rx: 17, ry: 14, rot: 0.2, slope: { x: 0.24, y: 0.2 } },
+    bunkers: [[224, 17, 4.4, 3.6, 0.2], [236, 22, 4, 3.4, 0.6], [262, -19, 4.6, 3.6, -0.3], [330, 14, 4.2, 3.4, 0.2], [402, -17, 4.4, 3.4, 0.3], [410, 18, 4.6, 3.6, -0.4]],
+    sea: { side: 'left', at: 74 },
+    clear: 34,
+    teeHeight: 5,
+  },
+  {
+    name: 'The Gull',
+    par: 3,
+    seed: 241,
+    line: [[0, 0], [-8, -156]],
+    fairways: [{ s: [124, 146], widths: [11, 15] }],
+    green: { rx: 16, ry: 13, rot: -0.3, slope: { x: 0.2, y: 0.24 } },
+    bunkers: [[138, -17, 4.4, 3.6, 0.3], [141, 16, 4.6, 3.6, -0.4], [160, 21, 4.2, 3.4, 0.2]],
+    sea: { side: 'top', at: 60 },
+    clear: 36,
+    teeHeight: 7,
+  },
+  {
+    name: 'Home by the Dunes',
+    par: 5,
+    seed: 251,
+    line: [[0, 0], [8, -140], [38, -260], [44, -380], [14, -470], [2, -530]],
+    fairways: [{ s: [160, 508], widths: [16, 23, 25, 21, 22, 20, 15] }],
+    green: { rx: 17, ry: 14, rot: 0.35, slope: { x: -0.22, y: 0.24 } },
+    bunkers: [[232, -19, 4.6, 3.6, 0.2], [246, 21, 4.4, 3.6, -0.3], [300, 16, 4.4, 3.4, 0.5], [392, -18, 4.6, 3.6, -0.2], [440, 17, 4.4, 3.4, 0.4], [522, -18, 4.6, 3.6, 0.3], [530, 18, 4.4, 3.4, -0.5]],
+    sea: { side: 'right', at: 112 },
+    clear: 35,
+    teeHeight: 5,
+  },
+];
+
+/** The holes of each, set out by course.js's localize. */
+export const landHoles = (localize) =>
+  Object.fromEntries(
+    Object.entries({ desert: DESERT, links: LINKS }).map(([land, list]) => [
+      land,
+      list.map((d) => {
+        const { frame, ...h } = localize(d);
+        return { ...h, land, sea: d.sea };
+      }),
+    ])
+  );
+
+/**
+ * The links' ground at a spot: { h, d, … } as world.js's worldAt gives it. A sandy shore on one side, low ground along the line of
+ * play, and dunes heaped up either side of it (lower towards the sea, so you see over them).
+ */
+export function linksWorld(def) {
+  const { side, at } = def.sea;
+  const s = def.seed * 5 + 1;
+  const T = def.tee;
+  const shoreAt = (u) => (fbm(u / 130, 3.3, s, 2) - 0.5) * 34 + (fbm(u / 38, 9.1, s + 3, 2) - 0.5) * 9;
+  // how far a spot is inland of the water's edge (- out at sea)
+  const inland =
+    side === 'left' ? (x, y) => x - (T.x - at) - shoreAt(y) : side === 'right' ? (x, y) => T.x + at + shoreAt(y) - x : (x, y) => y - (def.green.cy - at) - shoreAt(x);
+  const world = (x, y) => {
+    const d = inland(x, y);
+    const dl = distToPolyline(x, y, def.centerline);
+    if (d < 0) return { h: Math.max(-16, d * 0.11), d, cliff: 0, beach: 1, coastal: 1, bank: 0, sea: true };
+    const ridge = 1 - Math.abs(fbm(x / 46, y / 46, s + 21, 3) * 2 - 1);
+    const lump = fbm(x / 19, y / 19, s + 33, 2);
+    const seaSide = 1 - smooth(60, 120, d); // (kept low between you and the sea)
+    const up = smooth(def.clear * 0.62, def.clear + 26, dl) * (1 - 0.62 * seaSide);
+    const dune = up * (Math.pow(ridge, 2.2) * 13 + lump * 3.5) * (1 - 0.45 * smooth(200, 700, dl));
+    const land = 3.4 + (fbm(x / 95, y / 95, s + 7, 2) - 0.5) * 3 + dune;
+    const shore = smooth(6, 44, d);
+    const h = d * 0.055 * (1 - shore) + land * shore;
+    return { h, d, cliff: 0, beach: 1 - smooth(15, 25, d + (lump - 0.5) * 12), coastal: 1, bank: 0, sea: false };
+  };
+  // the sea's outline: along the shore, then round behind it
+  const far = 3000;
+  const line = [];
+  for (let u = -far; u <= far; u += 12) {
+    if (side === 'left') line.push([T.x - at + shoreAt(u), u]);
+    else if (side === 'right') line.push([T.x + at + shoreAt(u), u]);
+    else line.push([u, def.green.cy - at + shoreAt(u)]);
+  }
+  const ocean = side === 'left' ? [...line, [-far * 2, far], [-far * 2, -far]] : side === 'right' ? [...line, [far * 2, far], [far * 2, -far]] : [...line, [far, -far * 2], [-far, -far * 2]];
+  return { world, inland, ocean };
+}
+
+/** The desert beyond the hole: an open plain, then tables of red rock standing up out of it. */
+export function desertHills(x, y, out, s) {
+  if (out <= 0) return 0;
+  const plain = smooth(0, 130, out) * (1 + 9 * fbm(x / 150, y / 150, s + 13));
+  const m = fbm(x / 175, y / 175, s + 71, 3);
+  const away = smooth(70, 170, out);
+  const top = 30 + 62 * fbm(x / 330, y / 330, s + 83, 2);
+  // (a skirt of fallen rock, a sheer face, and a nearly level top)
+  return plain + away * (smooth(0.49, 0.6, m) * top * 0.34 + smooth(0.565, 0.605, m) * top * 0.66);
+}
+
+/**
+ * What grows on a hole: trees (a ball hits them) and scrub (it doesn't). Each { x, y, r, h, rot, v, as } where `as` is a plant in
+ * flora.js. open(x, y, r): is there room for one there, clear of the grass and the hazards?
+ */
+export function plant(hole, open) {
+  const rnd = mulberry32(hole.seed * 131 + 7);
+  const { w, h } = hole.bounds;
+  const trees = [];
+  const scrub = [];
+  const pick = (list) => {
+    let k = rnd() * list.reduce((a, q) => a + q[1], 0);
+    return list.find((q) => (k -= q[1]) <= 0) || list[0];
+  };
+  const put = (list, x, y, [as, , lo, hi, wide]) => {
+    const tall = lo + rnd() * (hi - lo);
+    list.push({ as, x, y, h: tall, r: tall * wide, rot: rnd() * 6.283, v: Math.floor(rnd() * 8) });
+  };
+  const off = (x, y) => distToPolyline(x, y, hole.centerline);
+  const free = (x, y, room, list) => !list.some((t) => Math.abs(t.x - x) < room && Math.abs(t.y - y) < room && dist(t.x, t.y, x, y) < room);
+  if (hole.land === 'desert') {
+    // name, how common, how tall (yd, from and to), how wide next to that
+    const BIG = [['saguaro', 5, 3.6, 7.4, 0.16], ['saguaro2', 4, 3.2, 6.4, 0.2], ['saguaro3', 2, 2.2, 4, 0.1], ['paloverde', 3, 3.6, 5.6, 0.5], ['joshua', 1.6, 2.8, 4.6, 0.34]];
+    const LOW = [['brush', 9, 0.6, 1.25, 0.6], ['brush2', 7, 0.5, 1.1, 0.7], ['pear', 3.4, 0.7, 1.35, 0.6], ['agave', 3, 0.5, 0.95, 0.7], ['barrel', 2.6, 0.45, 0.85, 0.42], ['tuft', 6, 0.35, 0.7, 0.5]];
+    const M = 120;
+    for (let i = 0; i < ((w + M * 2) * (h + M * 2)) / 150; i++) {
+      const x = -M + rnd() * (w + M * 2);
+      const y = -M + rnd() * (h + M * 2);
+      const d = off(x, y);
+      if (d < hole.clear - 4 || rnd() > 0.24 + 0.36 * smooth(hole.clear, hole.clear + 40, d)) continue;
+      const kind = pick(BIG);
+      if (open(x, y, 2.5) && free(x, y, 7, trees)) put(trees, x, y, kind);
+    }
+    for (let i = 0; i < ((w + M * 2) * (h + M * 2)) / 17; i++) {
+      const x = -M + rnd() * (w + M * 2);
+      const y = -M + rnd() * (h + M * 2);
+      // (in drifts, thin near the grass)
+      if (rnd() > (0.18 + 0.7 * smooth(0.35, 0.65, fbm(x / 26, y / 26, hole.seed + 9, 2))) * (off(x, y) < hole.clear ? 0.45 : 1)) continue;
+      if (open(x, y, 0.8)) put(scrub, x, y, pick(LOW));
+    }
+    return { trees, scrub };
+  }
+  // the links: no trees at all; gorse in thickets, and long pale grass over the dunes
+  const M = 70;
+  const dry = (x, y) => hole.coastDist(x, y) > 24;
+  for (let i = 0; i < (w * h) / 700; i++) {
+    const cx = -M + rnd() * (w + M * 2);
+    const cy = -M + rnd() * (h + M * 2);
+    if (off(cx, cy) < hole.clear + 6 || !dry(cx, cy)) continue;
+    const n = 3 + Math.floor(rnd() * 7);
+    for (let k = 0; k < n; k++) {
+      const a = rnd() * 6.283;
+      const q = rnd() * 7;
+      const x = cx + Math.cos(a) * q;
+      const y = cy + Math.sin(a) * q;
+      if (off(x, y) > hole.clear && dry(x, y) && open(x, y, 1.6) && free(x, y, 1.7, trees)) put(trees, x, y, ['gorse', 1, 1, 1.9, 0.75]);
+    }
+  }
+  for (let i = 0; i < ((w + M * 2) * (h + M * 2)) / 5.2; i++) {
+    const x = -M + rnd() * (w + M * 2);
+    const y = -M + rnd() * (h + M * 2);
+    const d = off(x, y);
+    const thick = smooth(hole.clear * 0.55, hole.clear + 18, d) * (0.25 + 0.75 * smooth(0.36, 0.6, fbm(x / 21, y / 21, hole.seed + 9, 2)));
+    if (rnd() > thick || !dry(x, y) || !open(x, y, 0.6)) continue;
+    put(scrub, x, y, rnd() < 0.62 ? ['fescue', 1, 0.4, 0.8, 0.6] : ['fescue2', 1, 0.45, 0.95, 0.6]);
+  }
+  return { trees, scrub };
+}
+
+/** Rocks lying about in the desert: { x, z, r, rot, tilt }, off to the sides and out beyond. */
+export function boulders(hole, open) {
+  const rnd = mulberry32(hole.seed * 29 + 11);
+  const { w, h } = hole.bounds;
+  const list = [];
+  const M = 150;
+  for (let i = 0; i < 150; i++) {
+    const cx = -M + rnd() * (w + M * 2);
+    const cy = -M + rnd() * (h + M * 2);
+    const d = distToPolyline(cx, cy, hole.centerline);
+    if (d < hole.clear + 7) continue;
+    const big = rnd() * rnd();
+    const n = 1 + Math.floor(rnd() * 5);
+    for (let k = 0; k < n; k++) {
+      const r = (0.35 + big * 3.4) * (k ? 0.25 + rnd() * 0.5 : 1);
+      const a = rnd() * 6.283;
+      const q = k ? (0.8 + rnd()) * (0.6 + big * 3.6) : 0;
+      const x = cx + Math.cos(a) * q;
+      const z = cy + Math.sin(a) * q;
+      if (open(x, z, r + 0.5) && distToPolyline(x, z, hole.centerline) > hole.clear + 3) list.push({ x, z, r, rot: rnd() * 6.3, tilt: rnd() });
+    }
+  }
+  return list;
+}

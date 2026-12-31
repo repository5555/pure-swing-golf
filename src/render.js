@@ -2,10 +2,11 @@
 // moves over it. Trees, flag, ball and aim guides are drawn live each frame.
 import { mulberry32, fwd, clamp } from './util.js';
 import { valueNoise } from './course.js';
+import { LANDS } from './lands.js';
 import { LITE } from './lite.js';
 import { putText } from './hand.js';
 
-const C = {
+const GRASS = {
   forest: '#1c3520',
   forestFloor: '#26432a',
   rough: '#517f3b',
@@ -107,6 +108,8 @@ function makeTreeSprites() {
   return sprites;
 }
 
+let C = GRASS; // (the colours of the country being painted)
+
 function stripes(g, x0, y0, w, h, band, alpha, angle = 0) {
   g.save();
   g.translate(x0 + w / 2, y0 + h / 2);
@@ -174,6 +177,67 @@ function deepRough(hole) {
   g.fillRect(0, 0, W, H);
   deepCache.set(hole, far);
   return far;
+}
+
+/** The desert floor: sand and grit in drifts of different reds and tans, small stones, and the watered grass in its midst. */
+function paintDesert(g, hole, S, [ox, oy, wYd, hYd], tones, noise) {
+  const rnd = mulberry32(hole.seed * 23 + 5);
+  const M = 45;
+  const { w, h } = hole.bounds;
+  g.save();
+  g.fillStyle = tones[0];
+  g.fillRect(ox, oy, wYd, hYd);
+  const W = w + M * 2;
+  const H = h + M * 2;
+  for (let i = 0; i < (W * H) / 190; i++) {
+    const x = -M + rnd() * W;
+    const y = -M + rnd() * H;
+    const r = 3 + rnd() * rnd() * 22;
+    const c = tones[1 + Math.floor(rnd() * 3)];
+    const a = 0.22 + rnd() * 0.3;
+    if (x + r < ox || y + r < oy || x - r > ox + wYd || y - r > oy + hYd) continue;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, c + Math.round(a * 255).toString(16).padStart(2, '0'));
+    gr.addColorStop(1, c + '00');
+    g.fillStyle = gr;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  // stones (each with the dark side it throws), and dry stalks
+  for (let i = 0; i < (W * H) / 9; i++) {
+    const x = -M + rnd() * W;
+    const y = -M + rnd() * H;
+    const r = 0.05 + rnd() * rnd() * 0.3;
+    const t = rnd();
+    if (x < ox - 1 || y < oy - 1 || x > ox + wYd + 1 || y > oy + hYd + 1) continue;
+    g.fillStyle = 'rgba(74,48,30,0.5)';
+    g.beginPath();
+    g.ellipse(x + r * 0.35, y + r * 0.3, r, r * 0.8, t * 3, 0, 6.3);
+    g.fill();
+    g.fillStyle = t < 0.4 ? '#8d6a4e' : t < 0.75 ? '#b3947a' : t < 0.9 ? '#7c8055' : '#d8c3a4';
+    g.beginPath();
+    g.ellipse(x, y, r, r * 0.8, t * 3, 0, 6.3);
+    g.fill();
+  }
+  noiseFill(g, noise, S);
+  // the watered grass
+  g.lineJoin = 'round';
+  g.fillStyle = g.strokeStyle = C.rough;
+  const rim = hole.rim;
+  const lay = () => {
+    for (const fw of hole.fairwayPaths) {
+      g.lineWidth = rim.fairway * 2;
+      g.stroke(fw);
+    }
+    g.lineWidth = rim.green * 2;
+    g.stroke(hole.greenPath);
+    g.lineWidth = rim.tee * 2;
+    g.stroke(hole.teePath);
+    g.fill(hole.teePath);
+  };
+  g.filter = 'blur(' + Math.max(0.6, S * 0.5) + 'px)';
+  lay();
+  g.filter = 'none';
+  g.restore();
 }
 
 /** Paint the ground for a region of the hole at S device pixels per yard. */
@@ -254,6 +318,13 @@ export function coastLayers(hole, ox, oy, wYd, hYd) {
         let r = 96 + (150 - 96) * dry + 18 * t + n;
         let g = 126 + (146 - 126) * dry + 12 * t + n;
         let b = 58 + (80 - 58) * dry + n;
+        if (hole.land) {
+          // (dunes: pale gold on the tops, a little green left in the hollows)
+          const gold = Math.min(1, Math.max(0, (big - 0.25) / 0.35));
+          r = 138 + 40 * gold + 16 * t + n;
+          g = 134 + 20 * gold + 12 * t + n;
+          b = 66 + 22 * gold + n;
+        }
         const shrub = valueNoise(x / 6, y / 6, 409) * 0.6 + valueNoise(x / 2.5, y / 2.5, 411) * 0.4;
         // (patches of a cooler sage green, faint: dark patches here read as shadows with no trees)
         if (shrub > 0.64 && w.cliff < 0.2) {
@@ -281,6 +352,8 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
   g.setTransform(S, 0, 0, S, -ox * S, -oy * S);
   const { w, h } = hole.bounds;
   const rnd = mulberry32(hole.seed * 7 + 1);
+  const land = LANDS[hole.land];
+  C = land ? { ...GRASS, ...land.paint } : GRASS;
 
   // Woods floor outside the course, rough inside.
   g.fillStyle = C.forestFloor;
@@ -310,8 +383,9 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
   }
   noiseFill(g, noise, S);
 
+  if (hole.rim) paintDesert(g, hole, S, [ox, oy, wYd, hYd], land.waste, noise);
   // Deep rough: darker, coarser patches (soft-edged).
-  if (!hole.range) {
+  else if (!hole.range) {
     g.save();
     g.imageSmoothingEnabled = true;
     g.globalAlpha = 0.7;

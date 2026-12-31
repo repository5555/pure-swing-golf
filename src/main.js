@@ -1,7 +1,7 @@
 import { HOLES, buildHole, buildRange, forgetHoles, surfaceAt, lieAt, LIE_NAMES, useCourse, currentCourse, COURSES, COURSE_NAME, about } from './course.js';
 import { offerRecord, holeDone as bestHole, roundDone, bestsHTML, clearBests } from './bests.js';
 import { Renderer } from './render.js';
-import { SwingPad, shapeName, setDifficulty, mostPower, TUNING } from './swing.js';
+import { SwingPad, shapeName, setDifficulty, mostPower, TUNING, LOOKS, LOOK } from './swing.js';
 import { SKILLS, PRESETS, HOT, padFor, reachFor, spinFor, scatterFor, spinLimit, strainOf, afterStrike, afterShot, practised, finished, grown } from './skills.js';
 import { GEAR, START, geared } from './gear.js';
 import { skillsPanel, openPanel, panelOpen, syncPanel } from './skillspanel.js';
@@ -10,6 +10,10 @@ import { showMe, showMeOpen, hideShowMe } from './showme.js';
 import { CLUBS, flightName, createShot, advance, shotLanding, prepareClubs, expectedCarry, powerToCarry, powerToPutt, puttRoll, PUTT_MAX, elevationLoss, GOLFER } from './shot.js';
 import * as hud from './hud.js';
 import * as sfx from './audio.js';
+import { LANDS } from './lands.js';
+import { GALLERY } from './crowd.js';
+import { CrowdPlay, buzzOf } from './crowdplay.js';
+import { crowdSound } from './crowdsound.js';
 import { clamp, lerp, dist, fwd, right, headingTo, rad } from './util.js';
 import { ShotView, CUP_DEPTH, CUP_R, TIMES } from './view3d.js';
 import { golferKind, GOLFERS, OUTFIT, outfit, builds, build } from './golfer.js';
@@ -22,7 +26,8 @@ import { golfBallURL } from './ballart.js';
 import { Show } from './show.js';
 import { Partner, layOut } from './partner.js';
 import { PLAYERS, loadCup, saveCup, toPar } from './field.js';
-import { setUp, chosen, picked, board, face, standing } from './tourney.js';
+import { setUp, chosen, picked, board, face, standing, simTap, playStyle } from './tourney.js';
+import { simHole } from './simulate.js';
 import { HAND, acrossOf, handed, sideLetter } from './hand.js';
 import { asItFlies, greatOne, wideOne, before, cast, finishFor, onceDone } from './scenes.js';
 
@@ -324,7 +329,7 @@ function prefetchHole(i) {
   setTimeout(next, 700);
 }
 
-function loadHole(hole, maxWind) {
+function loadHole(hole, maxWind, calm = 0) {
   show.stop();
   G.hole = hole;
   G.after = null;
@@ -341,7 +346,7 @@ function loadHole(hole, maxWind) {
   G.cupDrop = 0;
   G.overview = false;
   setPin(false); // each hole starts with the flagstick in
-  const mph = Math.round(Math.random() * maxWind);
+  const mph = Math.round(calm + Math.random() * (maxWind - calm));
   const angle = Math.random() * Math.PI * 2;
   const f = fwd(angle);
   G.wind = { mph, angle, vx: f.x * mph, vy: f.y * mph };
@@ -364,6 +369,11 @@ shotView.onForest = (looking = false) => {
   if (img) renderer.setPhoto(img, shotView.bakeMap(gh.x, gh.y, gh.w, gh.h, gh.S));
 };
 
+/** How loud the gallery is. (They come a moment after the hole does.) */
+function crowdSize() {
+  const { gallery } = shotView;
+  crowdSound.set(sfx.forCrowd(), G.state === 'title' || G.mode === 'range' ? 0 : gallery.loud);
+}
 function startHole(i) {
   if (partner.on) partner.end(true);
   G.rechargeAt = 0;
@@ -373,7 +383,8 @@ function startHole(i) {
   forgetHoles(i);
   const hole = buildHole(i);
   G.replayData = null;
-  loadHole(hole, 14);
+  shotView.gallery.buzz = buzzOf(G.scores.slice(0, i), HOLES, G.tourney?.scores.length ? standing(G.tourney, HOLES).me.place : null);
+  loadHole(hole, LANDS[hole.land]?.wind ?? 14, LANDS[hole.land]?.calm);
   hud.setHole(hole, HOLES.length);
   prepareShot();
   G.cam = { ...G.camTarget };
@@ -406,6 +417,13 @@ function nextBall() {
   prepareShot();
 }
 
+/** They make room for the shot: where the ball is, the way he's aiming. */
+function crowdParts() {
+  const f = fwd(G.aim);
+  G.parted = G.aim;
+  // (not from behind the green: that's where they've come to be)
+  shotView.gallery.part(G.ball.x, G.ball.y, f.x, f.y, G.hole.pin ? clamp(distToPin() - 6, 2, 60) : 60);
+}
 function prepareShot() {
   if (G.replay) endReplay();
   endTeeUp();
@@ -450,6 +468,7 @@ function prepareShot() {
   sfx.rolling(0);
   updateStatus();
   frameShot();
+  crowdParts();
   shotView.placeBall(G);
   setView(G.overview ? 'map' : '3d');
   if (isCompact()) hud.flashLie();
@@ -522,6 +541,7 @@ function takeShot(r) {
     feel(afterStrike(G.skills.v, r));
   }
   sfx.impact(r.contact, G.club, G.shot.launch.ballMph, { lie: G.lie, label: r.contactLabel, rollMph: G.shot.launch.rollMph });
+  if (G.mode !== 'range') crowdSees(r);
   shotView.impactFx({ x: G.ball.x, y: G.ball.y, aim: G.aim, lie: G.lie, club: G.club, label: r.contactLabel, path: r.path, power: r.power });
   if (G.shot.phase === 'flight') sfx.flight(G.shot.launch.ballMph, G.shot.T);
   if (G.mode === 'range' && G.quickFire && !G.club.putter) return quickShot(r);
@@ -652,6 +672,22 @@ function whiff(miss) {
 /** How often the camera turns to the golfer for a moment (the menu lists these). */
 const SCENES = { all: ['Every Shot', 1], lots: ['Often', 0.8], some: ['Sometimes', 0.45], off: ['Off', 0] };
 
+/** The gallery sees it go. */
+function crowdSees(r) {
+  const { shot, hole } = G;
+  const { x, y, events } = shot.sim;
+  const n = x.length - 1;
+  const lost = events.find((e) => e.type === 'water' || e.type === 'ob');
+  crowd.struck({
+    putt: !!shot.putt, T: shot.phase === 'flight' ? shot.T : 0, contact: r.contact, tee: G.lie === 'tee', par: hole.par, reach: G.club.carry, at: { x: x[0], y: y[0] },
+    from: dist(x[0], y[0], hole.pin.x, hole.pin.y), left: dist(x[n], y[n], hole.pin.x, hole.pin.y), went: dist(x[0], y[0], x[n], y[n]), end: lost ? lost.type : lieAt(hole, x[n], y[n]),
+  });
+}
+/** What this shot came to, for the gallery. */
+const crowdNote = () => ({
+  putt: !!G.shot.putt, from: dist(G.shotStart.x, G.shotStart.y, G.hole.pin.x, G.hole.pin.y), left: distToPin(), lie: G.lie, strokes: G.strokes, over: G.strokes - G.hole.par, at: { x: G.ball.x, y: G.ball.y },
+});
+
 /**
  * As a full shot leaves (its whole flight's worked out already): what he does as he watches it go, and whether the
  * camera stays with him to see it, cutting away in time for the landing.
@@ -747,6 +783,7 @@ function onShotEvent(ev, now) {
       const surf = surfaceAt(G.hole, s.landX, s.landY);
       sfx.land(surf, s.lastEvent?.speed ?? 10);
       if (surf === 'bunker') shotView.sandLandFx(s.landX, s.landY, s.lastEvent?.speed ?? 10);
+      if (G.mode !== 'range') crowd.landed({ x: s.landX, y: s.landY });
       G.landMark = { x: s.landX, y: s.landY, t: now };
       G.carry = dist(G.shotStart.x, G.shotStart.y, s.landX, s.landY);
       break;
@@ -760,6 +797,7 @@ function onShotEvent(ev, now) {
       break;
     case 'lip':
       sfx.lip();
+      if (G.mode !== 'range') crowd.lip({ ...G.ball });
       hud.toast('Lipped Out!', 'warn');
       break;
     case 'water':
@@ -767,11 +805,13 @@ function onShotEvent(ev, now) {
       shotView.waterFx(s.sim);
       penalty('Water Hazard');
       feelResult('lost');
+      crowd.lost({ ...G.ball });
       showScene(ev, 1200);
       break;
     case 'ob':
       penalty('Out of Bounds');
       feelResult('lost');
+      crowd.lost({ ...G.ball });
       showScene(ev, 1000);
       break;
     case 'holed': {
@@ -788,7 +828,8 @@ function onShotEvent(ev, now) {
       G.timer = 1.8;
       G.cup = startCupDrop();
       const name = hud.scoreName(G.strokes, G.hole.par);
-      if (G.strokes <= G.hole.par - 1) setTimeout(sfx.chime, 250);
+      crowd.holed(crowdNote());
+      if (G.strokes <= G.hole.par - 1 && !shotView.gallery.on) setTimeout(sfx.chime, 250);
       hud.toast(name, G.strokes < G.hole.par ? 'good' : '', 2200);
       hud.setMulligan(false);
       if (s.tapIn) {
@@ -817,7 +858,7 @@ function onShotEvent(ev, now) {
         if (G.holeIdx === HOLES.length - 1 && HOLES.every((_, i) => G.scores[i] != null)) {
           const score = G.scores.reduce((a, b) => a + b, 0);
           const par = HOLES.reduce((a, h) => a + h.par, 0);
-          const place = G.skilled ? 0 : roundDone(currentCourse(), score, par); // (not with the skills on: they'd make it another game)
+          const place = G.skilled || G.tourney?.sim?.length ? 0 : roundDone(currentCourse(), score, par); // (not with the skills on: they'd make it another game)
           if (place === 1) setTimeout(() => hud.toast('New Best Round!', 'good', 3000), 600);
           else if (place) setTimeout(() => hud.toast(`Your #${place} best round`, 'good', 2600), 600);
         }
@@ -836,6 +877,7 @@ function onShotEvent(ev, now) {
       }
       noteRecords(false);
       feelResult('rest');
+      if (!s.tapIn) crowd.rest(crowdNote());
       const toPin = distToPin();
       const onGreen = surf === 'green' || surf === 'fringe';
       hud.showResult({
@@ -1083,9 +1125,12 @@ function replayEvent(ev, s) {
     shotView.waterFx(s.sim);
   } else if (ev === 'tree') sfx.tree();
   else if (ev === 'rock') sfx.rock(e.speed);
-  else if (ev === 'lip') sfx.lip();
-  else if (ev === 'holed') {
+  else if (ev === 'lip') {
+    sfx.lip();
+    if (G.mode !== 'range') crowd.again('lip');
+  } else if (ev === 'holed') {
     sfx.cup();
+    if (G.mode !== 'range') crowd.again('holed');
     G.replay.cup = startCupDrop();
   }
 }
@@ -1248,9 +1293,10 @@ G.skills = { on: false, grow: true, v: { ...PRESETS.club[1] } };
 G.gear = structuredClone(START);
 G.conf = 50;
 try {
-  const { on, v, conf, grow, gear } = JSON.parse(localStorage.getItem('pureSwing.skills')) || {};
+  const { on, v, conf, grow, gear, look } = JSON.parse(localStorage.getItem('pureSwing.skills')) || {};
   G.skills.on = !!on;
   G.skills.grow = grow !== false;
+  if (look in LOOKS) G.skills.look = LOOK.now = look;
   for (const g of GEAR) if (g.kinds[gear?.[g.id]?.kind] && gear[g.id].tier in [0, 0, 0]) G.gear[g.id] = { tier: +gear[g.id].tier, kind: gear[g.id].kind };
   for (const { id } of SKILLS) if (v?.[id] >= 0 && v[id] <= 100) G.skills.v[id] = v[id];
   if (conf >= 0 && conf <= 100) G.conf = conf;
@@ -1268,6 +1314,42 @@ $('optTime').innerHTML = Object.entries(TIMES)
   .map(([k, v]) => `<option value="${k}">${v.label}</option>`)
   .join('');
 shotView.setTime(G.timeOfDay);
+// the gallery: how many come to watch
+G.gallery = pref('pureSwing.gallery', 'grow', (v) => v in GALLERY);
+shotView.gallery.size = G.gallery;
+const crowd = new CrowdPlay(shotView.gallery, () => ({ x: shotView.camera.position.x, y: shotView.camera.position.z }));
+partner.onHoled = (s) => {
+  const { pin, par } = G.hole;
+  if (G.mate) crowd.holed({ over: G.mate.score - par, strokes: G.mate.score, putt: s.lie === 'green', from: dist(s.from.x, s.from.y, pin.x, pin.y), at: pin });
+};
+shotView.gallery.onReady = () => {
+  if (G.state === 'title') return;
+  crowdParts();
+  crowdSize();
+};
+const showGallery = () => {
+  $('optGallery').value = G.gallery;
+  for (const b of $('galleryPick').children) {
+    b.setAttribute('aria-checked', String(b.dataset.gallery === G.gallery));
+    b.classList.toggle('on', b.dataset.gallery === G.gallery);
+  }
+};
+function setGallery(v) {
+  G.gallery = shotView.gallery.size = v;
+  savePref('pureSwing.gallery', v);
+  showGallery();
+  const { gallery } = shotView;
+  if (v === 'off' || !gallery.people) gallery.setHole(G.hole, shotView.hAt);
+  else gallery.resize();
+  if (v !== 'off') sfx.initAudio();
+  crowdSize();
+}
+$('optGallery').innerHTML = Object.entries(GALLERY)
+  .map(([k, v]) => `<option value="${k}">${v}</option>`)
+  .join('');
+$('optGallery').addEventListener('change', (e) => setGallery(e.target.value));
+for (const b of $('galleryPick').children) b.addEventListener('click', () => setGallery(b.dataset.gallery));
+showGallery();
 $('optTime').addEventListener('change', (e) => {
   G.timeOfDay = e.target.value;
   savePref('pureSwing.timeOfDay', G.timeOfDay);
@@ -2153,6 +2235,7 @@ function updateCamera(dt) {
 
 function update(dt, now) {
   G.now = now;
+  crowd.hush(G.state === 'aim' && (pad.phase === 'back' || pad.phase === 'down' || pad.phase === 'address'));
   // (once it's well on its way, the swing pad and the club make way for the picture on a phone)
   const away = isCompact() && G.view === '3d' && !G.replay && (G.state === 'moving' ? G.shotClock > (G.shot?.putt ? 0.8 : 1.3) : !!shotView.away && !['aim', 'title'].includes(G.state));
   if (away !== !!shotView.away) {
@@ -2744,6 +2827,16 @@ $('bestsClear').addEventListener('click', () => {
       whenReady(b, () => startCoast(b.dataset.course));
     });
   }
+  // the two new places to play: three holes each
+  for (const id of ['desert', 'links']) {
+    const b = $(id + 'Btn');
+    const { par, holes } = about(id);
+    b.querySelector('small').textContent = `${holes} ${id === 'desert' ? 'Desert' : 'Seaside Links'} Holes · Par ${par}`;
+    b.addEventListener('click', () => {
+      sfx.initAudio();
+      whenReady(b, () => startCoast(id));
+    });
+  }
 }
 $('coastBtn').addEventListener('click', () => $('course').classList.remove('hidden'));
 $('courseBack').addEventListener('click', () => $('course').classList.add('hidden'));
@@ -2788,6 +2881,15 @@ function openCup(after) {
 }
 $('tourneyBtn').addEventListener('click', () => openCup());
 $('cupBody').addEventListener('click', (e) => {
+  if ($('cup').dataset.page === 'board') {
+    const n = simTap(e);
+    if (n) simulate(n);
+    return;
+  }
+  if (e.target.closest('#cupSim')) {
+    newCup();
+    return openCup();
+  }
   if ($('cup').dataset.page !== 'new' || !chosen(e)) return;
   openCup();
   // (whoever you've picked is on his way while you're still choosing)
@@ -2803,6 +2905,7 @@ $('cupNew').addEventListener('click', () => {
   openCup();
 });
 $('cupBack').addEventListener('click', () => {
+  if (simulate.on) return;
   $('cup').classList.add('hidden');
   if (!$('title').classList.contains('hidden')) return;
   G.state = 'title';
@@ -2824,11 +2927,63 @@ $('cupGo').addEventListener('click', () => {
   }
   whenReady($('cupGo'), playCup);
 });
-async function playCup() {
-  if (!cup.now) {
-    cup.now = { five: 1, seed: 1 + Math.floor(Math.random() * 2e9), level: TUNING.level, ...picked(), scores: [] };
-    saveCup(cup);
+function newCup() {
+  cup.now = { five: 1, seed: 1 + Math.floor(Math.random() * 2e9), level: TUNING.level, ...picked(), scores: [] };
+  saveCup(cup);
+}
+/** The next n holes, without playing them: each comes up on the leaderboard in turn. */
+async function simulate(n) {
+  const T = cup.now;
+  if (!T || simulate.on) return;
+  simulate.on = true;
+  // (one you were in the middle of is given up: it's played for you from the tee)
+  G.tourney = G.mate = null;
+  if (G.state !== 'title') $('resumeBtn').classList.add('hidden');
+  G.state = 'title';
+  G.tap = null;
+  pad.setEnabled(false);
+  const was = currentCourse();
+  useCourse(cupCourse());
+  if (!cup.face) {
+    // (your picture for the board, if you've not played a hole of it yet)
+    try {
+      cup.face = shotView.faceShot()?.toDataURL('image/jpeg', 0.85) || '';
+    } catch {
+      /* no picture, then */
+    }
   }
+  const sims = [];
+  const first = T.scores.length;
+  for (let k = 0; k < n && T.scores.length < HOLES.length; k++) {
+    const i = T.scores.length;
+    const { score, how } = simHole(T, HOLES, i, playStyle()); // (the skills don't count in a tournament, played or not)
+    T.scores.push(score);
+    (T.sim ||= []).push(i);
+    sims.push({ n: i + 1, score, d: score - HOLES[i].par, how });
+    const more = k < n - 1 && T.scores.length < HOLES.length;
+    board(T, HOLES, { mine: cup.face, news: more ? `Playing Hole ${i + 2}…` : `Hole${sims.length > 1 ? `s ${first + 1} to ${i + 1}` : ` ${i + 1}`} Simulated`, go: `Play Hole ${i + 2}`, sims, busy: more });
+    const row = $('cupBody').querySelector('.sim-out');
+    row.scrollLeft = row.scrollWidth;
+    if (more) await new Promise((ok) => setTimeout(ok, Math.max(170, 2600 / n)));
+  }
+  if (cupOver()) {
+    cupDone();
+    if (standing(T, HOLES).me.place === 1) sfx.chime();
+  }
+  saveCup(cup);
+  showCupNow();
+  useCourse(was);
+  simulate.on = false;
+}
+/** It's all over: onto your record. */
+function cupDone() {
+  const { me } = standing(cup.now, HOLES);
+  cup.played++;
+  if (me.place === 1) cup.won++;
+  cup.best = cup.best ? Math.min(cup.best, me.place) : me.place;
+}
+async function playCup() {
+  if (!cup.now) newCup();
   const T = cup.now;
   // (whoever you're with is got ready before you start: he can't turn up half way down the hole)
   if (T.partner != null && T.see !== 'scores') await Promise.race([shotView.golfer.invite(), new Promise((ok) => setTimeout(ok, 15000))]);
@@ -2906,12 +3061,7 @@ function cupHoled() {
   const T = G.tourney;
   T.scores[G.holeIdx] = G.strokes;
   const news = hud.scoreName(G.strokes, G.hole.par);
-  if (T.scores.length >= HOLES.length) {
-    const { me } = standing(T, HOLES);
-    cup.played++;
-    if (me.place === 1) cup.won++;
-    cup.best = cup.best ? Math.min(cup.best, me.place) : me.place;
-  }
+  if (T.scores.length >= HOLES.length) cupDone();
   saveCup(cup);
   showCupNow();
   const show = () => {
@@ -3255,7 +3405,7 @@ shotView.prepare().then(() => {
 });
 
 // Handy for tuning from the browser console.
-window.__golf = { G, pad, renderer, startHole, startRange, shotView, prepareShot, takeShot, startReplay, endReplay, show, step: (dt, now) => { update(dt, now); shotView.update(dt, now, show.G || G, show.on ? show.swing() : swingState(now)); } };
+window.__golf = { G, pad, playCourse: (k) => startCoast(k), renderer, startHole, startRange, shotView, prepareShot, takeShot, startReplay, endReplay, show, step: (dt, now) => { update(dt, now); shotView.update(dt, now, show.G || G, show.on ? show.swing() : swingState(now)); } };
 
 // The title framing depends on the menu height, which settles once the fonts arrive.
 document.fonts?.ready.then(() => shotView.applyOffset());

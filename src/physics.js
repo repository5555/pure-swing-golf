@@ -56,6 +56,10 @@ export const SURF = {
   fairway: { e: 0.34, mu: 0.38, damp: 0.92, soft: 0.022, bite: 0.015, roll: 1.6 },
   tee: { e: 0.34, mu: 0.38, damp: 0.92, soft: 0.022, bite: 0.015, roll: 1.6 },
   rough: { e: 0.2, mu: 0.5, damp: 0.6, soft: 0.03, bite: 0, roll: 5.5 },
+  // bare desert: baked hard, with loose grit on top. It skips on, but not far
+  waste: { e: 0.32, mu: 0.45, damp: 0.78, soft: 0.02, bite: 0, roll: 3.4 },
+  // a links fairway: dry and firm, so it bounds and runs on
+  links: { e: 0.4, mu: 0.34, damp: 0.95, soft: 0.014, bite: 0.01, roll: 1.22 },
   bunker: { e: 0.05, mu: 0.8, damp: 0.25, soft: 0.04, bite: 0, roll: 28 },
 };
 
@@ -455,7 +459,7 @@ export function simulateShot(o) {
             return out;
           }
         } else if (-v[2] > 1) out.events.push({ t, type: 'bounce', surface: s2, speed: -v[2] });
-        const sf = SURF[s2] || SURF.rough;
+        const sf = (o.firm && s2 === 'fairway' && SURF.links) || SURF[s2] || SURF.rough;
         const vy = -v[2];
         const e = sf.e * Math.min(1, Math.max(0.55, 1.15 - vy / 35));
         let u = Math.hypot(v[0], v[1]);
@@ -495,7 +499,7 @@ export function simulateShot(o) {
         }
       }
     } else if (rolling) {
-      const sf = SURF[surf] || SURF.rough;
+      const sf = (o.firm && surf === 'fairway' && SURF.links) || SURF[surf] || SURF.rough;
       const acc = surf === 'green' ? pull(p) : fall(p);
       const off = o.tumble && surf === 'rough' ? o.tumble(p[0] / YD, -p[1] / YD) : null;
       if (off) {

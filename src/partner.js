@@ -344,7 +344,7 @@ export class Partner extends Show {
           sv.impactFx({ x: s.from.x, y: s.from.y, aim, lie: s.lie, club, label: 'Pure', power: b });
           sv.golfer.react(finishFor({ putt: false, back: b, went: all }));
         }
-        if (s.holed && near && t > beat.hit + T + 2.4) this.sink();
+        if (s.holed && near && t > beat.hit + T + 2.4) this.sink(s);
       },
     }];
     if (!near)
@@ -366,7 +366,7 @@ export class Partner extends Show {
             return { pos, look: look.copy(at).addScaledVector(dir, 6) };
           }, 1.4);
         },
-        tick: (t) => s.holed && t > T * 0.58 + 2.5 && this.sink(),
+        tick: (t) => s.holed && t > T * 0.58 + 2.5 && this.sink(s),
       });
     if (good || bad)
       steps.push({
@@ -386,10 +386,11 @@ export class Partner extends Show {
   }
 
   /** It's gone in. */
-  sink() {
+  sink(s) {
     if (this.sunk === this.hit) return;
     this.sunk = this.hit;
     this.sfx.cup();
+    this.onHoled?.(s);
     if (this.hit?.mesh) this.hit.mesh.visible = false;
     this.sv.hideBall = true;
   }
@@ -430,7 +431,7 @@ export class Partner extends Show {
         const bend = Math.sin(f * Math.PI) * all * 0.02;
         ball.x = from.x + (to.x - from.x) * f + Math.cos(aim) * bend;
         ball.y = from.y + (to.y - from.y) * f + Math.sin(aim) * bend;
-        if (u >= 1 && holed) this.sink();
+        if (u >= 1 && holed) this.sink(s);
       },
     });
     const glad = holed && (all > 4 || s.under);

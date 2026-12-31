@@ -52,6 +52,9 @@ export function initAudio() {
   if (ac && !samples) loadSamples();
 }
 
+/** What the gallery's voices are played through (see crowdsound.js), or null before the first tap. */
+export const forCrowd = () => ac && { ac, master, wetBus, claps: () => HITS.applause.map((n) => samples?.[n]).filter(Boolean) };
+
 // ---------------------------------------------------------------- recordings
 
 const HITS = {
@@ -468,6 +471,10 @@ export function land(surface, speed = 10) {
   if (surface === 'bunker') {
     noise(t, { type: 'bandpass', f: 1300, q: 0.6, peak: 0.32 * a, attack: 0.003, decay: 0.16 });
     noise(t, { type: 'lowpass', f: 300, q: 0.7, peak: 0.2 * a, decay: 0.06, buf: brown });
+  } else if (surface === 'waste') {
+    // baked ground: a hard little knock, and grit
+    mode(t, 210 * rnd(0.9, 1.1), 0.6 * a, 0.022, { fEnd: 130, wet: 0.08 });
+    noise(t, { type: 'bandpass', f: 2100, q: 0.6, peak: 0.24 * a, attack: 0.002, decay: 0.07 });
   } else if (surface === 'rough') {
     noise(t, { type: 'lowpass', f: 250, q: 0.7, peak: 0.28 * a, decay: 0.05, buf: brown });
     noise(t, { type: 'bandpass', f: 2600, q: 0.5, peak: 0.08 * a, attack: 0.005, decay: 0.1 });

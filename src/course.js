@@ -12,6 +12,7 @@ import {
   dist,
   smoothLine,
 } from './util.js';
+import { LANDS, landHoles, linksWorld, plant } from './lands.js';
 import { makeFrame, oceanLocal, watersLocal, worldAt, coastDist, waterNear } from './world.js';
 
 const ORIGINAL = [
@@ -291,7 +292,7 @@ const BACK = [
  * The property's ground over a hole (and 40 yd round it), a yard a cell, worked out the first time it's
  * asked for: the terrain, the painted shore and the 3D view all ask the same points many times over.
  */
-function worldCache(def) {
+function worldCache(def, look = (x, y) => worldAt(...def.frame.toProp(x, y))) {
   const M = 40;
   const { w, h } = def.bounds;
   const W = Math.ceil(w) + M * 2 + 1;
@@ -301,7 +302,7 @@ function worldCache(def) {
     A = { h: new Float32Array(W * H), d: new Float32Array(W * H), cliff: new Float32Array(W * H), beach: new Float32Array(W * H), coastal: new Float32Array(W * H), bank: new Float32Array(W * H) };
     for (let j = 0; j < H; j++) {
       for (let i = 0; i < W; i++) {
-        const r = worldAt(...def.frame.toProp(i - M, j - M));
+        const r = look(i - M, j - M);
         const k = j * W + i;
         A.h[k] = r.h;
         A.d[k] = r.d;
@@ -321,7 +322,7 @@ function worldCache(def) {
       const d = A.d[k];
       return { h: A.h[k], d, cliff: A.cliff[k], beach: A.beach[k], coastal: A.coastal[k], bank: A.bank[k], sea: d < 0 };
     }
-    return worldAt(...def.frame.toProp(x, y));
+    return look(x, y);
   };
 }
 
@@ -419,11 +420,14 @@ function localize(def) {
 export const COURSE_NAME = 'Seastack Shores';
 const numbered = (list) => list.map((h, i) => ({ ...h, number: i + 1 }));
 const EIGHTEEN = numbered([...NINE, ...BACK].map(localize));
+const LAND = landHoles(localize);
 export const COURSES = {
   demo: { name: '3-Hole Demo', holes: numbered(ORIGINAL) },
   coast: { name: `${COURSE_NAME}, Front Nine`, holes: EIGHTEEN.slice(0, 9) },
   back: { name: `${COURSE_NAME}, Back Nine`, holes: EIGHTEEN.slice(9) },
   full: { name: `${COURSE_NAME}, All 18`, holes: EIGHTEEN },
+  desert: { name: 'Ember Mesa', holes: numbered(LAND.desert) },
+  links: { name: 'Gannet Links', holes: numbered(LAND.links) },
 };
 /** Its par and length. */
 export const about = (key) => ({ holes: COURSES[key].holes.length, par: COURSES[key].holes.reduce((a, h) => a + h.par, 0), yds: COURSES[key].holes.reduce((a, h) => a + Math.round(polylineLength(h.centerline)), 0) });
@@ -506,6 +510,19 @@ function build(def, index, key = index) {
     hole.waterDist = (x, y) => waterNear(...def.frame.toProp(x, y)).d;
     hole.length = 0;
   }
+  if (def.sea) {
+    // a links: its own shore, not the property's
+    const { world, inland, ocean } = linksWorld(def);
+    hole.oceanPath = new Path2D();
+    ocean.forEach(([x, y], i) => (i ? hole.oceanPath.lineTo(x, y) : hole.oceanPath.moveTo(x, y)));
+    hole.oceanPath.closePath();
+    hole.oceanPts = ocean;
+    hole.world = worldCache(def, world);
+    hole.coastDist = inland;
+    hole.waterLevel = () => null;
+    hole.waterDist = () => 1e9;
+  }
+  hole.rim = LANDS[def.land]?.rim;
   hole.greenPts = blobPoints({ ...def.green, wobble: 0.08, n: 10 });
   hole.greenPath = smoothClosedPath(hole.greenPts);
   // Fairways with natural, wandering edges; the main one runs on up into the front of the green as an
@@ -618,7 +635,8 @@ function build(def, index, key = index) {
   const g = def.green;
   const r = Math.max(g.rx, g.ry) + 8;
   hole.greenBox = { x: g.cx - r, y: g.cy - r, w: r * 2, h: r * 2 };
-  hole.trees = generateTrees(hole);
+  if (def.land) Object.assign(hole, plant(hole, (x, y, r) => openGround(hole, x, y, r)));
+  else hole.trees = generateTrees(hole);
   cache.set(key, hole);
   return hole;
 }
@@ -697,7 +715,71 @@ export function surfaceAt(hole, x, y) {
   if (inP(hole.teePath)) return 'tee';
   for (const p of hole.riverBanks || []) if (inP(p)) return 'rough';
   for (const p of hole.fairwayPaths) if (inP(p)) return 'fairway';
-  return 'rough';
+  return hole.rim && !inRim(hole, x, y) ? 'waste' : 'rough';
+}
+
+/** In the desert there's grass only so far round the fairways, greens and tee. */
+function inRim(hole, x, y) {
+  const { fairway, green, tee } = hole.rim;
+  const by = (p, yd) => {
+    if (!nearBox(p, x, y, yd)) return false;
+    hitCtx.lineWidth = yd * 2;
+    return hitCtx.isPointInStroke(p, x, y);
+  };
+  hitCtx.lineJoin = 'round';
+  const yes = hole.fairwayPaths.some((p) => by(p, fairway)) || by(hole.greenPath, green) || by(hole.teePath, tee);
+  hitCtx.lineJoin = 'miter';
+  return yes;
+}
+
+/** Room for a plant or a rock r yards across: off the grass that's mown (or, in the desert, watered), and out of the hazards. */
+export function openGround(hole, x, y, r) {
+  const { w, h } = hole.bounds;
+  if (x < -30 || y < -30 || x > w + 30 || y > h + 30) return true;
+  if (hole.rim && inRim(hole, x, y)) return false;
+  if (dist(x, y, hole.tee.x, hole.tee.y) < 9 + r) return false;
+  hitCtx.lineWidth = r * 2 + (hole.rim ? 1 : 5);
+  hitCtx.lineJoin = 'round';
+  const hit = [...hole.fairwayPaths, hole.greenPath, ...hole.waterPaths, ...hole.bunkerPaths].some((p) => nearBox(p, x, y, r + 5) && (hitCtx.isPointInPath(p, x, y) || hitCtx.isPointInStroke(p, x, y)));
+  hitCtx.lineJoin = 'miter';
+  return !hit;
+}
+
+/**
+ * openGround for a great many places at once (the gallery): drawn as a little map, half a yard to the dot, and looked up on it.
+ * Gives (x, y) => is it open?
+ */
+export function openMap(hole, r) {
+  const S = 2;
+  const PAD = 30;
+  const { w, h } = hole.bounds;
+  const c = document.createElement('canvas');
+  const W = (c.width = Math.ceil((w + PAD * 2) * S));
+  const D = (c.height = Math.ceil((h + PAD * 2) * S));
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.setTransform(S, 0, 0, S, PAD * S, PAD * S);
+  g.lineJoin = 'round';
+  const mark = (p, wide, fill) => {
+    g.lineWidth = wide;
+    g.stroke(p);
+    if (fill) g.fill(p);
+  };
+  for (const p of [...hole.fairwayPaths, hole.greenPath, ...hole.waterPaths, ...hole.bunkerPaths]) mark(p, r * 2 + (hole.rim ? 1 : 5), true);
+  if (hole.rim) {
+    const { fairway, green, tee } = hole.rim;
+    for (const p of hole.fairwayPaths) mark(p, fairway * 2, true);
+    mark(hole.greenPath, green * 2, true);
+    mark(hole.teePath, tee * 2, true);
+  }
+  g.beginPath();
+  g.arc(hole.tee.x, hole.tee.y, 9 + r, 0, 7);
+  g.fill();
+  const px = g.getImageData(0, 0, W, D).data;
+  return (x, y) => {
+    const a = Math.floor((x + PAD) * S);
+    const b = Math.floor((y + PAD) * S);
+    return a < 0 || b < 0 || a >= W || b >= D || px[(b * W + a) * 4 + 3] < 40;
+  };
 }
 
 /**
@@ -713,6 +795,7 @@ export function lieAt(hole, x, y) {
     return hole.fairwayPaths.some((p) => hitCtx.isPointInStroke(p, x, y));
   };
   if (within(2.5)) return 'firstcut';
+  if (hole.rim) return 'rough'; // (what grass there is, is watered and cut)
   const n = valueNoise(x / 10, y / 10, hole.seed);
   return n > (within(14) ? 0.72 : 0.4) ? 'deep' : 'rough';
 }
@@ -745,6 +828,7 @@ export const LIE_NAMES = {
   rough: 'Rough',
   deep: 'Deep Rough',
   bunker: 'Bunker',
+  waste: 'Desert',
   green: 'Green',
   fringe: 'Fringe',
   water: 'Water',

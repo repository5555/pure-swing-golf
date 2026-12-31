@@ -8,6 +8,7 @@
 // Leaves sway with the wind. Trees cast no real-time shadows (the shadow map only covers the golfer).
 import * as THREE from 'three';
 import { Tree } from './eztree.js';
+import { FLORA } from './flora.js';
 
 const NEAR = 45; // yards: closer than this a tree is drawn in 3D (further, the picture looks the same)
 const REBUCKET = 4; // yards the camera moves before near/far is worked out again
@@ -73,7 +74,8 @@ export function setTreeSun(dir) {
 const GLOW = 'vec3(1.25, 1.2, 0.5)';
 
 /** Leaves sway: the whole crown leans gently with the wind, and each leaf card flutters at its tip. */
-function addSway(mat) {
+function addSway(mat, glow = GLOW, own = false) {
+  mat.customProgramCacheKey = () => 'sway' + glow + own; // (or three.js takes them all for the same shader)
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = shared.time;
     sh.uniforms.uWind = shared.wind;
@@ -85,10 +87,12 @@ function addSway(mat) {
       `{
         vec3 sunV = normalize((viewMatrix * vec4(uSunW, 0.0)).xyz);
         float back = pow(max(dot(-normalize(vViewPosition), sunV), 0.0), 3.0);
-        outgoingLight += diffuseColor.rgb * ${GLOW} * back * 1.5;
+        outgoingLight += diffuseColor.rgb * ${glow} * back * 1.5;
       }
       #include <opaque_fragment>`
     );
+    // (cards of grass and brush: lit the same from either side, so none of them's a dark board)
+    if (own) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;');
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform vec2 uWind;')
       .replace(
@@ -121,6 +125,14 @@ function addSway(mat) {
 
 /** Grow one tree type: its geometry scaled to stand 1 unit tall on the origin. */
 function growType(type, tex) {
+  if (type.make) {
+    // a plant of our own making (flora.js)
+    const p = type.make();
+    const bare = new THREE.BufferGeometry(); // (it has no limbs apart)
+    bare.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3));
+    bare.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+    return { ...type, bg: bare, lg: p.geo, bark: new THREE.MeshBasicMaterial(), leaves: p.sways ? addSway(p.mat, p.sways, true) : p.mat, width: p.width };
+  }
   const t = new Tree();
   t.loadPreset(type.preset);
   type.tune?.(t.options);
@@ -186,7 +198,7 @@ function growType(type, tex) {
  * Pictures of each tree type for the far trees: each type drawn once, from the side, into a cell of one
  * texture. Lit like the course (sky light from above, sun from the front), so near and far trees match.
  */
-function bakeAtlas(renderer, types) {
+function bakeAtlas(renderer, types, edge = 0x2c4626) {
   const rows = Math.ceil(types.length / ATLAS_COLS);
   const rt = new THREE.WebGLRenderTarget(ATLAS_COLS * CELL, rows * CELL, { colorSpace: THREE.SRGBColorSpace, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
   const scene = new THREE.Scene();
@@ -198,7 +210,7 @@ function bakeAtlas(renderer, types) {
   const prev = { rt: renderer.getRenderTarget(), color: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha(), auto: renderer.autoClear, tone: renderer.toneMapping };
   renderer.setRenderTarget(rt);
   renderer.toneMapping = THREE.NoToneMapping; // the far-tree shader tone-maps the picture like the rest of the scene
-  renderer.setClearColor(0x2c4626, 0); // see-through, with a leafy colour so the edges don't go dark when blurred
+  renderer.setClearColor(edge, 0); // see-through, with a leafy colour so the edges don't go dark when blurred
   renderer.clear();
   renderer.autoClear = false;
   types.forEach((ty, i) => {
@@ -392,10 +404,11 @@ function farMaterial(atlas) {
   });
 }
 
-let kitPromise = null;
+const kits = {};
+let texP = null;
 /** Load the textures, grow the tree types and make their pictures (once, shared by every hole). */
-export function loadTreeKit(renderer) {
-  kitPromise ??= (async () => {
+export function loadTreeKit(renderer, land = 'woods') {
+  kits[land] ??= (async () => {
     const L = new THREE.TextureLoader();
     const load = (f, srgb = true) =>
       L.loadAsync(`assets/trees/${f}`).then((t) => {
@@ -404,13 +417,14 @@ export function loadTreeKit(renderer) {
         t.anisotropy = 4;
         return t;
       });
-    const [oakL, ashL, aspenL, pineL, oakB, birchB, pineB] = await Promise.all(
+    texP ??= Promise.all(
       ['oak_leaves.png', 'ash_leaves.png', 'aspen_leaves.png', 'pine_leaves.png', 'oak_bark.jpg', 'birch_bark.jpg', 'pine_bark.jpg'].map((f) => load(f))
     );
+    const [oakL, ashL, aspenL, pineL, oakB, birchB, pineB] = await texP;
     for (const t of [oakL, ashL, aspenL, pineL]) t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
     const tex = { leaf: { oak: oakL, ash: ashL, aspen: aspenL, pine: pineL }, bark: { oak: oakB, birch: birchB, pine: pineB } };
-    const types = TYPES.map((ty) => growType(ty, tex));
-    const atlas = bakeAtlas(renderer, types);
+    const types = (FLORA[land]?.types || TYPES).map((ty) => growType(ty, tex));
+    const atlas = bakeAtlas(renderer, types, FLORA[land]?.edge);
     const top = bakeTopAtlas(renderer, types);
     const far = farMaterial(atlas);
     far.uniforms.uAtlas.value = atlas.tex;
@@ -419,7 +433,7 @@ export function loadTreeKit(renderer) {
     far.uniforms.uWind = shared.wind;
     return { types, atlas, top, far, near: NEAR };
   })();
-  return kitPromise;
+  return kits[land];
 }
 
 /**
@@ -439,17 +453,18 @@ export function plantForest(kit, trees, H) {
 
   // Each tree: its type, where it stands and how it's turned, sized and tinted.
   const plants = trees.map((t) => {
-    const kinds = t.bush ? BUSHES : t.pine ? PINES : BROAD;
+    const own = t.as ? types.findIndex((q) => q.as === t.as) : -1;
+    const kinds = own >= 0 ? [own] : t.bush ? BUSHES : t.pine ? PINES : BROAD;
     // (mixed by how the tree is turned as well, so every type turns up whatever range v covers)
     const ti = kinds[(t.v + Math.floor(t.rot * 7)) % kinds.length];
     const h = t.pine ? t.h * 1.15 : t.h;
     q.setFromAxisAngle(UPV, t.rot);
-    p.set(t.x, H(t.x, t.y) - 0.3, t.y);
+    p.set(t.x, H(t.x, t.y) - (own >= 0 ? 0.04 * h : 0.3), t.y);
     sc.set(h, h, h);
     const mat = new THREE.Matrix4().compose(p, q, sc);
     const k = (t.v * 37 + Math.floor(t.rot * 100)) % 9;
     const col = new THREE.Color().setRGB(0.88 + k * 0.025, 0.92 + ((k * 5) % 9) * 0.015, 0.85 + ((k * 7) % 9) * 0.02);
-    const plant = { x: t.x, z: t.y, ti, mat, col, h, width: types[ti].width * h, kind: types[ti].kind, base: p.y };
+    const plant = { x: t.x, z: t.y, ti, mat, col, h, width: types[ti].width * h, kind: types[ti].kind, own: own >= 0, base: p.y };
     byType[ti].push(plant);
     return plant;
   });

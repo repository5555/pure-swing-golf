@@ -20,6 +20,9 @@ import { buildTerrain, WATER_LEVEL, fbm, worldGround } from './terrain.js';
 import { CLUBS, shotLanding } from './shot.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SKIES } from './skies.js';
+import { LANDS, boulders } from './lands.js';
+import { openGround } from './course.js';
+import { Gallery } from './crowd.js';
 import { loadTreeKit, plantForest, mapTrees, setTreeSun } from './trees.js';
 import { GrassField } from './grass.js';
 import { LEVELS, ORDER, graphicsChip, guessLevel, slower } from './quality.js';
@@ -564,8 +567,22 @@ function treeShade(plants, box, sun, hole) {
   };
   // under every crown the sky is blocked as well as the sun: a soft shade round each trunk, whatever the
   // sun's angle, so trees sit in their own shade and a wood's floor is dim
+  // (small plants: one plain oval of shade each. There are thousands of them in the desert)
+  const small = (p) => p.own && p.kind === 'bush' && p.h < 1.6;
+  g.fillStyle = 'rgb(175,175,175)';
+  g.setTransform(S, 0, 0, S, -box.x * S, -box.y * S);
+  g.beginPath();
+  for (const p of plants) {
+    if (!small(p) || p.x < box.x - 2 || p.z < box.y - 2 || p.x > box.x + box.z + 2 || p.z > box.y + box.w + 2) continue;
+    const q = p.h * run * 0.42;
+    const r = p.width * 0.34;
+    g.moveTo(p.x + dx * q + Math.cos(ang) * (r + q), p.z + dz * q + Math.sin(ang) * (r + q));
+    g.ellipse(p.x + dx * q, p.z + dz * q, r + q, r, ang, 0, 6.284);
+  }
+  g.fill();
   for (const p of plants) {
     if (p.x < box.x - 20 || p.z < box.y - 20 || p.x > box.x + box.z + 20 || p.z > box.y + box.w + 20) continue;
+    if (p.kind === 'grass' || small(p)) continue;
     const r = p.width * (p.kind === 'pine' ? 0.42 : 0.55);
     g.setTransform(S, 0, 0, S, -box.x * S, -box.y * S);
     const gr = g.createRadialGradient(p.x, p.z, 0, p.x, p.z, r);
@@ -578,8 +595,33 @@ function treeShade(plants, box, sun, hole) {
   }
   for (const p of plants) {
     if (p.x < box.x - 40 || p.z < box.y - 40 || p.x > box.x + box.z + 40 || p.z > box.y + box.w + 40) continue;
+    if (p.kind === 'grass' || small(p)) continue; // (too fine to throw one)
+    const post = p.kind === 'post'; // (a cactus: a plain upright one)
     const pine = p.kind === 'pine';
     const bush = p.kind === 'bush';
+    if (post) {
+      g.setTransform(S, 0, 0, S, -box.x * S, -box.y * S);
+      g.strokeStyle = 'rgb(225,225,225)';
+      g.lineCap = 'round';
+      const at = (k, o = 0) => [p.x + dx * p.h * run * k - dz * o, p.z + dz * p.h * run * k + dx * o];
+      g.lineWidth = p.h * 0.1;
+      g.beginPath();
+      g.moveTo(p.x, p.z);
+      g.lineTo(...at(1));
+      g.stroke();
+      if (p.width > p.h * 0.25) {
+        // its arms
+        g.lineWidth = p.h * 0.07;
+        g.beginPath();
+        for (const o of [-1, 1]) {
+          g.moveTo(...at(0.45));
+          g.lineTo(...at(0.48, o * p.width * 0.4));
+          g.lineTo(...at(0.78, o * p.width * 0.4));
+        }
+        g.stroke();
+      }
+      continue;
+    }
     const lo = p.h * (bush ? 0.1 : pine ? 0.15 : 0.3); // bottom and top of the crown
     const hi = p.h;
     const r = p.width * (pine ? 0.4 : 0.45);
@@ -632,6 +674,7 @@ function treeShade(plants, box, sun, hole) {
   ag.globalCompositeOperation = 'lighten';
   ag.setTransform(S, 0, 0, S, -box.x * S, -box.y * S);
   for (const p of plants) {
+    if (p.kind === 'grass' || small(p)) continue;
     if (p.x < box.x - 5 || p.z < box.y - 5 || p.x > box.x + box.z + 5 || p.z > box.y + box.w + 5) continue;
     const bush = p.kind === 'bush';
     const r = bush ? p.width * 0.42 : Math.min(2.4, Math.max(0.9, p.width * 0.16));
@@ -682,8 +725,15 @@ function surfaceTexture(hole, ground) {
   const g = c.getContext('2d');
   g.setTransform(S, 0, 0, S, -ground.x * S, -ground.y * S);
   g.lineJoin = 'round';
-  g.fillStyle = 'rgb(255,0,0)';
+  g.fillStyle = hole.rim ? 'rgb(34,0,0)' : 'rgb(255,0,0)'; // (34: bare desert, which is lit as sand is; see WASTE in the ground's shader)
   g.fillRect(ground.x, ground.y, ground.w, ground.h);
+  if (hole.rim) {
+    g.strokeStyle = 'rgb(255,0,0)';
+    for (const [p, yd] of [...hole.fairwayPaths.map((f) => [f, hole.rim.fairway]), [hole.greenPath, hole.rim.green], [hole.teePath, hole.rim.tee]]) {
+      g.lineWidth = yd * 2;
+      g.stroke(p);
+    }
+  }
   if (hole.world) {
     const L = coastLayers(hole, ground.x, ground.y, ground.w, ground.h);
     g.imageSmoothingEnabled = false;
@@ -756,7 +806,8 @@ function gridSurface(x0, z0, w, h, nx, nz, pos) {
  */
 const GREY = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
 GREY.needsUpdate = true;
-const ROCK_PH = { uCliffPh: { value: GREY }, uStonePh: { value: GREY }, uRockPh: { value: 0 } };
+// (uRockTint: the bare rock's colour next to the coast's; the last number 1 where it's dry: no moss, nothing wet)
+const ROCK_PH = { uRockTint: { value: new THREE.Vector4(1, 1, 1, 0) }, uCliffPh: { value: GREY }, uStonePh: { value: GREY }, uRockPh: { value: 0 } };
 let rockPhAsked = false;
 function loadRockPhotos() {
   if (rockPhAsked) return;
@@ -806,19 +857,22 @@ const ROCK_GLSL = `
 uniform sampler2D uCliffPh;
 uniform sampler2D uStonePh;
 uniform float uRockPh;
+uniform vec4 uRockTint;
 #ifdef LITE
-vec3 rockTone(vec3 p, vec3 n, sampler2D tex) {
+vec3 rockTone(vec3 p0, vec3 n, sampler2D tex) {
+  vec3 p = p0 * (1.0 - 0.68 * uRockTint.w); // (in the desert, everything about it bigger)
   vec2 at = abs(n.x) > abs(n.z) ? p.zy : p.xy;
   float big = texture2D(tex, at * 0.045).r;
   float fine = texture2D(tex, at * 0.4).r;
   float band = p.y * 0.6 + big * 6.0;
   vec3 c = mix(vec3(0.30, 0.29, 0.27), vec3(0.46, 0.40, 0.32), fract(sin(floor(band) * 91.7) * 4375.85));
   c *= (1.0 - 0.45 * smoothstep(0.8, 0.97, fract(band))) * (0.65 + 0.7 * fine);
-  c = mix(c, vec3(0.24, 0.30, 0.15), smoothstep(0.55, 0.88, n.y) * smoothstep(0.3, 0.6, big) * 0.85);
-  return mix(c, c * 0.4, 1.0 - smoothstep(0.2, 2.8, p.y));
+  c = mix(c, vec3(0.24, 0.30, 0.15), smoothstep(0.55, 0.88, n.y) * smoothstep(0.3, 0.6, big) * 0.85 * (1.0 - uRockTint.w));
+  return mix(c, c * 0.4, (1.0 - smoothstep(0.2, 2.8, p.y)) * (1.0 - uRockTint.w)) * uRockTint.rgb;
 }
 #else
-vec3 rockTone(vec3 p, vec3 n, sampler2D tex) {
+vec3 rockTone(vec3 p0, vec3 n, sampler2D tex) {
+  vec3 p = p0 * (1.0 - 0.68 * uRockTint.w);
   vec3 w = pow(abs(n), vec3(4.0));
   w /= (w.x + w.y + w.z);
   float big = texture2D(tex, p.zy * 0.045).r * w.x + texture2D(tex, p.xz * 0.045).r * w.y + texture2D(tex, p.xy * 0.045).r * w.z;
@@ -842,7 +896,7 @@ vec3 rockTone(vec3 p, vec3 n, sampler2D tex) {
     // looked up only where a face turns that way, and the second, larger size (so the repeat doesn't
     // show) only within 90 yd
     vec2 sc = vec2(0.085, 0.12);
-    float far = smoothstep(60.0, 90.0, distance(p, cameraPosition));
+    float far = smoothstep(60.0, 90.0, distance(p0, cameraPosition));
     float ph = 0.0;
     if (w.x > 0.02) {
       float v = texture2D(uCliffPh, p.zy * sc).r;
@@ -863,14 +917,14 @@ vec3 rockTone(vec3 p, vec3 n, sampler2D tex) {
     c *= mix(1.0, clamp(ph * 2.0, 0.25, 1.8), uRockPh);
   }
   float up = smoothstep(0.55, 0.88, n.y);
-  c = mix(c, vec3(0.24, 0.30, 0.15) * (0.75 + 0.5 * fine), up * smoothstep(0.3, 0.6, big) * 0.85);
-  float wet = 1.0 - smoothstep(0.2, 2.8, p.y);
+  c = mix(c, vec3(0.24, 0.30, 0.15) * (0.75 + 0.5 * fine), up * smoothstep(0.3, 0.6, big) * 0.85 * (1.0 - uRockTint.w));
+  float wet = (1.0 - smoothstep(0.2, 2.8, p.y)) * (1.0 - uRockTint.w);
   c = mix(c, c * 0.4 + vec3(0.01, 0.025, 0.012) * (1.0 - smoothstep(0.4, 1.4, p.y)), wet);
-  return c;
+  return c * uRockTint.rgb;
 }
 #endif
 `;
-const ROCK_ON = { value: 0 }; // 1 on the coastal holes
+const ROCK_ON = { value: 0 }; // 1 on the coastal holes, 2 in the desert
 
 const NO_CUT = { value: new THREE.Vector4(1e9, 1e9, -1e9, -1e9) };
 function groundMaterial(map, opts = {}, cut = NO_CUT) {
@@ -969,7 +1023,7 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
             if (sandW > 0.01) {
               a = mix(a, 0.5 + (texture2D(uSandPh, vWPos.xz * uPhTune.w).r - 0.5) * 2.2, sandW);
               // raked: soft ridges that wander a little, seen up close
-              float rk = sin(dot(vWPos.xz, vec2(0.83, 0.55)) * 7.5 + c * 16.0 + b * 7.0);
+              float rk = sin(dot(vWPos.xz, vec2(0.83, 0.55)) * 7.5 + c * 16.0 + b * 7.0) * (1.0 - smoothstep(0.122, 0.129, len)); // (WASTE: nobody rakes the desert)
               a += rk * 0.22 * sandW * (1.0 - smoothstep(6.0, 40.0, camD));
             }
           } else {
@@ -1013,7 +1067,7 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
           if (wn.y < 0.0) wn = -wn;
           // (how steep goes by the rounded ground, or a bank only just steep enough comes out in tiles)
           float rockW = 1.0 - smoothstep(0.42, 0.72, mix(wn.y, inverseTransformDirection(normalize(vNormal), viewMatrix).y, 0.85));
-          rockW = max(rockW, (1.0 - smoothstep(0.6, 2.2, vWPos.y)) * (1.0 - smoothstep(0.82, 0.95, wn.y)));
+          if (uRockOn < 1.5) rockW = max(rockW, (1.0 - smoothstep(0.6, 2.2, vWPos.y)) * (1.0 - smoothstep(0.82, 0.95, wn.y)));
           if (rockW > 0.01) diffuseColor.rgb = mix(diffuseColor.rgb, rockTone(vWPos, wn, uDetail), rockW);
         }
         #ifndef LITE
@@ -1042,6 +1096,8 @@ const HILL = {
   sand: new THREE.Color('#c9b98d'),
   grass: new THREE.Color('#7d8346'),
   conifer: new THREE.Color('#1f3a25'),
+  brush: new THREE.Color('#6b6a3e'),
+  dune: new THREE.Color('#9b9150'),
 };
 
 /**
@@ -1579,6 +1635,8 @@ export class ShotView {
     this.whenTrees = Promise.race([trees, new Promise((ok) => setTimeout(ok, 6000))]);
     loadTreeKit(r)
       .then((kit) => {
+        (this.kits ??= {}).woods = kit;
+        if ((this.kitFor || 'woods') !== 'woods') return;
         this.treeKit = kit;
         if (this.level) kit.near = kit.far.uniforms.uNear.value = LEVELS[this.level].trees;
         if (this.hole) this.replantTrees();
@@ -1592,6 +1650,7 @@ export class ShotView {
     this.scene.fog = new THREE.Fog(SKY_HORIZON.clone(), 150, 950);
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.05, 2500);
 
+    this.gallery = new Gallery(this.scene, SUN_DIR);
     this.hemi = new THREE.HemisphereLight(0xd9e8ff, 0x3a5228, 1.02);
     this.scene.add(this.hemi);
     this.timeKey = 'midday';
@@ -1875,7 +1934,11 @@ export class ShotView {
   }
 
   setHole(hole, ground, noise) {
-    ROCK_ON.value = hole.world ? 1 : 0;
+    const land = LANDS[hole.land];
+    ROCK_ON.value = hole.land === 'desert' ? 2 : hole.world && !land ? 1 : 0;
+    ROCK_PH.uRockTint.value.set(...(land?.rock || [1, 1, 1]), land?.rock ? 1 : 0);
+    if (land?.rock) loadRockPhotos();
+    this.useKit(hole.land || 'woods');
     this.clearGhosts();
     this.hideBall = false;
     this.applyTime(hole);
@@ -1969,6 +2032,18 @@ export class ShotView {
     this.seatCup();
     this.buildSlope(hole);
     this.freeOld(old);
+    this.gallery.setHole(hole, H, this.crowdLight());
+  }
+
+  /** The light on people out on the course now, next to midday's. */
+  crowdLight() {
+    const at = (t) => {
+      const s = new THREE.Color(t.sun).multiplyScalar(t.sunI * 0.62);
+      return s.add(new THREE.Color(t.hemi[0]).multiplyScalar(t.hemi[2] * 0.8));
+    };
+    const a = at(TIMES[this.timeKey] || TIMES.midday);
+    const b = at(TIMES.midday);
+    return new THREE.Vector3(a.r / b.r, a.g / b.g, a.b / b.b);
   }
 
   /** What the hole's meshes hold on the GPU: geometries (and instance buffers) and textures. */
@@ -2007,14 +2082,16 @@ export class ShotView {
     const ext = 900;
     const W = w + ext * 2;
     const D = h + ext * 2;
-    const step = hole.world ? 10 : 16;
+    const land = LANDS[hole.land];
+    const desert = hole.land === 'desert';
+    const step = hole.world || desert ? 10 : 16;
     const geo = new THREE.PlaneGeometry(W, D, Math.round(W / step), Math.round(D / step));
     geo.rotateX(-Math.PI / 2);
     geo.translate(w / 2, 0, h / 2);
     const pos = geo.attributes.position;
     const col = new Float32Array(pos.count * 3);
-    const a = new THREE.Color('#284a28');
-    const b = new THREE.Color('#3e6a33');
+    const a = new THREE.Color(desert ? '#a87a55' : '#284a28');
+    const b = new THREE.Color(desert ? '#c49a70' : '#3e6a33');
     const c = new THREE.Color();
     const s = hole.seed * 3 + 1;
     for (let i = 0; i < pos.count; i++) {
@@ -2040,8 +2117,9 @@ export class ShotView {
         if (wd.sea || wd.h < 0.2) c.copy(HILL.bed).lerp(HILL.deep, Math.min(1, -wd.h / 12));
         else if (wd.cliff > 0.35) c.copy(HILL.rock).multiplyScalar(0.85 + 0.3 * fbm(x / 9, z / 9, 7, 2));
         else if (wd.beach > 0.25) c.copy(HILL.sand);
+        else if (hole.land) c.copy(HILL.dune).multiplyScalar(0.85 + 0.35 * fbm(x / 24, z / 24, s + 5, 2));
         else c.lerp(HILL.grass, Math.min(1, wd.coastal * 1.2)).lerp(HILL.conifer, 0.35 * (1 - wd.coastal));
-      }
+      } else if (desert && fbm(x / 13, z / 13, s + 5, 2) > 0.56) c.lerp(HILL.brush, 0.45); // (brush, too far off to draw)
       col[i * 3] = c.r;
       col[i * 3 + 1] = c.g;
       col[i * 3 + 2] = c.b;
@@ -2049,7 +2127,7 @@ export class ShotView {
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.computeVertexNormals();
     const hm = new THREE.MeshLambertMaterial({ vertexColors: true });
-    if (hole.world) {
+    if (hole.world || desert) {
       // (the far cliffs: the same rock as the near ones, on the steep faces)
       DETAIL ??= detailTexture();
       loadRockPhotos();
@@ -2184,7 +2262,13 @@ export class ShotView {
   /** Rocks: boulders at the foot of the cliffs and round the sea stacks, and a few out on the bluffs. */
   buildRocks(hole) {
     this.rocks = this.rockSpots = null;
-    if (!hole.world) return;
+    if (hole.land === 'desert') {
+      loadRockPhotos();
+      if (rockShapes) this.placeRocks(hole.boulders ??= boulders(hole, (x, y, r) => openGround(hole, x, y, r)));
+      else loadRockShapes().then((sh) => sh && this.hole === hole && this.buildRocks(hole));
+      return;
+    }
+    if (!hole.world || hole.land) return;
     const H = this.hAt;
     const { w, h } = hole.bounds;
     const rnd = mulberry32(hole.seed * 29 + 11);
@@ -2256,7 +2340,7 @@ export class ShotView {
             vec3 c = rockTone(vRP, rn, uDetail) * 1.15;
             c *= mix(1.0, clamp(vRC.x * 2.0, 0.35, 1.45), 0.85); // the scan's own crevices
             // and its moss, above the splash zone
-            float moss = vRC.y * smoothstep(1.5, 4.0, vRP.y) * (0.5 + 0.5 * smoothstep(-0.2, 0.6, rn.y));
+            float moss = (1.0 - uRockTint.w) * vRC.y * smoothstep(1.5, 4.0, vRP.y) * (0.5 + 0.5 * smoothstep(-0.2, 0.6, rn.y));
             c = mix(c, vec3(0.2, 0.27, 0.12) * clamp(vRC.x * 2.0, 0.5, 1.3), moss * 0.85);
             diffuseColor.rgb *= c;
           }`
@@ -2315,7 +2399,7 @@ export class ShotView {
    * dark roof, windows lit warm. Built only for the holes it can be seen from.
    */
   buildClubhouse(hole) {
-    if (!hole.world) return;
+    if (!hole.world || hole.land) return;
     const [x, z] = hole.frame.toLocal(CLUBHOUSE.x, CLUBHOUSE.y);
     const { w, h } = hole.bounds;
     if (x < -500 || z < -500 || x > w + 500 || z > h + 500) return;
@@ -2577,8 +2661,10 @@ export class ShotView {
     this.hemi.intensity = t.hemi[2] * (this.starring ? 1.7 : 1);
     this.renderer.toneMappingExposure = t.exposure;
     this.placeLight();
-    this.scene.fog.near = t.fog[0];
-    this.scene.fog.far = t.fog[1];
+    this.gallery.setLight(this.crowdLight());
+    const fog = LANDS[hole.land]?.fog;
+    this.scene.fog.near = fog ? fog[0] * (t.fog[0] / 150) : t.fog[0];
+    this.scene.fog.far = fog ? fog[1] * (t.fog[1] / 950) : t.fog[1];
     this.seaColors = t.sea;
     if (this.ocean) {
       const u = this.ocean.material.uniforms;
@@ -2804,11 +2890,34 @@ export class ShotView {
     return [...fill, ...bushes];
   }
 
+  /** The plants that grow in this country: grown (and their pictures taken) the first time they're wanted. */
+  useKit(land) {
+    this.kitFor = land;
+    this.kits ??= {};
+    this.treeKit = this.kits[land] || null;
+    if (this.treeKit) return void (this.treeKit.near = this.treeKit.far.uniforms.uNear.value = LEVELS[this.level || 'high'].trees);
+    if (land === 'woods') return; // (those load as the game starts: see the constructor)
+    loadTreeKit(this.renderer, land)
+      .then((kit) => {
+        this.kits[land] = kit;
+        if (this.kitFor !== land) return;
+        this.treeKit = kit;
+        if (this.level) kit.near = kit.far.uniforms.uNear.value = LEVELS[this.level].trees;
+        if (this.hole) this.replantTrees();
+      })
+      .catch((e) => console.warn('Plants not loaded.', e));
+  }
+
   buildTrees(hole) {
     this.forest = null;
     if (SURF.uShade.value !== NO_SHADE) SURF.uShade.value.dispose();
     SURF.uShade.value = NO_SHADE;
     this.oldTrees = [];
+    if (hole.land) {
+      this.treeData = [...hole.trees, ...hole.scrub];
+      if (this.treeKit) this.plantTrees();
+      return;
+    }
     const H = this.hAt;
     const rnd = mulberry32(hole.seed * 17 + 3);
     // Indexed (shared-vertex) spheres so the crowns shade smoothly; lumpy so they read as foliage;
@@ -2986,12 +3095,13 @@ export class ShotView {
     const cx = w / 2;
     const cz = h / 2;
     const rnd = mulberry32(hole.seed * 41 + 5);
-    const layers = [
+    const layers = LANDS[hole.land]?.ridges || [
       { r: 720, lo: 45, hi: 120, haze: 0.3, col: 0x2a5236 },
       { r: 1050, lo: 95, hi: 230, haze: 0.5, col: 0x3a5a58 },
     ];
     for (const L of layers) {
-      if (hole.world && L.r < 900) continue; // (the property's own hills stand in for the nearer ridge)
+      const onLand = hole.world && !hole.land;
+      if (onLand && L.r < 900) continue; // (the property's own hills stand in for the nearer ridge)
       const seg = 220;
       const ph = [rnd() * 9, rnd() * 9, rnd() * 9];
       const v = [];
@@ -3002,16 +3112,34 @@ export class ShotView {
       for (let i = 0; i <= seg; i++) {
         const a = (i / seg) * Math.PI * 2;
         const n = 0.5 + 0.3 * Math.sin(a * 3 + ph[0]) + 0.15 * Math.sin(a * 7 + ph[1]) + 0.05 * Math.sin(a * 19 + ph[2]) + (rnd() - 0.5) * 0.04;
-        let y = L.lo + (L.hi - L.lo) * Math.max(0, Math.min(1, n));
+        let k01 = Math.max(0, Math.min(1, n));
+        // (tables of rock: sheer sides, level tops, at two or three heights)
+        if (L.mesa) k01 += ((Math.floor(k01 * 4) + Math.min(1, ((k01 * 4) % 1) * 5)) / 4 - 0.08 - k01) * L.mesa;
+        let y = L.lo + (L.hi - L.lo) * k01;
+        if (hole.sea && hole.coastDist(cx + Math.cos(a) * L.r, cz + Math.sin(a) * L.r) < 150) y = -30; // (out to sea there's nothing)
         const x = cx + Math.cos(a) * L.r;
         const z = cz + Math.sin(a) * L.r;
-        if (hole.world) {
+        if (onLand) {
           const [px, py] = hole.frame.toProp(x, z);
           const sk = skylineAt(px, py) * (L.r > 900 ? 1.25 : 0.7);
           // only real mountains: where the skyline is low (along the coast) the ring drops out of sight,
           // or from up high (the ball's flight) its top shows as a thin grey shelf floating over the land
           const k = Math.min(1, Math.max(0, (sk - 40) / 50));
           y = -30 + (sk + 30) * k * k * (3 - 2 * k);
+        }
+        if (L.mesa) {
+          const rows = 6;
+          const lit = 1 + 0.1 * Math.cos(a - 2.4 + 0.9 * Math.sin(a * 23 + ph[1]));
+          for (let q = 0; q <= rows; q++) {
+            v.push(x, -30 + ((y + 30) * q) / rows, z);
+            const k = lit * (q % 2 ? 1.05 : 0.93);
+            col.push(base.r * k, base.g * k, base.b * k);
+            if (i < seg && q < rows) {
+              const o = i * (rows + 1) + q;
+              idx.push(o, o + 1, o + rows + 1, o + 1, o + rows + 2, o + rows + 1);
+            }
+          }
+          continue;
         }
         v.push(x, -30, z, x, y, z);
         col.push(base.r, base.g, base.b, top.r, top.g, top.b);
@@ -3822,7 +3950,9 @@ export class ShotView {
     const iron = club.id !== 'DR' && club.id !== '3W';
     const clean = label !== 'Topped' && label !== 'Thin';
     const fat = label === 'Heavy' || label === 'Chunked';
-    if (lie === 'bunker') {
+    if (lie === 'waste') {
+      this.fx.sand('picked', at, f);
+    } else if (lie === 'bunker') {
       const wedge = club.id === 'PW' || club.id === 'SW';
       this.fx.sand(fat ? 'fat' : label === 'Thin' || label === 'Topped' || !wedge ? 'picked' : 'blast', at, f);
     } else if (iron && clean && (lie === 'fairway' || lie === 'firstcut' || lie === 'fringe')) {
@@ -4049,6 +4179,8 @@ export class ShotView {
     const posed = this.golfer.root.visible;
     if (posed) this.golfer.pose(swing);
     this.fx.update(dt, this.camera, this.stage.h || this.renderer.domElement.height);
+    this.gallery.group.visible = this.gallery.count > 0 && G.state !== 'title' && !this.titleCam;
+    this.gallery.update(dt, this.ball.position, this.stage.keeping && this.stage.strip >= 0);
 
     // Sun + shadow follow the golfer.
     this.sun.target.position.copy(gp).y += 0.95;
@@ -4285,7 +4417,7 @@ export class ShotView {
       this.ocean.material.uniforms.uTime.value = airT;
       this.ocean.material.uniforms.uWind.value = G.wind?.mph ?? 8;
     }
-    if (this.hole?.world) {
+    if (this.hole?.world) { // (by the sea)
       this.birds ??= new Seabirds(this.scene);
       this.birds.update(Math.min(0.1, dt || 0.016), now / 1000, this.camPos, this.camera.getWorldDirection(this.lookDir ??= new THREE.Vector3()), this.seaward);
     } else if (this.birds) this.birds.mesh.count = 0;
@@ -4749,6 +4881,8 @@ export class ShotView {
     const L = LEVELS[key];
     if (!L) return;
     this.level = key;
+    this.gallery.cap = { high: 1, medium: 0.7, low: 0.45, basic: 0.2, phone: 0.17 }[key] ?? 0.6;
+    this.gallery.resize();
     if (setLite(L.lite, this.scene) && this.prepared) this.stage.ready();
     this.golfer.simple(LITE.on);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, L.ratio));
