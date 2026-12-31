@@ -1,6 +1,5 @@
 // DOM overlay: hole card, wind, club picker, spin, shot report, toasts, overlays.
 import { LIE_NAMES } from './course.js';
-import { drawLie } from './ballart.js';
 import { lieEffect, flightName } from './shot.js';
 import { TUNING, strikeColor } from './swing.js';
 import { renderClub, BALL_R } from './clubart.js';
@@ -36,8 +35,6 @@ export function setHole(hole, holeCount) {
   setLabels('Shot', 'To Pin', '');
   $('chHole').textContent = `Hole ${hole.number}`;
   $('chPar').textContent = `Par ${hole.par}`;
-  $('padPinLabel').textContent = 'to pin';
-  $('padPinLabel').classList.remove('read');
   document.body.classList.remove('on-range');
 }
 
@@ -57,7 +54,7 @@ export function setRange() {
   setLabels('Ball', 'Last', 'Best');
   $('chHole').textContent = 'Range';
   $('chPar').textContent = 'Practice';
-  document.body.classList.add('on-range'); // (there's no pin to be so far from: nothing on the swing pad)
+  document.body.classList.add('on-range'); // (there's no pin to be so far from)
 }
 
 function setLabels(a, b, c) {
@@ -78,7 +75,7 @@ export function setStatus({ strokes, toPin, onGreen, lie }) {
   $('stroke').textContent = strokes + 1;
   $('toPin').textContent = onGreen ? `${Math.round(toPin * 3)} ft` : `${Math.round(toPin)} y`;
   $('chShot').textContent = `Shot ${strokes + 1}`;
-  $('padPinVal').textContent = $('toPin').textContent;
+  $('chPin').textContent = $('toPin').textContent;
 }
 
 // The wind arrow points where the wind blows as you see it: straight down is into your face. On the
@@ -106,7 +103,7 @@ export function setWindView(heading) {
 
 export function setClub(club, carry) {
   $('clubName').textContent = club.name;
-  $('clubCarry').textContent = club.putter ? `up to ${Math.round(30 * 3)} ft` : `${Math.round(carry)} y carry`;
+  $('clubCarry').textContent = club.putter ? `up to ${Math.round(30 * 3)} ft` : `${Math.round(carry)} y`;
 }
 
 function prepCanvas(c) {
@@ -159,7 +156,7 @@ function drawLoft(c, club, loftDeg, adj) {
   ctx.stroke();
   arrowHead(ctx, ex, ey, Math.atan2(ey - by, ex - bx), 3.5);
 }
-const face0 = (club) => (club?.id === 'DR' || club?.id === '3W' ? 0 : 0.003);
+const face0 = (club) => (club?.wood ? 0 : 0.003);
 
 /** Feet from above with the target straight up: the toe line swings open (left) or closed (right). */
 function drawStance(c, deg) {
@@ -228,8 +225,6 @@ export function setSetup(club, adj, stance, strain = null) {
   $('stanceNote').textContent = st === 0 ? 'Straight' : st < 0 ? (st <= -6 ? 'Big Fade' : 'Fade') : st >= 6 ? 'Big Draw' : 'Draw';
 }
 
-let shownLie = null;
-/** The lie under the spin ball: a picture of how the ball sits, and what it costs. */
 /** "▼ 4 in Downhill" — how far the hole is above or below the ball (rise in yards). */
 export function riseText(rise, feet = false) {
   const inches = Math.abs(rise) * 36;
@@ -242,41 +237,31 @@ export function riseText(rise, feet = false) {
  * The hole above or below, and the distance it plays: "▲ Pin 12 ft above · Plays 168 y" (off the green: said
  * of the pin, so it isn't mixed up with an uphill or downhill lie), or "▼ 5 in Downhill · Plays 25 ft" (putts).
  */
-export function readText(read, short = false) {
+export function readText(read) {
   const len = read.yards ? `${Math.round(read.plays)} y` : `${Math.round(read.plays * 3)} ft`;
   let rise = riseText(read.rise, read.yards);
-  if (read.yards && rise !== 'Level') rise = rise.replace(/^(.) (.+) (Uphill|Downhill)$/, (m, a, amt, w) => `${a} ${short ? '' : 'Pin '}${amt} ${w === 'Uphill' ? 'above' : 'below'}`);
-  else if (short) rise = rise.replace(/ (Uphill|Downhill)$/, '');
-  if (short) return `<span>${rise}</span> <span>plays ${len}</span>`;
+  if (read.yards && rise !== 'Level') rise = rise.replace(/^(.) (.+) (Uphill|Downhill)$/, (m, a, amt, w) => `${a} Pin ${amt} ${w === 'Uphill' ? 'above' : 'below'}`);
   return `${rise} · Plays ${len}`;
 }
 
+/** How the ball's lying and what that costs, in words (the swing pad shows it: see swing.js). */
 export function setLie(lie, club, slope, read = null) {
-  if (lie !== shownLie) {
-    shownLie = lie;
-    drawLie($('lieBack'), $('lieFront'), lie, { cx: 42, cy: 40, r: 32 });
-  }
   $('lieLabel').textContent = LIE_NAMES[lie] || lie;
-  // A sloping lie: tilt the picture (seen from behind, the golfer on the left) and say which way.
   const sl = !club.putter && slope ? slope : { across: 0, along: 0 };
-  const tilt = Math.max(-17, Math.min(17, -sl.across * 1.5)) * (HAND.left ? -1 : 1);
-  for (const id of ['lieBack', 'lieFront']) $(id).style.transform = `rotate(${tilt.toFixed(1)}deg)`;
   $('lieSlope').textContent = slopeText(sl);
   // the hole above or below, and the distance it plays (putting: the flat-green length to pull the meter to)
   $('lieElev').textContent = read ? readText(read) : '';
   const cost = $('lieCost');
-  const pinLabel = $('padPinLabel');
-  const say = read ? readText(read, true) : 'to pin';
-  if (pinLabel.innerHTML !== say) pinLabel.innerHTML = say;
-  pinLabel.classList.toggle('read', !!read);
+  if (club.putter) $('clubCarry').textContent = read ? `plays ${Math.round(read.plays * 3)} ft` : `up to ${Math.round(30 * 3)} ft`; // (what to pull the meter back to)
   if (club.putter) {
     cost.textContent = lie === 'green' ? 'Putting' : '';
     cost.classList.remove('bad');
-    return;
+    return { name: LIE_NAMES[lie] || lie, cost: '', bad: false, slope: '' };
   }
   const pct = Math.round((1 - lieEffect(club, lie).carry) * 100);
   cost.textContent = pct <= 0 ? 'Full Distance' : `−${pct}% Distance`;
   cost.classList.toggle('bad', pct >= 15);
+  return { name: LIE_NAMES[lie] || lie, cost: pct <= 0 ? '' : `−${pct}%`, bad: pct >= 15, slope: slopeText(sl) };
 }
 
 /** "Ball Above Feet · Downhill" — or nothing for a flat lie. */
@@ -287,20 +272,6 @@ export function slopeText(sl) {
   if (sl.along > 2.5) out.push('Uphill');
   else if (sl.along < -2.5) out.push('Downhill');
   return out.join(' · ');
-}
-
-let lieTimer = 0;
-/** Pop up the lie for a moment (compact layout, where the lie card is tucked away). */
-export function flashLie() {
-  const t = $('lieToast');
-  $('lieToastName').textContent = $('lieLabel').textContent;
-  const cost = $('lieCost');
-  $('lieToastCost').textContent = cost.textContent;
-  $('lieToastCost').classList.toggle('bad', cost.classList.contains('bad'));
-  $('lieToastSlope').textContent = [$('lieSlope').textContent, $('lieElev').textContent].filter(Boolean).join(' · ');
-  t.classList.add('show');
-  clearTimeout(lieTimer);
-  lieTimer = setTimeout(() => t.classList.remove('show'), 2800);
 }
 
 export function setSpin(s) {
@@ -400,7 +371,7 @@ function meter(label, value, g, pos, zone, ends) {
 }
 
 function faceMm(club) {
-  return club?.putter ? 30 : club?.id === 'DR' ? 48 : club?.id === '3W' ? 40 : 32; // half the hitting area, mm
+  return club?.putter ? 30 : club?.id === 'DR' ? 48 : club?.wood ? 40 : 32; // half the hitting area, mm
 }
 // Up/down on the face from the kind of strike: thin and topped catch it low, heavy and fat catch it high.
 const strikeHeight = (r) => ({ Thin: 0.5, Topped: 0.85, Heavy: -0.25, Chunked: -0.45 })[r.contactLabel] ?? 0;

@@ -34,7 +34,7 @@ const POSITIONS = [
 ];
 // what longer clubs change: a wider, flatter, slightly longer swing with the ball swept off the tee
 const WOODS = { P4: { shaft: 250, armIn: -33, shaftIn: -6 }, P3: { shaftIn: -40 }, P7: { head: -5 }, P6: { head: -4 } };
-const LEAN = { DR: 0, '3W': 3, PW: 8, SW: 7 }; // shaft lean at impact (degrees, hands ahead); irons 7
+const LEAN = { DR: 0, '2W': 2, '3W': 3, PW: 8, SW: 7, LW: 6 }; // shaft lean at impact (degrees, hands ahead); irons 7
 const LAG = 0.012; // the club is still going back for a moment after the arms have stopped (s)
 
 /** A smooth curve through (t, v) points that never overshoots them (monotone cubic). */
@@ -94,7 +94,7 @@ const _qx = new THREE.Quaternion();
 export class Tour {
   /** at: the clip times of P2…P10 in this capture. */
   constructor(id, at) {
-    const wood = id === 'DR' || id === '3W';
+    const wood = /W$/.test(id) && !/^[PSL]/.test(id) || id === 'DR';
     this.lean = (LEAN[id] ?? 7) * RAD;
     this.at = at;
     this.keys = POSITIONS.map((k) => ({ ...k, ...(wood ? WOODS[k.p] : null), t: at[k.p] }));

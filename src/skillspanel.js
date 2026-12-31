@@ -1,7 +1,6 @@
 // The Golfer Skills panel: a slider for each skill, three golfers to start from, and your confidence. It sits beside the swing pad,
 // not over it, so you see the pad change and can swing with the panel open.
 import { SKILLS, PRESETS } from './skills.js';
-import { LOOKS, LOOK } from './swing.js';
 import { GEAR, TIERS, adds, bonus, said } from './gear.js';
 
 const $ = (id) => document.getElementById(id);
@@ -37,16 +36,6 @@ export function skillsPanel(game, onChange) {
   $('skOn').addEventListener('click', () => {
     G.skills.on = !G.skills.on;
     changed('on');
-    syncPanel();
-  });
-  const looks = $('skLook').querySelector('.gr-pick');
-  looks.innerHTML = Object.entries(LOOKS).map(([k, name]) => `<button role="radio" data-look="${k}">${name}</button>`).join('');
-  looks.addEventListener('click', (e) => {
-    const k = e.target.closest('button')?.dataset.look;
-    if (!k) return;
-    G.skills.look = LOOK.now = k;
-    turnOn();
-    changed('look');
     syncPanel();
   });
   $('skGrow').addEventListener('click', () => {
@@ -104,10 +93,6 @@ export function syncPanel() {
     const it = G.gear[g.id];
     for (const b of el.querySelectorAll('button')) b.classList.toggle('on', b.dataset.tier ? +b.dataset.tier === it.tier : b.dataset.kind === it.kind);
     el.querySelector('small').textContent = said(adds(g, G.gear)) + (g.note ? `. ${g.note}` : '');
-  }
-  for (const b of $('skLook').querySelectorAll('button')) {
-    b.classList.toggle('on', b.dataset.look === LOOK.now);
-    b.setAttribute('aria-checked', String(b.dataset.look === LOOK.now));
   }
   $('skGrow').setAttribute('aria-checked', String(G.skills.grow));
   $('skGrow').querySelector('span').textContent = G.skills.grow ? 'On' : 'Off';

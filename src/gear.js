@@ -8,7 +8,7 @@ export const GEAR = [
   {
     id: 'woods',
     name: 'Woods',
-    for: (c) => c.id === 'DR' || c.id === '3W',
+    for: (c) => !!c.wood,
     kinds: {
       far: ['Distance', [{ power: 3 }, { power: 7, strike: 2 }, { power: 12, strike: 4 }]],
       true: ['Control', [{ steady: 3 }, { steady: 7, strike: 3, power: 1 }, { steady: 11, strike: 6, power: 4 }]],
@@ -17,7 +17,7 @@ export const GEAR = [
   {
     id: 'irons',
     name: 'Irons',
-    for: (c) => !c.putter && c.id !== 'DR' && c.id !== '3W',
+    for: (c) => !c.putter && !c.wood,
     kinds: {
       far: ['Distance', [{ power: 3 }, { power: 7, strike: 3 }, { power: 12, strike: 6, steady: 2 }]],
       spin: ['Spin', [{ spin: 3 }, { spin: 8, shape: 3, short: 2 }, { spin: 13, shape: 7, short: 5 }]],
@@ -27,8 +27,12 @@ export const GEAR = [
     id: 'putter',
     name: 'Putter',
     for: (c) => !!c.putter,
-    kinds: { putt: ['', [{ putt: 3 }, { putt: 8 }, { putt: 14 }]] },
-    note: 'Rolls straighter when you miss the middle',
+    kinds: {
+      putt: ['Blade', [{ putt: 3 }, { putt: 8 }, { putt: 14 }]],
+      mallet: ['Mallet', [{ putt: 3 }, { putt: 8 }, { putt: 14 }]],
+      balanced: ['Balanced', [{ putt: 3 }, { putt: 8 }, { putt: 14 }]],
+    },
+    note: 'Whichever looks best to you: they all roll the same',
   },
   {
     id: 'ball',

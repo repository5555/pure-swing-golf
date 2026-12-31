@@ -1,22 +1,18 @@
-// What the gallery makes of your golf: how many come to watch, and what they do and say about each shot.
+// What the gallery makes of your golf: what they do and say about each shot, in proportion to how much it matters (see moment.js).
 import { crowdSound as say } from './crowdsound.js';
-import { dist } from './util.js';
+import { dist, clamp } from './util.js';
 import { greatOne } from './scenes.js';
+import { worth } from './moment.js';
 
-/**
- * How much of a stir you're making, 0 to 1: it builds with every good hole and drifts off with the bad ones; being up the
- * leaderboard brings people over whatever you've just done. scores: what you've made so far. place: in a tournament, where you stand.
- */
-export function buzzOf(scores, holes, place = null) {
-  let b = 0.16;
+/** How well it's been going, 0 to 1: it builds with every good hole and drifts off with the bad ones. scores: what you've made so far. */
+export function formOf(scores, holes) {
+  let b = 0;
   scores.forEach((s, i) => {
     if (s == null || !holes[i]) return;
     const d = s - holes[i].par;
-    b += d <= -2 ? 0.34 : d === -1 ? 0.18 : d === 0 ? 0.04 : d === 1 ? -0.07 : -0.13;
-    b = Math.min(1, Math.max(0.03, b));
+    b = clamp(b * 0.94 + (d <= -2 ? 0.45 : d === -1 ? 0.24 : d === 0 ? 0.05 : d === 1 ? -0.1 : -0.2), 0, 1);
   });
-  if (place != null && scores.length) b = Math.max(b, place === 1 ? 0.72 : place <= 3 ? 0.58 : place <= 5 ? 0.48 : place <= 10 ? 0.34 : 0) + (scores.length >= holes.length - 1 && place <= 5 ? 0.15 : 0);
-  return Math.min(1, b);
+  return b;
 }
 
 /** gallery: the people (crowd.js); eye(): where we're watching from ({ x, y }). */
@@ -40,10 +36,38 @@ export class CrowdPlay {
     const s = this.said[key];
     if (s) this.do(key, s[0], ...s[1]);
   }
-  /** Quiet as he swings; talking again once it's away. */
-  hush(on, watching = on) {
+  /** What kind of moment it is (see moment.js), and whether he's putting. */
+  set(moment) {
+    this.m = moment;
+  }
+  get heat() {
+    return this.m?.heat ?? 0.15;
+  }
+  /** Quiet as he swings; talking again once it's away. A putt that matters: not a word from the moment he's over it. */
+  hush(on, watching = on, putt = false) {
     this.g.watching = watching;
-    say.hush(on);
+    // (and the phones come out: the bigger the moment, the more of them)
+    this.g.film = 0.05 + 0.5 * this.heat;
+    say.hush(on || (putt && this.heat > 0.4));
+  }
+  /**
+   * They make of it what it's worth, 0 (hardly a ripple) to 1 (the loudest there is), all of it growing out of the one number: first a
+   * few clapping, then all of them, then voices, arms up, and only right at the top of it a roar.
+   */
+  cheer(key, v, at, wait = 0) {
+    v = clamp(v, 0, 1);
+    const up = clamp((v - 0.3) / 0.55, 0, 1) * 0.96;
+    const heard = [['clap', clamp(0.12 + v * 1.05, 0, 1), wait + 0.35 - 0.2 * v]];
+    if (v > 0.45) heard.push(['clap', v, wait + 1.7]);
+    if (v > 0.3) heard.push(['cheer', clamp((v - 0.18) * 1.15, 0, 1), wait + 0.12]);
+    if (v > 0.78) heard.push(['roar', clamp(0.55 + (v - 0.78) * 2.05, 0, 1), wait + 0.1], ['clap', 1, wait + 3.1], ['cheer', 0.7, wait + 2.7]);
+    if (v > 0.97) heard.push(['roar', 0.65, wait + 3.4], ['clap', 1, wait + 4.8], ['clap', 0.8, wait + 6.6]);
+    this.do(key, { clap: clamp(v * 2.1, 0.12, 0.95) * (1 - 0.7 * up), up, at, reach: 55 + 345 * v * v, time: 1.5 + 5.5 * v + (v > 0.97 ? 2.5 : 0), wait }, ...heard);
+  }
+  /** And the other thing: 0 (a murmur) to 1 (it's gone, and they can't believe it). */
+  moan(key, v, at, wait = 0) {
+    v = clamp(v, 0, 1);
+    this.do(key, { at, reach: 60, time: 1 }, ...(v > 0.75 ? [['ooh', 0.7, wait]] : []), ['groan', 0.2 + 0.8 * v, wait + (v > 0.75 ? 0.45 : 0.1)]);
   }
 
   /** It's away. s: { putt, T, contact, from, left, end, went, reach, tee, par, at } */
@@ -52,52 +76,50 @@ export class CrowdPlay {
     this.near = !s.putt && s.T > 1 && s.left < 4.5 && s.from > 25;
     if (s.putt || s.T < 1.6) return;
     const lost = s.end === 'water' || s.end === 'ob';
-    const at = s.at;
-    if (lost || s.contact < 0.55) this.do('struck', { at, reach: 60, time: 1.2 }, ['ooh', 0.35, 0.7]);
-    else if (greatOne(s) && s.contact > 0.8) this.do('struck', { clap: 0.8, up: 0.12, at, reach: 70, time: 2.8, wait: 0.45 }, ['cheer', 0.45, 0.5], ['clap', 0.75, 0.8]);
-    else if (s.contact > 0.8) this.do('struck', { clap: 0.35, at, reach: 60, time: 2, wait: 0.7 }, ['clap', 0.32, 1]);
+    const { at } = s;
+    const h = this.heat;
+    if (lost || s.contact < 0.55) this.do('struck', { at, reach: 60, time: 1.2 }, ['ooh', 0.2 + 0.3 * h, 0.7]);
+    else if (greatOne(s) && s.contact > 0.8) this.cheer('struck', 0.24 + 0.36 * h, at, 0.45);
+    else if (s.contact > 0.8) this.cheer('struck', 0.08 + 0.2 * h, at, 0.75);
   }
   /** Down it comes, close to the flag. */
   landed(at) {
-    if (this.near) this.do('land', { up: 0.2, clap: 0.2, at, reach: 60, time: 1.6 }, ['ooh', 0.85]);
+    if (this.near) this.do('land', { up: 0.25 * this.heat, clap: 0.1, at, reach: 60, time: 1.6 }, ['ooh', 0.45 + 0.5 * this.heat]);
   }
   lip(at) {
-    this.do('lip', { at, reach: 60, time: 1 }, ['groan', 1]);
+    this.moan('lip', 0.45 + 0.5 * this.heat, at);
     this.lipped = true;
   }
   lost(at) {
-    this.do('lost', { at, reach: 80, time: 1 }, ['groan', 0.9, 0.15]);
+    this.moan('lost', 0.3 + 0.5 * this.heat, at, 0.1);
   }
-  /** It's stopped. s: { putt, from (yd), left (yd), lie, over: strokes over par if the next went in, at } */
+  /** It's stopped. s: { putt, from (yd), left (yd), lie, over: strokes over par if the next went in, at, gone: that was for the win } */
   rest(s) {
     const { at } = s;
     const lipped = this.lipped;
     this.lipped = false;
     const ft = s.left * 3;
+    const h = this.heat;
     if (s.putt) {
+      if (s.gone) return this.moan('rest', 1, at);
       if (lipped) return;
       const was = s.from * 3;
-      if (was < 14 && was > 2) this.do('rest', { at, reach: 60, time: 1 }, ['groan', was < 8 ? 0.9 : 0.6]);
-      else if (was >= 14 && ft < 3) this.do('rest', { clap: 0.6, at, reach: 60, time: 2 }, ['ooh', 0.45], ['clap', 0.4, 0.5]);
+      // (a short one missed; or a long one that all but went in)
+      if (was < 14 && was > 2) this.moan('rest', (was < 8 ? 0.35 : 0.2) + 0.5 * h, at);
+      else if (was >= 14 && ft < 3) this.do('rest', { clap: 0.45, at, reach: 60, time: 2 }, ['ooh', 0.2 + 0.5 * h], ['clap', 0.22 + 0.25 * h, 0.6]);
       return;
     }
-    if (s.lie === 'bunker' || s.lie === 'deep') return void this.do('rest', { at, reach: 60, time: 1 }, ['groan', 0.45]);
+    if (s.lie === 'bunker' || s.lie === 'deep') return this.moan('rest', 0.1 + 0.35 * h, at);
     if (s.lie !== 'green' && s.lie !== 'fringe') return;
-    if (s.from < 12) return void (ft < 5 && this.do('rest', { clap: 0.5, at, reach: 60, time: 2 }, ['clap', 0.4]));
-    if (ft <= 6) this.do('rest', { clap: 0.95, up: 0.4, at, reach: 90, time: 4 }, ['cheer', 0.95], ['clap', 1, 0.25], ['clap', 0.7, 1.7]);
-    else if (ft <= 15) this.do('rest', { clap: 0.85, up: 0.1, at, reach: 80, time: 3.2 }, ['cheer', 0.45], ['clap', 0.85, 0.15]);
-    else if (ft <= 35) this.do('rest', { clap: 0.6, at, reach: 70, time: 2.6 }, ['clap', 0.55, 0.1]);
-    else this.do('rest', { clap: 0.3, at, reach: 60, time: 2 }, ['clap', 0.3, 0.1]);
+    if (s.from < 12) return void (ft < 5 && this.cheer('rest', 0.16 + 0.2 * h, at));
+    // (how close, for how far it came)
+    const good = ft <= 3 ? 0.62 : ft <= 6 ? 0.5 : ft <= 15 ? 0.34 : ft <= 35 ? 0.2 : 0.09;
+    this.cheer('rest', good * (0.62 + 0.75 * h), at);
   }
-  /** In the hole. s: { over, strokes, putt, from (yd), at } */
+  /** In the hole. s: { over, strokes, putt, from (yd), at, win: that's won it, lead: that's the lead } */
   holed(s) {
     this.lipped = false;
-    const { at, over } = s;
-    const ft = s.from * 3;
-    const wild = s.strokes === 1 || over <= -2 || (!s.putt && s.from > 9) || (over < 0 && ft > 35);
-    if (wild) this.do('holed', { clap: 0.25, up: 0.95, at, reach: 400, time: 6.5 }, ['roar', 1, 0.12], ['clap', 1, 0.7], ['clap', 1, 2.4], ['cheer', 0.7, 2.6]);
-    else if (over < 0) this.do('holed', { clap: 0.55, up: 0.5, at, reach: 160, time: 4.6 }, ['cheer', 1, 0.12], ['clap', 1, 0.35], ['clap', 0.8, 1.9]);
-    else if (over === 0) this.do('holed', { clap: 0.85, up: ft > 15 ? 0.3 : 0.03, at, reach: 90, time: 3.4 }, ...(ft > 15 ? [['cheer', 0.7, 0.12]] : []), ['clap', ft > 15 ? 0.9 : 0.6, 0.3]);
-    else this.do('holed', { clap: over > 1 ? 0.2 : 0.45, at, reach: 60, time: 2 }, ['clap', over > 1 ? 0.16 : 0.32, 0.4]);
+    const q = worth(s);
+    this.cheer('holed', q * (0.62 + 0.62 * this.heat) + (s.win ? 0.3 + 0.42 * this.heat : 0) + (s.lead ? 0.28 * this.heat : 0), s.at);
   }
 }

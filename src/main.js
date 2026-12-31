@@ -1,9 +1,10 @@
 import { HOLES, buildHole, buildRange, forgetHoles, surfaceAt, lieAt, LIE_NAMES, useCourse, currentCourse, COURSES, COURSE_NAME, about } from './course.js';
 import { offerRecord, holeDone as bestHole, roundDone, bestsHTML, clearBests } from './bests.js';
 import { Renderer } from './render.js';
-import { SwingPad, shapeName, setDifficulty, mostPower, TUNING, METER, LOOKS, LOOK } from './swing.js';
+import { SwingPad, shapeName, setDifficulty, mostPower, TUNING, METER } from './swing.js';
 import { SKILLS, PRESETS, HOT, padFor, reachFor, spinFor, scatterFor, spinLimit, strainOf, afterStrike, afterShot, practised, finished, grown } from './skills.js';
 import { GEAR, START, geared } from './gear.js';
+import { STYLE } from './clubart.js';
 import { skillsPanel, openPanel, panelOpen, syncPanel } from './skillspanel.js';
 import { coach } from './coach.js';
 import { showMe, showMeOpen, hideShowMe } from './showme.js';
@@ -12,7 +13,8 @@ import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { LANDS } from './lands.js';
 import { GALLERY } from './crowd.js';
-import { CrowdPlay, buzzOf } from './crowdplay.js';
+import { CrowdPlay, formOf } from './crowdplay.js';
+import { momentOf, cupMoment, stakes } from './moment.js';
 import { crowdSound } from './crowdsound.js';
 import { clamp, lerp, dist, fwd, right, headingTo, rad } from './util.js';
 import { ShotView, CUP_DEPTH, CUP_R, TIMES } from './view3d.js';
@@ -133,6 +135,19 @@ const pad = new SwingPad($('pad'), {
   onSwing: takeShot,
   onWhiff: whiff,
   onMessage: (m) => hud.padHint(m),
+  onSpin: (v) => {
+    G.spin = clamp(v, -mostSpin(), mostSpin());
+    hud.setSpin(G.spin);
+    updateShotBtn();
+  },
+  onSpinOpen: () => {
+    pad.spinTip = false;
+    try {
+      localStorage.setItem('pureSwing.spinSeen', '1');
+    } catch {
+      /* private browsing */
+    }
+  },
   onAddress: () => {
     hud.swingSays(null);
     sfx.initAudio();
@@ -169,7 +184,7 @@ const skillsNow = () => G.skills.on && !G.tourney && G.mode !== 'title';
 /** …with what his clubs and ball add. */
 const skilledWith = (club = G.club) => geared(G.skills.v, G.gear, club);
 /** A chip, a pitch or out of the sand by the green (on the range: a wedge in his hands). */
-const isShort = () => !!G.club && !G.club.putter && (G.mode === 'range' ? G.club.id === 'PW' || G.club.id === 'SW' : !!G.hole && distToPin() < 60);
+const isShort = () => !!G.club && !G.club.putter && (G.mode === 'range' ? G.club.wedge : !!G.hole && distToPin() < 60);
 /** How much of a stretch this set-up is for him: loft and stance each as a share of all there is. */
 const strainNow = () => {
   const c = G.club;
@@ -375,7 +390,10 @@ function startHole(i) {
   forgetHoles(i);
   const hole = buildHole(i);
   G.replayData = null;
-  shotView.gallery.buzz = buzzOf(G.scores.slice(0, i), HOLES, G.tourney?.scores.length ? standing(G.tourney, HOLES).me.place : null);
+  const form = formOf(G.scores.slice(0, i), HOLES);
+  G.moment = G.tourney ? cupMoment(G.tourney, HOLES, { won: cup.won, form }) : momentOf({ hole: i, holes: HOLES.length, form });
+  shotView.gallery.buzz = G.moment.size;
+  crowd.set(G.moment);
   loadHole(hole, LANDS[hole.land]?.wind ?? 14, LANDS[hole.land]?.calm);
   hud.setHole(hole, HOLES.length);
   prepareShot();
@@ -414,7 +432,14 @@ function crowdParts() {
   const f = fwd(G.aim);
   G.parted = G.aim;
   // (not from behind the green: that's where they've come to be)
-  shotView.gallery.part(G.ball.x, G.ball.y, f.x, f.y, G.hole.pin ? clamp(distToPin() - 6, 2, 60) : 60);
+  // (they're where the golf is: round you, where it's going, and round the green)
+  const { gallery } = shotView;
+  if (G.hole.pin) {
+    const left = distToPin();
+    const on = Math.min(left * 0.85, G.club?.carry || 200);
+    gallery.gather(left < 60 ? [[G.hole.pin.x, G.hole.pin.y, 0.85], [G.ball.x, G.ball.y, 0.15]] : [[G.ball.x + f.x * 13, G.ball.y + f.y * 13, 0.45], [G.hole.pin.x, G.hole.pin.y, 0.4], [G.ball.x + f.x * on, G.ball.y + f.y * on, 0.15]]);
+  }
+  gallery.part(G.ball.x, G.ball.y, f.x, f.y, G.hole.pin ? clamp(distToPin() - 6, 2, 60) : 60);
 }
 function prepareShot() {
   if (G.replay) endReplay();
@@ -463,7 +488,6 @@ function prepareShot() {
   crowdParts();
   shotView.placeBall(G);
   setView(G.overview ? 'map' : '3d');
-  if (isCompact()) hud.flashLie();
 }
 
 /**
@@ -474,12 +498,12 @@ const SHOTS = [
   { id: 'stock', name: 'Stock', note: 'Normal Shot', loft: () => 0, stance: 0, spin: 0 },
   { id: 'draw', name: 'Draw', note: 'Curves Left', loft: () => 0, stance: 6, spin: 0 },
   { id: 'fade', name: 'Fade', note: 'Curves Right', loft: () => 0, stance: -6, spin: 0 },
-  { id: 'high', name: 'High', note: 'Up and Soft', clubs: ['DR', '3W', '5I', '7I', '9I'], loft: (c) => Math.min(4, c.maxAdj), stance: 0, spin: -0.2 },
-  { id: 'stinger', name: 'Stinger', note: 'Low, Runs Out', clubs: ['DR', '3W', '5I'], loft: (c) => c.minAdj, stance: 0, spin: 0.3 },
-  { id: 'punch', name: 'Punch', note: 'Under the Wind', clubs: ['5I', '7I', '9I', 'PW'], loft: () => -5, stance: 0, spin: 0 },
-  { id: 'flop', name: 'Flop', note: 'Sky High, Stops', clubs: ['PW', 'SW'], loft: (c) => c.maxAdj, stance: 0, spin: -0.4 },
-  { id: 'check', name: 'Check', note: 'One Hop and Stop', clubs: ['9I', 'PW', 'SW'], loft: () => 2, stance: 0, spin: -0.85 },
-  { id: 'bump', name: 'Bump & Run', note: 'Low Chip, Rolls', clubs: ['9I', 'PW', 'SW'], loft: (c) => c.minAdj, stance: 0, spin: 0.5 },
+  { id: 'high', name: 'High', note: 'Up and Soft', clubs: ['DR', '2W', '3W', '5I', '6I', '7I', '8I', '9I'], loft: (c) => Math.min(4, c.maxAdj), stance: 0, spin: -0.2 },
+  { id: 'stinger', name: 'Stinger', note: 'Low, Runs Out', clubs: ['DR', '2W', '3W', '5I'], loft: (c) => c.minAdj, stance: 0, spin: 0.3 },
+  { id: 'punch', name: 'Punch', note: 'Under the Wind', clubs: ['5I', '6I', '7I', '8I', '9I', 'PW'], loft: () => -5, stance: 0, spin: 0 },
+  { id: 'flop', name: 'Flop', note: 'Sky High, Stops', clubs: ['PW', 'SW', 'LW'], loft: (c) => c.maxAdj, stance: 0, spin: -0.4 },
+  { id: 'check', name: 'Check', note: 'One Hop and Stop', clubs: ['9I', 'PW', 'SW', 'LW'], loft: () => 2, stance: 0, spin: -0.85 },
+  { id: 'bump', name: 'Bump & Run', note: 'Low Chip, Rolls', clubs: ['8I', '9I', 'PW', 'SW'], loft: (c) => c.minAdj, stance: 0, spin: 0.5 },
 ];
 const shotsFor = (club) => (club.putter ? [] : SHOTS.filter((p) => !p.clubs || p.clubs.includes(club.id)));
 const shotLoft = (p, club) => clamp(p.loft(club), club.minAdj ?? 0, club.maxAdj ?? 0);
@@ -675,8 +699,9 @@ function crowdSees(r) {
     from: dist(x[0], y[0], hole.pin.x, hole.pin.y), left: dist(x[n], y[n], hole.pin.x, hole.pin.y), went: dist(x[0], y[0], x[n], y[n]), end: lost ? lost.type : lieAt(hole, x[n], y[n]),
   });
 }
-/** What this shot came to, for the gallery. */
-const crowdNote = () => ({
+/** What this shot came to, for the gallery (missed: it's not gone in). */
+const crowdNote = (missed = false) => ({
+  ...(G.tourney && stakes(G.tourney, HOLES, G.strokes, missed)),
   putt: !!G.shot.putt, from: dist(G.shotStart.x, G.shotStart.y, G.hole.pin.x, G.hole.pin.y), left: distToPin(), lie: G.lie, strokes: G.strokes, over: G.strokes - G.hole.par, at: { x: G.ball.x, y: G.ball.y },
 });
 
@@ -869,7 +894,7 @@ function onShotEvent(ev, now) {
       }
       noteRecords(false);
       feelResult('rest');
-      if (!s.tapIn) crowd.rest(crowdNote());
+      if (!s.tapIn) crowd.rest(crowdNote(true));
       const toPin = distToPin();
       const onGreen = surf === 'green' || surf === 'fringe';
       hud.showResult({
@@ -1285,10 +1310,9 @@ G.skills = { on: false, grow: true, v: { ...PRESETS.club[1] } };
 G.gear = structuredClone(START);
 G.conf = 50;
 try {
-  const { on, v, conf, grow, gear, look } = JSON.parse(localStorage.getItem('pureSwing.skills')) || {};
+  const { on, v, conf, grow, gear } = JSON.parse(localStorage.getItem('pureSwing.skills')) || {};
   G.skills.on = !!on;
   G.skills.grow = grow !== false;
-  if (look in LOOKS) G.skills.look = LOOK.now = look;
   for (const g of GEAR) if (g.kinds[gear?.[g.id]?.kind] && gear[g.id].tier in [0, 0, 0]) G.gear[g.id] = { tier: +gear[g.id].tier, kind: gear[g.id].kind };
   for (const { id } of SKILLS) if (v?.[id] >= 0 && v[id] <= 100) G.skills.v[id] = v[id];
   if (conf >= 0 && conf <= 100) G.conf = conf;
@@ -1478,6 +1502,19 @@ function showMeter() {
 METER.straight = pref('pureSwing.meter', 'straight', (v) => v === 'straight' || v === 'curved') !== 'curved';
 showMeter();
 $('optMeter').addEventListener('change', (e) => setMeter(e.target.value));
+/** Swing View: straight down on the ball, or tipped back to be behind it. */
+function setTilt(v) {
+  pad.tip = v;
+  pad.trace = null;
+  pad.drawnAt = 0;
+  $('optTilt').value = v;
+  $('optTiltNote').textContent = v < 5 ? 'From Above' : v < 65 ? `Tilted ${v}°` : `Behind the Ball ${v}°`;
+}
+setTilt(+pref('pureSwing.tilt', '0', (v) => +v >= 0 && +v <= 90));
+$('optTilt').addEventListener('input', (e) => {
+  setTilt(+e.target.value);
+  savePref('pureSwing.tilt', e.target.value);
+});
 for (const b of $('meterPick').children) b.addEventListener('click', () => setMeter(b.dataset.meter));
 $('optZone').addEventListener('change', (e) => {
   setZone(e.target.value);
@@ -1716,13 +1753,6 @@ function updateButtons() {
   $('reaimBtn').classList.toggle('hidden', !(G.state === 'aim' && !G.replay && !G.reading && turned));
   // the hole preview: only before the hole's first shot
   const preview = G.state === 'aim' && G.mode === 'course' && G.strokes === 0 && !G.replay && !G.reading && !G.flyby;
-  if (preview && G.hole && $('flyBtn').dataset.hole !== G.hole.number + G.hole.name) {
-    const h = G.hole;
-    const secs = Math.round(6 + h.length / 50);
-    $('flyBtn').dataset.hole = h.number + h.name;
-    $('flyBtnHole').textContent = `Hole ${h.number} · Par ${h.par}`;
-    $('flyBtnTime').textContent = `0:${String(secs).padStart(2, '0')}`;
-  }
   $('flyBtn').classList.toggle('hidden', !preview);
   $('quickBtn').classList.toggle('hidden', !(G.mode === 'range' && !G.replay && !G.flyby && ['aim', 'moving', 'settle'].includes(G.state)));
   $('qfLog').classList.toggle('hidden', !(G.mode === 'range' && G.quickFire && G.qfLog?.length && !G.replay));
@@ -1992,7 +2022,7 @@ function updateSlope() {
   const deg = (a, c) => clamp(Math.atan2(H(b.x + a.x * d, b.y + a.y * d) - H(b.x - a.x * d, b.y - a.y * d), 2 * d) * c, -14, 14);
   const flat = G.lie === 'tee' || G.club.putter;
   G.slope = flat ? { along: 0, across: 0 } : { along: deg(f, 180 / Math.PI), across: deg(r, 180 / Math.PI) };
-  hud.setLie(G.lie, G.club, G.slope, shotRead());
+  tellLie();
 }
 
 /**
@@ -2057,7 +2087,7 @@ function pickClub() {
   if (G.lie === 'green' || G.lie === 'fringe') return setClub(CLUBS.findIndex((c) => c.putter));
   const usable = CLUBS.map((c, i) => ({ c, i }))
     // No driver off the deck, and no fairway wood out of deep rough or sand.
-    .filter((o) => !o.c.putter && (o.c.id !== 'DR' || G.lie === 'tee') && (o.c.id !== '3W' || (G.lie !== 'deep' && G.lie !== 'bunker')))
+    .filter((o) => !o.c.putter && (o.c.id !== 'DR' || G.lie === 'tee') && (o.c.id !== '2W' || G.lie === 'tee' || G.lie === 'fairway') && (o.c.id !== '3W' || (G.lie !== 'deep' && G.lie !== 'bunker')))
     .sort((a, b) => a.c.carry - b.c.carry);
   let pick = usable[usable.length - 1];
   for (const o of usable) {
@@ -2089,9 +2119,15 @@ function setClub(i) {
   pad.isPutter = !!G.club.putter;
   shotView.setClub(G.club);
   hud.setClub(G.club, expectedCarry(G.club, G.lie));
-  hud.setLie(G.lie, G.club, G.slope, shotRead());
+  tellLie();
   $('spinCtl').classList.toggle('disabled', !!G.club.putter);
   updateAimDist();
+}
+
+/** How the ball's lying: on the swing pad, and in the shot's settings. */
+function tellLie() {
+  pad.lie = { ...hud.setLie(G.lie, G.club, G.slope, shotRead()), key: G.lie, land: G.hole?.land || '' };
+  pad.drawnAt = 0;
 }
 
 function updateAimDist() {
@@ -2246,7 +2282,7 @@ function updateCamera(dt) {
 
 function update(dt, now) {
   G.now = now;
-  crowd.hush(G.state === 'aim' && (pad.phase === 'back' || pad.phase === 'down' || pad.phase === 'address'), G.state !== 'aim' || pad.phase !== 'idle');
+  crowd.hush(G.state === 'aim' && (pad.phase === 'back' || pad.phase === 'down' || pad.phase === 'address'), G.state !== 'aim' || pad.phase !== 'idle', G.state === 'aim' && !!G.club?.putter);
   // (once it's well on its way, the swing pad and the club make way for the picture on a phone)
   const away = isCompact() && G.view === '3d' && !G.replay && (G.state === 'moving' ? G.shotClock > (G.shot?.putt ? 0.8 : 1.3) : !!shotView.away && !['aim', 'title'].includes(G.state));
   if (away !== !!shotView.away) {
@@ -2351,6 +2387,8 @@ function loop(now) {
   }
   showSpeed(now);
   hud.setWindView(G.view === '3d' && shotView.hole ? shotView.viewHeading() : 0);
+  // (what it's lying on, and what's in his hands)
+  Object.assign(pad, { spin: G.spin, club: G.club, loftAdj: G.loftAdj, stance: G.club?.putter ? 0 : G.stance });
   pad.draw(now);
   requestAnimationFrame(loop);
 }
@@ -2682,10 +2720,11 @@ function updateShotBtn() {
   const m = matchShot();
   if (!m || m.id !== G.shotChoice) G.shotChoice = null; // edited by hand: no longer a one-shot preset
   $('shotName').textContent = G.club.putter ? 'Putt' : m ? m.name : 'Custom';
-  $('shotBtn').classList.toggle('disabled', !!G.club.putter && !isCompact());
+  $('shotBtn').classList.toggle('disabled', !!G.club.putter);
+  $('shotBtn').classList.toggle('stock', !!G.club.putter || m?.id === 'stock' || m?.name === 'Stock');
   // the open options panel follows the club (a putter has no quick shots)
-  if (isCompact() && document.body.classList.contains('opts-open')) {
-    if (G.club.putter) closeShotMenu();
+  if (document.body.classList.contains('opts-open')) {
+    if (G.club.putter) setOpts(false);
     else openShotMenu();
   }
 }
@@ -2723,8 +2762,7 @@ function openShotMenu() {
     b.innerHTML = `<b>${p.name}</b><small>${handed(p.note)}</small>`;
     b.addEventListener('click', () => {
       applyShot(p);
-      if (isCompact()) setOpts(false);
-      else closeShotMenu();
+      setOpts(false);
     });
     menu.append(b);
   }
@@ -2733,18 +2771,18 @@ function openShotMenu() {
 }
 $('shotBtn').addEventListener('click', () => {
   if (G.state !== 'aim') return;
-  if (isCompact()) return setOpts(!document.body.classList.contains('opts-open'));
-  if (G.club.putter) return;
-  if ($('shotMenu').classList.contains('hidden')) openShotMenu();
-  else closeShotMenu();
+  if (!G.club.putter) setOpts(!document.body.classList.contains('opts-open'));
 });
 document.addEventListener('pointerdown', (e) => {
-  if (isCompact()) {
-    if (document.body.classList.contains('opts-open') && !e.target.closest('#bottomLeft')) setOpts(false);
-  } else if (!$('shotMenu').classList.contains('hidden') && !e.target.closest('#shotMenu, #shotBtn')) closeShotMenu();
+  if (document.body.classList.contains('opts-open') && !e.target.closest('#bottomLeft')) setOpts(false);
 });
 applyCompact();
 hud.setSpin(0);
+try {
+  pad.spinTip = !localStorage.getItem('pureSwing.spinSeen'); // (till you've tried it)
+} catch {
+  /* private browsing */
+}
 
 /** Start a round once the course and the golfer are ready to be seen (at most a few seconds more). */
 async function whenReady(btn, go) {
@@ -2795,9 +2833,17 @@ $('optSkills').addEventListener('click', () => {
   openPanel(true);
 });
 $('confBtn').addEventListener('click', () => openPanel(!panelOpen()));
+/** The putter you've picked, everywhere it's drawn. */
+function pickPutter() {
+  if (STYLE.putter === G.gear.putter.kind || (STYLE.putter === 'blade' && G.gear.putter.kind === 'putt')) return;
+  STYLE.putter = G.gear.putter.kind === 'putt' ? 'blade' : G.gear.putter.kind;
+  if (G.club?.putter) shotView.setClub(G.club);
+}
+pickPutter();
 skillsPanel(G, () => {
   saveSkills();
   syncZone();
+  pickPutter();
   if (G.club) updateSetup();
 });
 // your bests (this browser only)

@@ -58,8 +58,8 @@ const WRIST_DOWN = 0.2; // how far the wrists angle down towards the club at add
 // How the arms hang at address: degrees out from straight down (longer clubs reach further), and how
 // much of the capture's hunch to take out (see POSTURE): he stands tallest to the driver.
 const SETUP = {
-  DR: { hang: 24, stand: 1.35 }, '3W': { hang: 21, stand: 1.25 }, '5I': { hang: 18, stand: 1.15 }, '7I': { hang: 16, stand: 1.1 },
-  '9I': { hang: 15, stand: 1.05 }, PW: { hang: 14, stand: 1 }, SW: { hang: 14, stand: 1 }, PT: { hang: 12, stand: 1 },
+  DR: { hang: 24, stand: 1.35 }, '2W': { hang: 22, stand: 1.3 }, '3W': { hang: 21, stand: 1.25 }, '5I': { hang: 18, stand: 1.15 }, '6I': { hang: 17, stand: 1.12 },
+  '7I': { hang: 16, stand: 1.1 }, '8I': { hang: 15.5, stand: 1.07 }, '9I': { hang: 15, stand: 1.05 }, PW: { hang: 14, stand: 1 }, SW: { hang: 14, stand: 1 }, LW: { hang: 14, stand: 1 }, PT: { hang: 12, stand: 1 },
 };
 // How far each finger joint closes round the grip (degrees); thumb, index … little finger.
 const CURL = [[0, 0, 0], [48, 72, 42], [58, 80, 48], [62, 82, 50], [66, 84, 52]];
@@ -374,12 +374,16 @@ function plant(leg, tPos, tQuat) {
 // Longer, flatter clubs put the ball further from the feet: driver furthest, putter closest.
 const CLUB_SPECS = {
   DR: { len: 45.5, lie: 57 },
+  '2W': { len: 43.5, lie: 57.5 },
   '3W': { len: 43, lie: 58 },
   '5I': { len: 38, lie: 61 },
+  '6I': { len: 37.5, lie: 61.75 },
   '7I': { len: 37, lie: 62.5 },
+  '8I': { len: 36.5, lie: 63.25 },
   '9I': { len: 36, lie: 64 },
   PW: { len: 35.5, lie: 64 },
   SW: { len: 35.25, lie: 64 },
+  LW: { len: 35, lie: 64 },
   PT: { len: 34, lie: 70 },
 };
 const GRIP = 0.08; // metres of shaft inside the hands
@@ -630,7 +634,7 @@ export class Golfer {
   setClub(club) {
     this.clubDef = club;
     this.putter = !!club.putter;
-    this.wood = club.id === 'DR' || club.id === '3W';
+    this.wood = !!club.wood;
     this.fit(club);
     if (this.m) this.calibrateModel();
     else this.buildArms();
@@ -798,7 +802,7 @@ export class Golfer {
     // shaft (graphite on the woods, stepped steel on the rest), grip with its end cap, and the ferrule
     // where the shaft goes into the head
     const look = shaftLook();
-    const wood = this.clubDef?.id === 'DR' || this.clubDef?.id === '3W';
+    const wood = !!this.clubDef?.wood;
     for (const m of Object.values(look)) {
       if (this.envMap && m.metalness > 0.1) {
         m.envMap = this.envMap;

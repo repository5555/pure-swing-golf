@@ -4019,16 +4019,16 @@ export class ShotView {
     this.fx.noMarks = replay;
     const at = new THREE.Vector3(x, this.hAt(x, y), y);
     const f = fwd3(aim + (Math.max(-12, Math.min(12, path)) * Math.PI) / 180);
-    const iron = club.id !== 'DR' && club.id !== '3W';
+    const iron = !club.wood;
     const clean = label !== 'Topped' && label !== 'Thin';
     const fat = label === 'Heavy' || label === 'Chunked';
     if (lie === 'waste') {
       this.fx.sand('picked', at, f);
     } else if (lie === 'bunker') {
-      const wedge = club.id === 'PW' || club.id === 'SW';
+      const wedge = club.wedge;
       this.fx.sand(fat ? 'fat' : label === 'Thin' || label === 'Topped' || !wedge ? 'picked' : 'blast', at, f);
     } else if (iron && clean && (lie === 'fairway' || lie === 'firstcut' || lie === 'fringe')) {
-      this.fx.divot(fat ? 'chunk' : ['9I', 'PW', 'SW'].includes(club.id) ? 'strip' : 'scrape', at, f, power);
+      this.fx.divot(fat ? 'chunk' : club.loft > 40 ? 'strip' : 'scrape', at, f, power);
     } else if (iron && clean && lie === 'tee') {
       this.fx.divot('scrape', at, f, power * 0.6); // (an iron off a tee peg still clips the turf)
     } else if (clean && (lie === 'rough' || lie === 'deep')) {

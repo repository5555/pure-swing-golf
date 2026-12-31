@@ -66,7 +66,6 @@ function photoBall() {
       }
   }
   const unit = (v) => v.map((a) => a / Math.hypot(...v));
-  const ink = inkOn(n, R);
   const sun = unit([-0.52, 0.7, 0.5]);
   const half = unit([sun[0], sun[1], sun[2] + 1]);
   const img = ctx.createImageData(n, n);
@@ -97,10 +96,9 @@ function photoBall() {
       const gloss = 0.85 * s ** 150 + 0.13 * s ** 18 + 0.05 * clamp01(1 - Math.abs(ny - 0.72) / 0.16) * (1 - Z);
       const rim = 0.16 * (1 - Z) ** 4 * up;
       const o = k * 4;
-      const [r, g, b] = [1 - 0.93 * ink[k * 4 + 3] / 255, 1 - 0.93 * ink[k * 4 + 3] / 255, 1 - 0.9 * ink[k * 4 + 3] / 255];
-      img.data[o] = tone(0.88 * r * (1.0 * key + shade * (0.15 * up + 0.035) + 0.085 * down) + gloss + rim * 0.85);
-      img.data[o + 1] = tone(0.88 * g * (0.965 * key + shade * (0.18 * up + 0.04) + 0.15 * down) + gloss + rim * 0.95);
-      img.data[o + 2] = tone(0.86 * b * (0.9 * key + shade * (0.24 * up + 0.04) + 0.045 * down) + gloss + rim);
+      img.data[o] = tone(0.88 * (1.0 * key + shade * (0.15 * up + 0.035) + 0.085 * down) + gloss + rim * 0.85);
+      img.data[o + 1] = tone(0.88 * (0.965 * key + shade * (0.18 * up + 0.04) + 0.15 * down) + gloss + rim * 0.95);
+      img.data[o + 2] = tone(0.86 * (0.9 * key + shade * (0.24 * up + 0.04) + 0.045 * down) + gloss + rim);
       img.data[o + 3] = 255 * edge;
     }
   ctx.putImageData(img, 0, 0);
@@ -108,48 +106,6 @@ function photoBall() {
 }
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
-/** What's printed on it: a number, and a line to aim it by, laid round the curve of the ball. */
-function inkOn(n, R) {
-  const f = document.createElement('canvas');
-  f.width = f.height = n;
-  const c = f.getContext('2d');
-  c.translate(n / 2, n / 2);
-  c.rotate(-0.3);
-  c.fillStyle = '#000';
-  c.font = `700 ${R * 0.5}px Arial, sans-serif`;
-  c.textAlign = 'center';
-  c.textBaseline = 'middle';
-  c.fillText('7', 0, -R * 0.12);
-  c.fillRect(-R * 0.42, R * 0.2, R * 0.84, R * 0.07);
-  for (const s of [-1, 1]) {
-    c.beginPath();
-    c.moveTo(s * R * 0.6, R * 0.235);
-    c.lineTo(s * R * 0.4, R * 0.15);
-    c.lineTo(s * R * 0.4, R * 0.32);
-    c.fill();
-  }
-  const flat = c.getImageData(0, 0, n, n).data;
-  // (turned a little down and to the right, off the middle)
-  const out = new Uint8ClampedArray(n * n * 4);
-  const [cu, su, cv, sv] = [Math.cos(0.14), Math.sin(0.14), Math.cos(0.16), Math.sin(0.16)];
-  for (let j = 0; j < n; j++)
-    for (let i = 0; i < n; i++) {
-      const X = (i + 0.5 - n / 2) / R;
-      const Y = (j + 0.5 - n / 2) / R;
-      const q = X * X + Y * Y;
-      if (q >= 1) continue;
-      const Z = Math.sqrt(1 - q);
-      const x = X * cu - Z * su;
-      const z = X * su + Z * cu;
-      const y = Y * cv - z * sv;
-      if (Y * sv + z * cv < 0.3) continue;
-      const a = Math.round(n / 2 + Math.asin(Math.max(-1, Math.min(1, x))) * R);
-      const b = Math.round(n / 2 + Math.asin(Math.max(-1, Math.min(1, y))) * R);
-      if (a < 0 || b < 0 || a >= n || b >= n) continue;
-      out[(j * n + i) * 4 + 3] = flat[(b * n + a) * 4 + 3];
-    }
-  return out;
-}
 
 /** …at the size it's wanted (halved a step at a time, so the dimples stay clean). */
 function ballSprite(px) {

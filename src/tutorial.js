@@ -1,5 +1,8 @@
 import { drawGolfBall } from './ballart.js';
-import { strikeColor, METER } from './swing.js';
+import { strikeColor, METER, TUNING } from './swing.js';
+import { softMap, lay } from './softpad.js';
+import { groundArt, headArt } from './closeup.js';
+import { CLUBS } from './shot.js';
 import { handed, putText } from './hand.js';
 // Quick tutorial in three parts:
 //  1. A tour of the screen: a spotlight on each control with a short note.
@@ -11,7 +14,7 @@ const TOUR = [
   {
     target: ['pad'],
     title: 'Swing Pad',
-    text: 'This is your club. The lane is the path to swing along. Touch the ball, pull down it <b>slowly</b> for power, then swing <b>up through the middle</b> of the ball.',
+    text: 'Take hold of the <b>ring</b>, pull down <b>slowly</b>, then swing <b>up through the ball</b>. Stop at the <b>yellow line</b>: past it, in the red, you’ll likely mishit it.',
   },
   {
     target: ['club'],
@@ -19,22 +22,20 @@ const TOUR = [
     text: 'Tap <b>‹ ›</b> to change clubs. The yards shown are how far a full, pure swing carries.',
   },
   {
-    target: ['spinCtl'],
-    alt: ['shotBtn'],
-    title: 'Spin and Lie',
-    text: 'Drag the red dot <b>down for backspin</b> or <b>up for topspin</b>. You’ll see what each one does at the end. Underneath is your <b>lie</b>: the tee gives full distance; the fairway, rough, deep rough and sand each cost you some.',
+    target: ['pad'],
+    title: 'Spin',
+    text: '<b>Tap the ball</b> and it comes up close. Drag <b>down for backspin</b> or <b>up for topspin</b>. You’ll see what each one does at the end.',
   },
   {
-    target: ['setup'],
-    alt: ['shotBtn'],
-    title: 'Loft and Stance',
-    text: 'Drag the <b>club face</b> up to add loft (high, soft shots, even a flop with a wedge) or down to take it off (low stingers that run). Drag the <b>feet</b> left to open your stance for a fade, right to close it for a draw. Double-tap either to reset.',
+    target: ['shotBtn'],
+    title: 'Shots, Loft and Stance',
+    text: 'Tap the <b>little sliders</b> to pick a kind of shot, or make your own. Drag the <b>club face</b> up to add loft (high, soft shots, even a flop with a wedge) or down to take it off (low stingers that run). Drag the <b>feet</b> left to open your stance for a fade, right to close it for a draw. Double-tap either to reset.',
   },
   {
     target: ['holeCard'],
     alt: ['clubHead'],
     title: 'Hole Card',
-    text: 'Which hole you’re on, its par, your shot number and the distance left to the pin. On a phone they sit in the club bar, with the distance on the swing pad.',
+    text: 'Which hole you’re on, its par, your shot number and the distance left to the pin.',
   },
   {
     target: ['wind'],
@@ -44,7 +45,7 @@ const TOUR = [
   {
     target: ['menuBtn', 'mapBtn'],
     title: 'Menu and Map',
-    text: '<b>Menu</b> has practice swings, mulligans, pulling the pin, the swing meter’s shape, the gallery, sound and more. The <b>map</b> button flips between the 3D view and the whole hole.',
+    text: '<b>Menu</b> has practice swings, mulligans, pulling the pin, <b>tilting the swing view</b>, the gallery, sound and more. The <b>map</b> button flips between the 3D view and the whole hole.',
   },
   {
     target: null,
@@ -58,7 +59,7 @@ const SWINGS = [
     title: 'Flush It',
     tag: 'Pure',
     tagClass: 'good',
-    text: 'Pull down <b>slowly</b> along the lane, then swing back up the same way <b>through the middle</b> of the ball. Smooth rhythm: about three times longer going back than coming down. The closer you stay to the <b>dots</b>, the bigger your sweet spot.',
+    text: 'Pull down <b>slowly</b>, then swing back up in <b>one straight line through the ball</b>. Don’t stop at it: go on out the other side. Smooth rhythm: about three times longer going back than coming down.',
     top: 0, // finger x offset at the top of the backswing (px, mini pad)
     strike: 0, // where the downswing crosses the ball (− toe, + heel)
     flight: { start: 0, curve: 0, len: 1 },
@@ -67,8 +68,8 @@ const SWINGS = [
     title: 'Draw',
     tag: 'Curves left',
     tagClass: 'ok',
-    text: 'Come down from <b>inside the dots</b> (the golfer’s side) and swing <b>out to the right</b> through the middle of the ball: in-to-out. It starts a touch right and curves back to the left.',
-    top: -16,
+    text: 'Come down the <b>blue</b> lane, then swing <b>straight through the ball</b> and out the <b>blue</b> on the other side. The further out you go, the more it bends, and the harder it is to hit clean.',
+    top: -33,
     strike: 0,
     flight: { start: 34, curve: -44, len: 1 },
   },
@@ -76,8 +77,8 @@ const SWINGS = [
     title: 'Fade',
     tag: 'Curves right',
     tagClass: 'ok',
-    text: 'Come down from <b>outside the dots</b> and cut <b>across to the left</b> through the ball: out-to-in. It starts a touch left and curves back to the right.',
-    top: 16,
+    text: 'Come down the <b>pink</b> lane, then swing <b>straight through the ball</b> and out the <b>pink</b> on the other side. A little is easy. A lot is risky.',
+    top: 33,
     strike: 0,
     flight: { start: -34, curve: 44, len: 1 },
   },
@@ -85,7 +86,7 @@ const SWINGS = [
     title: 'Swing Harder',
     tag: 'Risky',
     tagClass: 'ok',
-    text: 'Coming down <b>faster</b> adds a few yards, but only if you catch it in the middle. Where the guide turns <b>yellow</b> your sweet spot starts to shrink. In the <b>red</b>, past 100%, there’s more distance still, if everything else is just right.',
+    text: 'Coming down <b>faster</b> adds yards, if you catch it clean. Too fast and it goes <b>left</b>, or you <b>top it</b>. Pull back past the <b>yellow line</b> and you’re in the <b>red</b>: a few more yards if you get away with it, but most times you won’t.',
     top: 0,
     strike: 0,
     flight: { start: 0, curve: 0, len: 1.06 },
@@ -94,7 +95,7 @@ const SWINGS = [
     title: 'Fat and Thin',
     tag: 'Avoid!',
     tagClass: 'bad',
-    text: 'It’s your <b>timing</b>. <b>Rush</b> it and you catch the ball <b>thin</b>: low and short. Come down too <b>slowly</b>, or reach too far back, and you hit it <b>fat</b>: the ground first. Smooth and steady fixes both.',
+    text: '<b>Rush</b> it, or let your line <b>bend at the ball</b>, and you catch it <b>thin</b>: low and short. Come down too <b>slowly</b>, or slow up at the ball, and you hit it <b>fat</b>: the ground first. Go straight through at a steady speed.',
     top: 0,
     strike: 0,
     flight: { start: 0, curve: 0, len: 0.55 },
@@ -116,14 +117,14 @@ const SPINS = [
     title: 'Backspin',
     tag: 'Stops fast',
     tagClass: 'good',
-    text: 'Drag the red dot <b>down</b>. The ball flies a little higher and <b>stops quickly</b> when it lands. With a wedge onto the green it can even <b>spin back</b>, great for attacking a flag.',
+    text: 'Drag <b>down</b>. The ball flies a little higher and <b>stops quickly</b> when it lands. With a wedge onto the green it can even <b>spin back</b>, great for attacking a flag.',
     spin: -1,
   },
   {
     title: 'Topspin',
     tag: 'Rolls out',
     tagClass: 'ok',
-    text: 'Drag the dot <b>up</b>. It flies lower and <b>runs out</b> after landing, handy for extra distance off the tee. Double-tap the spin ball to reset it. Putts ignore spin.',
+    text: 'Drag <b>up</b>. It flies lower and <b>runs out</b> after landing, handy for extra distance off the tee. Putts ignore spin.',
     spin: 1,
   },
 ];
@@ -330,7 +331,7 @@ export class Tutorial {
     const bx = w * (METER.straight ? 0.5 : 0.56);
     const by = h * 0.24;
     const L = h * 0.56;
-    const br = 11;
+    const br = 12;
     // The swing arc (a right-hander stands on the left): inside going back, square at the ball, inside after.
     const depth = METER.straight ? 1e-3 : 0.21 * w; // (as good as straight)
     const R = (L * L + depth * depth) / (2 * depth);
@@ -339,26 +340,20 @@ export class Tutorial {
       return bx - (R - Math.sqrt(R * R - d * d));
     };
     ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(243,236,219,0.06)';
-    ctx.lineWidth = 2 * br;
-    ctx.beginPath();
-    for (let y = 8; y <= h - 8; y += 4) (y === 8 ? ctx.moveTo : ctx.lineTo).call(ctx, arcX(y), y);
-    ctx.stroke();
-    ctx.setLineDash([3, 5]);
-    ctx.strokeStyle = 'rgba(243,236,219,0.2)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let y = 8; y <= h - 8; y += 4) (y === 8 ? ctx.moveTo : ctx.lineTo).call(ctx, arcX(y), y);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    // (the same ground and lanes as the real one)
+    const g = { ballX: bx, ballY: by, lmax: L, arcX, br, half: Math.min(bx, w - bx) };
+    ctx.drawImage(groundArt('tee', '', { w, h, br: 14, x: bx, y: by }, 1.5), 0, 0, w, h);
+    const map = softMap(g, w, h, { fan: TUNING.fan || [26, 72], reach: Math.min(by - 6, br * 3.5), end: L * 1.12, warn: L * 0.8, red: L, strain: 0, zone: false });
+    lay(ctx, map.base, w, h, 1);
+    for (const sd of [1, -1]) lay(ctx, map[sd], w, h, Math.abs(ex.top) < 20 ? 0.7 : sd === -Math.sign(ex.top) ? 1.1 : 0.3);
 
     // Finger path: back along the arc (slow), then down (fast). A draw comes down from inside the
     // arc and goes out past the ball; a fade comes from outside and cuts across to the inside.
     const topY = by + L;
-    const lean = (y) => ex.top * ((y - by) / L) + ex.strike;
+    const lean = (y) => ex.top * Math.tanh((y - by) / 34) + ex.strike;
     const backAt = (k) => {
       const y = by + L * ease(k);
-      return { x: arcX(y) + ex.top * ease(k) * 0.4, y };
+      return { x: arcX(y) + ex.top * ease(k) * 0.8, y };
     };
     const top = backAt(1);
     const yThr = by - 0.24 * L;
@@ -421,6 +416,14 @@ export class Tutorial {
       ctx.stroke();
       ctx.restore();
     }
+    // the club, under the finger
+    if (alpha > 0) {
+      const art = headArt(CLUBS[0], CLUBS[0].loft);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      for (const [pic, o] of [[art.dark, 4], [art.pic, 0]]) ctx.drawImage(pic, finger.x - art.x * br + o, finger.y + br - art.y * br + o * 1.4, art.w * br, art.h * br);
+      ctx.restore();
+    }
     // ball
     drawGolfBall(ctx, bx, by, br);
     // strike marker + burst
@@ -453,7 +456,7 @@ export class Tutorial {
     if (label) {
       ctx.font = '600 10px system-ui, -apple-system, "Segoe UI", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillStyle = label === 'fast through' ? 'rgba(242,193,78,0.95)' : 'rgba(243,236,219,0.7)';
+      ctx.fillStyle = '#ffffff';
       putText(ctx, label.toUpperCase(), w / 2, h - 12);
     }
     ctx.restore();
@@ -545,7 +548,7 @@ export class Tutorial {
     ctx.restore();
   }
 
-  /** The spin ball, with a finger dragging the red dot. */
+  /** The spin ball, with a finger dragging where the club meets it. */
   drawSpinBall(st, t, x0, y0, w, h) {
     const { ctx } = this;
     ctx.save();
@@ -574,7 +577,7 @@ export class Tutorial {
     ctx.stroke();
     ctx.setLineDash([]);
     // dot
-    ctx.fillStyle = '#c9412f';
+    ctx.fillStyle = '#4a535b';
     ctx.strokeStyle = 'rgba(255,255,255,0.85)';
     ctx.lineWidth = 2;
     ctx.beginPath();

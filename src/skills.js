@@ -6,7 +6,7 @@ export const SKILLS = [
   { id: 'power', name: 'Power', does: 'More yards, most of all off the tee' },
   { id: 'strike', name: 'Ball Striking', does: 'Bigger ball and sweet spot' },
   { id: 'steady', name: 'Consistency', does: 'Pushes yellow and red further down' },
-  { id: 'shape', name: 'Shot Shaping', does: 'Wider draw and fade gates and zones' },
+  { id: 'shape', name: 'Shot Shaping', does: 'More room to choose how much it draws or fades' },
   { id: 'spin', name: 'Spin', does: 'More backspin, and more you can add' },
   { id: 'craft', name: 'Shot Making', does: 'Change loft and stance without the ball shrinking' },
   { id: 'short', name: 'Short Game', does: 'Bigger ball on chips, pitches and sand shots' },
@@ -55,7 +55,7 @@ export function padFor(S, conf, { putter = false, short = false, strain = 0, zon
     luck: scale(hold, 1.5, 1, 0.5) * scale(c, 1.35, 1, 0.75) * (1 + 0.7 * k),
     warnAt: 0.85 + push,
     redAt: 1 + push,
-    fan: putter ? null : [9, 9 + scale(S.shape, 7, 14, 26) * (zone ? 1.2 : 1)], // degrees either side of straight on, out past the ball
+    span: scale(S.shape, 28, 44, 58) * (zone ? 1.1 : 1), // how wide a draw's or a fade's zone is past the ball, in degrees: more room to pick how much
     strain: k,
   };
 }
@@ -71,7 +71,7 @@ export function practised(r, { short, strain = 0, spin = 0, conf = 50 }) {
   if (!pure && r.contactLabel !== 'Solid') return {};
   const k = pure ? 1 : 0.4;
   const g = {};
-  if (r.zone === 'in') g.shape = 1.3 * k;
+  if (r.zone === 'in' && Math.abs(r.bend) > 0.15) g.shape = 1.3 * k;
   if (short) g.short = 0.6 * k;
   else g.strike = pure ? 0.8 : 0;
   if (!short && r.rawPower >= r.warnAt) {

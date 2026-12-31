@@ -11,24 +11,28 @@ import { SPEEDS } from './speeds.js';
 export const CLUBS = [
 // loft = the club's built-in loft (°); minAdj/maxAdj = how far you can take loft off (lean the shaft, ball back)
 // or add it (open the face, ball forward) at address.
-  { id: 'DR', name: 'Driver', carry: 240, roll: 22, launch: 13, spin: 2900, curveK: 1.1, loft: 10.5, minAdj: -3, maxAdj: 4 },
-  { id: '3W', name: '3 Wood', carry: 215, roll: 17, launch: 12, spin: 3700, curveK: 1.05, loft: 15, minAdj: -4, maxAdj: 5 },
+  { id: 'DR', name: 'Driver', wood: 1, carry: 240, roll: 22, launch: 13, spin: 2900, curveK: 1.1, loft: 10.5, minAdj: -3, maxAdj: 4 },
+  { id: '2W', name: '2 Wood', wood: 0.72, carry: 228, roll: 19, launch: 12, spin: 3300, curveK: 1.07, loft: 13, minAdj: -4, maxAdj: 5 },
+  { id: '3W', name: '3 Wood', wood: 0.5, carry: 215, roll: 17, launch: 12, spin: 3700, curveK: 1.05, loft: 15, minAdj: -4, maxAdj: 5 },
   { id: '5I', name: '5 Iron', carry: 180, roll: 11, launch: 14, spin: 5000, curveK: 1.0, loft: 26, minAdj: -8, maxAdj: 7 },
+  { id: '6I', name: '6 Iron', carry: 168, roll: 9, launch: 15.5, spin: 5750, curveK: 0.98, loft: 29, minAdj: -8, maxAdj: 7 },
   { id: '7I', name: '7 Iron', carry: 155, roll: 7, launch: 17, spin: 6500, curveK: 0.95, loft: 33, minAdj: -8, maxAdj: 8 },
+  { id: '8I', name: '8 Iron', carry: 143, roll: 5.5, launch: 19, spin: 7250, curveK: 0.9, loft: 37, minAdj: -8, maxAdj: 8 },
   { id: '9I', name: '9 Iron', carry: 130, roll: 4, launch: 21, spin: 8000, curveK: 0.85, loft: 41, minAdj: -8, maxAdj: 9 },
-  { id: 'PW', name: 'Pitching Wedge', carry: 110, roll: 3, launch: 25, spin: 8800, curveK: 0.75, loft: 46, minAdj: -8, maxAdj: 12 },
-  { id: 'SW', name: 'Sand Wedge', carry: 80, roll: 2, launch: 30, spin: 9500, curveK: 0.65, sand: true, loft: 56, minAdj: -8, maxAdj: 12 },
+  { id: 'PW', name: 'Pitching Wedge', wedge: true, carry: 110, roll: 3, launch: 25, spin: 8800, curveK: 0.75, loft: 46, minAdj: -8, maxAdj: 12 },
+  { id: 'SW', name: 'Sand Wedge', wedge: true, carry: 80, roll: 2, launch: 30, spin: 9500, curveK: 0.65, sand: true, loft: 56, minAdj: -8, maxAdj: 12 },
+  { id: 'LW', name: 'Lob Wedge', wedge: true, carry: 62, roll: 1.5, launch: 34, spin: 9700, curveK: 0.6, sand: true, loft: 60, minAdj: -8, maxAdj: 10 },
   { id: 'PT', name: 'Putter', putter: true, roll: 30, curveK: 0, loft: 3, minAdj: 0, maxAdj: 0 },
 ];
 
 /** What a loft change does to the flight: a name for it. */
 export function flightName(club, adj) {
   if (club.putter || Math.abs(adj) < 1) return 'Stock';
-  const wedge = club.id === 'PW' || club.id === 'SW';
+  const wedge = club.wedge;
   if (adj >= 7 && wedge) return 'Flop';
   if (adj >= 3) return 'High';
   if (adj > 0) return 'A Touch Higher';
-  if (adj <= -4 || adj <= club.minAdj) return wedge || club.id === '9I' || club.id === '7I' ? 'Knockdown' : 'Stinger';
+  if (adj <= -4 || adj <= club.minAdj) return wedge || club.loft > 30 ? 'Knockdown' : 'Stinger';
   if (adj <= -2) return 'Low';
   return 'A Touch Lower';
 }
@@ -64,7 +68,7 @@ const WOOD_PENALTY = { fairway: 0.94, fringe: 0.92, green: 0.92, firstcut: 0.9, 
 export function lieEffect(club, lie) {
   const e = lie === 'bunker' && club.sand ? SAND_SHOT : LIES[lie] || LIES.fairway;
   // Woods are built to sweep off a tee: off the deck (and worse, out of grass or sand) they lose more.
-  const wood = club.id === 'DR' ? 1 : club.id === '3W' ? 0.5 : 0;
+  const wood = club.wood || 0;
   const wp = 1 - (1 - (WOOD_PENALTY[lie] ?? 1)) * wood;
   return { ...e, carry: e.carry * wp };
 }
@@ -72,7 +76,7 @@ export function lieEffect(club, lie) {
 /** How far your golfer hits it, next to the game's own distances (the Power skill). Longest clubs most; a wedge hardly at all. */
 // (reachFor: (club) => how far, 1 as the game has it; spin: off the irons; scatter: how much grass and sand throw it off)
 export const GOLFER = { reachFor: null, spin: 1, scatter: 1 };
-const REACH = { DR: 1, '3W': 0.92, '5I': 0.75, '7I': 0.62, '9I': 0.48, PW: 0.4, SW: 0.3 };
+const REACH = { DR: 1, '2W': 0.96, '3W': 0.92, '5I': 0.75, '6I': 0.69, '7I': 0.62, '8I': 0.55, '9I': 0.48, PW: 0.4, SW: 0.3, LW: 0.26 };
 const reachOf = (club) => (GOLFER.reachFor ? 1 + (GOLFER.reachFor(club) - 1) * (REACH[club.id] ?? 0.5) : 1);
 
 /** Full-power, pure-strike carry for display (aim ring, auto club choice). */

@@ -364,7 +364,7 @@ export function impact(quality, club, ballMph = 0, opts = {}) {
     return;
   }
   const loud = clamp(0.45 + ballMph / 230, 0.45, 1.15);
-  const wood = club && (club.id === 'DR' || club.id === '3W');
+  const wood = !!club?.wood;
   const fat = label === 'Heavy' || label === 'Chunked';
   const thin = label === 'Thin' || label === 'Topped';
   const turf = opts.lie && opts.lie !== 'tee' && opts.lie !== 'green';

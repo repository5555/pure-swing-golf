@@ -1,17 +1,16 @@
 // The gallery: people along the ropes, watching. Each is one flat picture that always faces the camera (as the far trees are), taken from
-// models/crowd.webp: 24 people, each in four poses, seen from seven ways round (four with their arms up). All of them together are one thing to draw, and the
+// models/crowd.webp: 24 people, each in five poses, seen from seven ways round (four with their arms up, or a phone). All of them together are one thing to draw, and the
 // graphics chip does the work of turning them to watch the ball and of their clapping, so a few thousand cost next to nothing.
 import * as THREE from 'three';
 import { mulberry32, dist } from './util.js';
 import { openGround, openMap } from './course.js';
 
-export const GALLERY = { grow: 'Follows Your Play', small: 'Small', medium: 'Medium', large: 'Large', huge: 'Huge', off: 'Off' };
+export const GALLERY = { grow: 'Fits the Moment', small: 'Small', medium: 'Medium', large: 'Large', huge: 'Huge', off: 'Off' };
 const SIZES = { small: 90, medium: 300, large: 750, huge: 1600 };
 const MOST = SIZES.huge;
 const FEW = 35; // whoever turns up for a beginner
-const STAR = 1000; // and to see somebody winning
 const ACROSS = 24;
-const DOWN = 25;
+const DOWN = 29;
 const FILE = new URL('../models/crowd.webp', import.meta.url).href;
 
 let pic = null;
@@ -45,10 +44,10 @@ function peopleMaterial() {
     alphaToCoverage: true,
     uniforms: THREE.UniformsUtils.merge([
       THREE.UniformsLib.fog,
-      { uPic: { value: null }, uBall: { value: new THREE.Vector3() }, uSlow: { value: new THREE.Vector3() }, uIdle: { value: 1 }, uTime: { value: 0 }, uClap: { value: 0 }, uUp: { value: 0 }, uFrom: { value: new THREE.Vector4(0, 0, 0, 1e4) }, uLight: { value: new THREE.Vector3(1, 1, 1) } },
+      { uPic: { value: null }, uBall: { value: new THREE.Vector3() }, uSlow: { value: new THREE.Vector3() }, uIdle: { value: 1 }, uTime: { value: 0 }, uClap: { value: 0 }, uUp: { value: 0 }, uFilm: { value: 0 }, uFrom: { value: new THREE.Vector4(0, 0, 0, 1e4) }, uLight: { value: new THREE.Vector3(1, 1, 1) } },
     ]),
     vertexShader: `${PERSON}
-      uniform vec3 uBall; uniform vec3 uSlow; uniform float uIdle; uniform float uTime; uniform float uClap; uniform float uUp; uniform vec4 uFrom;
+      uniform vec3 uBall; uniform vec3 uSlow; uniform float uIdle; uniform float uTime; uniform float uClap; uniform float uUp; uniform float uFilm; uniform vec4 uFrom;
       varying vec2 vUv; varying float vLit;
       #include <fog_pars_vertex>
       float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
@@ -81,9 +80,11 @@ function peopleMaterial() {
           pose = 3.0;
           hop = max(0.0, sin(uTime * (7.0 + 3.0 * h1(s)) + s * 50.0)) * 0.13 * up;
         } else if (k < up + clap) pose = fract(uTime * (2.6 + 1.2 * h1(s + 1.0)) + h1(s + 2.0)) < 0.5 ? 1.0 : 2.0;
+        // (and those the ball's near have a phone up)
+        else if (h1(s + 17.0) < uFilm * (1.0 - smoothstep(25.0, 60.0, distance(aAt.xz, uBall.xz) + 15.0 * h1(s + 18.0)))) pose = 4.0;
         // (arms up: a taller picture, from fewer sides)
         float arms = step(2.5, pose);
-        float row = pose * 7.0 + floor(turned / 3.14159265 * mix(6.0, 3.0, arms) + 0.5);
+        float row = min(pose, 3.0) * 7.0 + step(3.5, pose) * 4.0 + floor(turned / 3.14159265 * mix(6.0, 3.0, arms) + 0.5);
         vec2 size = mix(vec2(0.95, 2.2), vec2(1.0936, 2.5), arms);
         vec2 q = position.xy;
         vec2 side = vec2(to.y, -to.x);
@@ -398,7 +399,8 @@ export class Gallery {
     this.group.visible = false;
     scene.add(this.group);
     this.size = 'grow';
-    this.buzz = 0.1; // how much of a stir you're making, 0 to 1 (see main.js)
+    this.buzz = 0; // how big a moment it is, 0 to 1 (see moment.js)
+    this.film = 0; // how many have their phones out
     this.cap = 1; // the share of the biggest crowd this machine gets
     this.up = this.clap = this.upTo = this.clapTo = 0;
     this.seed = null;
@@ -406,11 +408,11 @@ export class Gallery {
 
   /** How many there'd be, with everyone who could be here. */
   want(all) {
-    const most = Math.min(all, MOST * this.cap);
+    const most = Math.min(all, Math.round(MOST * this.cap));
     if (this.size === 'off') return 0;
     if (SIZES[this.size]) return Math.round(Math.min(SIZES[this.size], most));
     const b = Math.min(1, Math.max(0, this.buzz));
-    return Math.round(FEW + (Math.min(STAR, most) - FEW) * (0.25 * b + 0.75 * b * b));
+    return Math.round(FEW + (most - FEW) * b ** 1.9);
   }
   /** How loud a crowd it is, 0 to 1. */
   get loud() {
@@ -425,14 +427,14 @@ export class Gallery {
     this.hole = hole;
     this.H = H;
     this.group.visible = false;
-    this.people = null;
+    this.people = this.all = null;
     this.count = 0;
     this.calm();
     if (!hole || hole.range || this.size === 'off') return;
     this.light = light || this.light;
     let tex;
     try {
-      tex = await fetchPic(this.cap < 0.3);
+      tex = await fetchPic(this.cap < 0.5);
     } catch {
       return void console.warn('The gallery could not be loaded.');
     }
@@ -440,11 +442,11 @@ export class Gallery {
     await new Promise((ok) => setTimeout(ok, 60));
     if (this.hole !== hole || this.size === 'off') return;
     if (!this.mesh) this.make(tex);
-    const { people, ropes, close } = lineUp(hole, H, Math.round(MOST * this.cap));
-    this.people = people;
+    const { people, ropes, close } = lineUp(hole, H, Math.round(MOST * this.cap * 1.7));
+    this.all = people;
+    this.spots = this.gate = null;
     this.ropes(ropes, close);
     this.setLight(this.light);
-    this.placeAll();
     this.resize();
     this.onReady?.();
   }
@@ -519,6 +521,31 @@ export class Gallery {
     this.rope.material.uniforms.uLight.value.copy(l);
   }
 
+  /**
+   * Who's here, of everyone who could be: they go where the golf is. spots: [[x, z, how many of them (0 to 1)] …]. The front of the
+   * ropes nearest each fills up first.
+   */
+  gather(spots) {
+    if (!this.all) return;
+    this.spots = spots;
+    this.count = this.want(this.all.length);
+    const left = new Set(this.all);
+    const out = [];
+    for (const [x, z, share] of spots || []) {
+      const by = [...left].map((p) => [p.rank + dist(p.x, p.z, x, z) / 7, p]).sort((a, b) => a[0] - b[0]);
+      for (const [, p] of by.slice(0, Math.round(this.count * share))) {
+        out.push(p);
+        left.delete(p);
+      }
+    }
+    for (const p of left) {
+      if (out.length >= this.count) break;
+      out.push(p);
+    }
+    out.length = Math.min(out.length, this.count);
+    this.people = out;
+    this.placeAll();
+  }
   placeAll() {
     const { at, who, people } = this;
     people.forEach((p, i) => this.place(p, i, p.x, p.y, p.z));
@@ -534,8 +561,9 @@ export class Gallery {
 
   /** As many as there should be now. */
   resize() {
-    if (!this.people) return;
-    this.count = this.want(this.people.length);
+    if (!this.all) return;
+    this.gather(this.spots);
+    if (this.gate) this.part(...this.gate);
     this.mesh.geometry.instanceCount = this.shade.geometry.instanceCount = this.count;
     this.group.visible = this.count > 0;
     this.rope.visible = this.count > 120;
@@ -546,7 +574,7 @@ export class Gallery {
   /** They stand back to let you play: from (x, z), towards (fx, fz). The rope's let down there too. */
   part(x, z, fx, fz, far = 60) {
     if (!this.people) return;
-    this.gate = [x, z, fx, fz];
+    this.gate = [x, z, fx, fz, far];
     for (const i of this.moved) {
       const p = this.people[i];
       this.place(p, i, p.x, p.y, p.z);
@@ -602,6 +630,7 @@ export class Gallery {
     u.uTime.value = (u.uTime.value + Math.min(dt, 0.1)) % 1000;
     u.uUp.value = this.up;
     u.uClap.value = this.clap;
+    u.uFilm.value += (this.film - u.uFilm.value) * Math.min(1, dt * 1.2);
     u.uIdle.value = this.idle;
     u.uBall.value.lerp(ball, Math.min(1, dt * 5));
     u.uSlow.value.lerp(ball, Math.min(1, dt * 1.8));
