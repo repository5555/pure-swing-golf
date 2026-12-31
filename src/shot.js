@@ -4,6 +4,7 @@ import { surfaceAt } from './course.js';
 import { buildTerrain } from './terrain.js';
 import { clamp, lerp, rad, dist, gauss } from './util.js';
 import { simulateShot, carryOf, SURF, YD } from './physics.js';
+import { SPEEDS } from './speeds.js';
 
 // ballMph = full-swing ball speed (calibrated so a pure strike carries `carry` in still air),
 // launch = launch angle (°), spin = backspin (rpm) at full speed. roll is only used for club choice.
@@ -83,8 +84,16 @@ const spinAt = (club, f) => club.spin * (f < 1 ? Math.pow(Math.max(f, 0), 1.35) 
 
 /** Carry as a function of swing speed, per club: built once, then inverted to find speed. */
 const tables = new Map();
+const tableKey = (club) => [club.carry, club.launch, club.spin].join('/');
+/** (Worked out ahead by tools/stamp.mjs and kept in speeds.js: a second or more of sums on a phone, otherwise.) */
 function speedTable(club) {
   if (tables.has(club.id)) return tables.get(club.id);
+  const kept = SPEEDS[club.id];
+  const t = kept?.key === tableKey(club) ? kept : makeTable(club);
+  tables.set(club.id, t);
+  return t;
+}
+export function makeTable(club) {
   // Full speed: solve so a full, pure swing carries club.carry.
   let lo = 10;
   let hi = 100;
@@ -96,9 +105,7 @@ function speedTable(club) {
   const full = (lo + hi) / 2;
   const rows = [];
   for (let f = 0.1; f <= 1.25; f += 0.05) rows.push([f, carryOf(full * f, club.launch, spinAt(club, f)).carry]);
-  const t = { full, rows };
-  tables.set(club.id, t);
-  return t;
+  return { key: tableKey(club), full, rows };
 }
 
 function speedFracFor(club, carry) {

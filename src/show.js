@@ -169,7 +169,7 @@ export class Show {
         if (t < beat.hit || this.hit) return;
         this.hit = this.fly(ball, aim + off * 0.045, carry * (wild ? 0.93 : 1), par3 ? 4 : wild ? 6 : 20, club, { bend: off * 0.085 });
         sv.hideBall = true;
-        sv.golfer.react(wild ? pick([off > 0 ? 'goLeft' : 'goRight', 'spin', 'despair']) : pick(['drive1', 'drive2', 'drive4', 'strut', 'pickup']));
+        sv.golfer.react(wild ? pick([off > 0 ? 'goLeft' : 'goRight', 'spin', 'despair']) : pick(['drive1', 'drive2', 'drive4', 'pickup']));
       },
     });
     // …riding along behind the ball, then round it as it runs out

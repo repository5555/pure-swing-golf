@@ -1,4 +1,4 @@
-import { HOLES, buildHole, buildRange, surfaceAt, lieAt, LIE_NAMES, useCourse, currentCourse } from './course.js';
+import { HOLES, buildHole, buildRange, forgetHoles, surfaceAt, lieAt, LIE_NAMES, useCourse, currentCourse } from './course.js';
 import { offerRecord, holeDone as bestHole, roundDone, bestsHTML, clearBests } from './bests.js';
 import { Renderer } from './render.js';
 import { SwingPad, shapeName, setDifficulty, TUNING } from './swing.js';
@@ -188,7 +188,9 @@ function loadHole(hole, maxWind) {
 }
 
 /** The overhead map becomes a photo of the 3D course (as soon as its trees are in). */
-shotView.onForest = () => {
+shotView.onForest = (looking = false) => {
+  // (not behind the start screen, where nobody sees it: it would hold up everything that is seen)
+  if (!looking && !$('title').classList.contains('hidden')) return;
   const gr = renderer.ground;
   const gh = renderer.greenHi;
   if (!gr || shotView.hole !== renderer.hole) return;
@@ -202,6 +204,7 @@ function startHole(i) {
   G.qfPending = [];
   G.mode = 'course';
   G.holeIdx = i;
+  forgetHoles(i);
   const hole = buildHole(i);
   G.replayData = null;
   loadHole(hole, 14);
@@ -2113,6 +2116,7 @@ $('clubPrev').addEventListener('click', () => changeClub(-1));
 $('clubNext').addEventListener('click', () => changeClub(1));
 
 $('mapBtn').addEventListener('click', () => {
+  if (!renderer.photo) shotView.onForest(true);
   if (G.state === 'aim') {
     G.overview = !G.overview;
     resetMapZoom();
@@ -2288,7 +2292,6 @@ dragControl(
 
 // Spin: drag the dot up for topspin (more roll), down for backspin (stops / spins back).
 const spinBall = $('spinBall');
-spinBall.style.backgroundImage = `url(${golfBallURL(160)})`;
 let spinPointer = null;
 const setSpinFrom = (e) => {
   const r = spinBall.getBoundingClientRect();
@@ -2386,7 +2389,7 @@ async function whenReady(btn, go) {
   const name = b.textContent;
   btn.classList.add('waiting');
   b.textContent = 'Getting Ready…';
-  if (!document.body.classList.contains('course-ready')) await Promise.race([shotView.whenReady, new Promise((ok) => setTimeout(ok, 20000))]);
+  if (!document.body.classList.contains('course-ready')) await Promise.race([shotView.whenReady, new Promise((ok) => setTimeout(ok, 90000))]);
   // (a moment for it to be seen: laying out a hole takes a second or so, the first time)
   await new Promise((ok) => setTimeout(ok, 40));
   try {
@@ -2901,6 +2904,7 @@ atTee(buildHole(0));
 $('noChip').classList.toggle('hidden', shotView.chip.kind !== 'none');
 shotView.prepare().then(() => {
   document.body.classList.add('course-ready');
+  setTimeout(() => (spinBall.style.backgroundImage = `url(${golfBallURL(96)})`), 1200);
 });
 
 // Handy for tuning from the browser console.

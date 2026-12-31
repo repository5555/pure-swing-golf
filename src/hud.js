@@ -214,7 +214,7 @@ function drawStance(c, deg) {
 /** The loft and stance set-up controls. */
 export function setSetup(club, adj, stance) {
   const loft = club.loft + adj;
-  drawLoft($('loftArt'), club, loft, adj);
+  if ($('title').classList.contains('hidden')) drawLoft($('loftArt'), club, loft, adj); // (not seen till you're playing)
   drawStance($('stanceArt'), club.putter ? 0 : stance);
   $('loftVal').textContent = `${loft % 1 ? loft.toFixed(1) : loft}°`;
   $('loftNote').textContent = flightName(club, adj);

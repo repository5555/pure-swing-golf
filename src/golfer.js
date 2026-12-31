@@ -1,6 +1,6 @@
 // The golfer in the 3D shot view.
 // A motion-captured Mixamo character (models/golfer.glb, with the putt in golfer_putt.glb) is loaded
-// in the background. A simple stand-in figure exists only as a fallback: it stays hidden while the model
+// in the background. A simple stand-in figure exists only for when he can't be had at all: it stays hidden while the model
 // downloads (so phones don't flash an old-looking golfer first) and shows only if the model fails to
 // load, or is still missing after a long wait on a very slow connection.
 // Either way the pose is driven by the swing state from the pad:
@@ -512,7 +512,7 @@ export const build = () => BUILD;
 /** The builds this golfer can have (none for the robot). */
 export const builds = () => BODIES[KIND]?.builds || {};
 // small parts whose shadows would never be seen on their own
-const GLAD = new Set(['pump', 'fist', 'big', 'fetch', 'wave', 'stroll', 'tee', 'tee2']);
+const GLAD = new Set(['pump', 'fist', 'big', 'fetch', 'wave', 'tee', 'tee2']);
 const MATT = new Set(['shirt', 'slacks', 'hair', 'hairbase', 'haircap', 'cap', 'lids']);
 const FIDDLY = new Set(['glove', 'cap', 'bits', 'shoes']);
 const _mid = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
@@ -567,7 +567,8 @@ export class Golfer {
     this.club = null;
     this.buildStandIn();
     this.body.visible = false;
-    this.fallback = setTimeout(() => this.showStandIn(), 15000);
+    // (on a slow line the course doesn't wait for him for ever: he comes when he comes, never as someone else)
+    setTimeout(() => this.isIn(), 40000);
     this.shown = false; // is he there to be seen yet?
     this.whenIn = new Promise((ok) => (this.isIn = ok));
     this.loadModel();
@@ -1178,8 +1179,18 @@ export class Golfer {
       return this.showStandIn();
     }
     try {
-      const got = await this.fetchModel(KIND);
-      if (seq !== this.loadSeq) return; // a newer switch is already loading
+      let got = null;
+      for (let tries = 0; !got; tries++) {
+        try {
+          got = await this.fetchModel(KIND);
+        } catch (e) {
+          if (tries > 3 || seq !== this.loadSeq) throw e;
+          // (a dropped line, most likely: ask again in a moment)
+          window.__early = {};
+          await new Promise((ok) => setTimeout(ok, 1000 * 2 ** tries));
+        }
+        if (seq !== this.loadSeq) return; // a newer switch is already loading
+      }
       this.dropModel();
       this.useModel(...got);
       const m = this.m;
@@ -1191,6 +1202,7 @@ export class Golfer {
       this.isIn();
       await this.loadMoves();
     } catch (e) {
+      if (seq !== this.loadSeq) return;
       console.warn('Golfer model not loaded; using the stand-in.', e);
       this.showStandIn();
     }
@@ -1314,7 +1326,6 @@ export class Golfer {
     this.m.grip = null;
     this.root.add(body);
     this.body.visible = false;
-    clearTimeout(this.fallback);
     this.isModel = true;
     if (this.plain) this.simple(true);
     this.modelNo = (this.modelNo || 0) + 1;

@@ -30,7 +30,6 @@ export const FROM = {
   drive1: ['quarter', 'low', 'behind', 'far'],
   drive2: ['quarter', 'low', 'behind', 'far'],
   drive4: ['quarter', 'low', 'behind', 'far'],
-  strut: ['behind', 'low', 'quarter', 'far'],
   goLeft: ['behind', 'far', 'low'],
   goRight: ['behind', 'far', 'low'],
   pickup: ['behind', 'quarter', 'back', 'far'],
@@ -39,7 +38,6 @@ export const FROM = {
   despair: ['behind', 'far', 'quarter'],
   tee: ['quarter', 'behind', 'far'],
   tee2: ['quarter', 'behind', 'far'],
-  stroll: ['behind', 'far', 'back'],
   stare: ['behind', 'far', 'back'],
   what: ['behind', 'far', 'quarter'],
   wave: ['front', 'side', 'quarter'],
@@ -89,11 +87,11 @@ export function asItFlies(s, rnd = Math.random) {
   const [p, acts] =
     s.end === 'water' || s.end === 'ob' ? [0.9, s.wide && s.contact >= 0.62 ? ['despair', 'turn', wave] : ['despair', 'turn']]
     : s.contact < 0.62 || s.end === 'deep' ? [0.8, ['spin', 'turn']]
-    : s.great ? [0.95, ['strut', ...pick, 'drive4', 'drive1']]
+    : s.great ? [0.95, ['drive4', 'drive1', ...pick]]
     : s.wide ? [0.7, [wave, 'spin', 'drive2']]
     : s.end === 'bunker' ? [0.6, ['spin', 'turn']]
     : s.end === 'rough' ? [0.4, ['spin', 'drive2']]
-    : [0.5, ['drive1', 'drive2', ...pick, 'strut']];
+    : [0.5, ['drive1', 'drive2', ...pick, 'drive4']];
   if (s.always) return { ...cast(acts, rnd, true), watch: s.T > 3 };
   const does = rnd() < p;
   const watch = s.T > 3.6 && rnd() < s.often * (s.great ? 1.6 : 1); // (more often than not, for a good one)
@@ -151,7 +149,7 @@ export function worth(s, rnd = Math.random) {
   if (left <= 8) return far >= 140 ? [0.9, ['pump']] : far >= 95 ? [0.75, ['pump', 'wave']] : far >= 55 ? [0.3, ['wave']] : null;
   if (left <= 16 && far >= 110) return [0.6, ['wave', 'pump']];
   if (s.was === 'tee') return s.picked ? null : [0.4, ['tee', 'tee2']];
-  return s.went > 60 ? [0.35, ['stroll']] : null;
+  return null;
 }
 
 /**
@@ -162,7 +160,7 @@ export function worth(s, rnd = Math.random) {
  */
 export function onceDone(s, rnd = Math.random) {
   const it = worth(s, rnd);
-  if (s.always) return cast(it ? it[1] : [s.putt ? 'stare' : 'stroll'], rnd, true);
+  if (s.always) return cast(it ? it[1] : [s.putt || POOR.has(s.lie) ? 'stare' : 'wave'], rnd, true);
   // (the bigger the moment, the less it's left to chance: "sometimes" is 0.45)
   return it && rnd() < it[0] * Math.min(1, 0.5 + s.often + it[0] * 0.25) ? cast(it[1], rnd) : null;
 }

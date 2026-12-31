@@ -68,8 +68,6 @@ export const ACTS = {
   puttShort: finish('puttShort', 1.05),
 
   // ── as the ball flies ──
-  // a good one: holds his finish, and he's off after it before it's down
-  strut: { rec: 'walk', yaw: 0, live: true, ease: [2, 2.8], time: [[0, 0], [2, 0], [22, 20]], len: 7.6 },
   // off to the right: waves it left with the club, again and again (go left!); and the other way for one that's gone left
   goLeft: { rec: 'watch', live: true, ease: [0.8, 1.7], time: real(0), len: 8 },
   goRight: { rec: 'steer', live: true, ease: [0.5, 1.2], time: real(0), len: 7.5 },
@@ -88,8 +86,6 @@ export const ACTS = {
   // ── once it's come to rest, after a full shot ──
   tee: { rec: 'post', time: real(1.5), reach: 2.73, len: 8, grab: 1.25, stow: 2.75, tee: [[0, 0], [0.75, 0], [1.15, 1], [1.4, 1], [1.9, 0]] },
   tee2: { rec: 'post2', time: real(2.2), reach: 3.5, len: 6, grab: 1.35, stow: 2.9, tee: [[0, 0], [0.75, 0], [1.2, 1], [1.5, 1], [2, 0]] },
-  // off after it, down the hole, club in hand
-  stroll: { rec: 'walk', yaw: 0, time: real(0), len: 5.6 },
   // stands and looks at it, a word with himself
   stare: { rec: 'bad', time: real(5.2), len: 3.8 },
   // arms out: what was that?

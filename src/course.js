@@ -363,6 +363,14 @@ const cache = new Map();
 
 export const buildHole = (index) => build(HOLES[index], index, courseKey + index);
 export const buildRange = () => build(RANGE, 'range');
+/**
+ * Playing hole i: the ones either side of it are kept as they were laid out, and any others forgotten (each is several
+ * megabytes of ground). One that's wanted again is laid out afresh, just the same.
+ */
+export function forgetHoles(i) {
+  const near = new Set([i - 1, i, i + 1].map((k) => courseKey + k));
+  for (const k of cache.keys()) if (k !== 'range' && !near.has(k)) cache.delete(k);
+}
 
 function build(def, index, key = index) {
   if (cache.has(key)) return cache.get(key);
