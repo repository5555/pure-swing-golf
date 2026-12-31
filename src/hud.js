@@ -212,7 +212,12 @@ function drawStance(c, deg) {
 }
 
 /** The loft and stance set-up controls. */
-export function setSetup(club, adj, stance) {
+export function setSetup(club, adj, stance, strain = null) {
+  // (a stretch for him, with skills on: yellow, then red)
+  const how = (v) => (v > 0.45 ? 'red' : v > 0.02 ? 'yellow' : '');
+  $('loftVal').dataset.strain = how(strain?.loft ?? 0);
+  $('stanceVal').dataset.strain = how(strain?.stance ?? 0);
+  $('shotName').dataset.strain = how(strain?.all ?? 0);
   const loft = club.loft + adj;
   if ($('title').classList.contains('hidden')) drawLoft($('loftArt'), club, loft, adj); // (not seen till you're playing)
   drawStance($('stanceArt'), club.putter ? 0 : stance);
@@ -359,7 +364,7 @@ export function showReport(r, clubName, launch, shot, club) {
   const tempoPos = (t) => clamp01((Math.log(t) - Math.log(1)) / (Math.log(6) - Math.log(1)));
   const tol = Math.exp(0.4);
   const meters = [
-    meter('Power', `${Math.round(r.rawPower * 100)}%`, r.overswing > 0.03 ? 'bad' : 'good', clamp01(r.rawPower / 1.2), [0.85 / 1.2, 1 / 1.2], ['0%', '', 'Over']),
+    meter('Power', `${Math.round(r.rawPower * 100)}%`, r.overswing > 0.03 ? 'bad' : 'good', clamp01(r.rawPower / 1.2), [(r.warnAt ?? 0.85) / 1.2, (r.redAt ?? 1) / 1.2], ['0%', '', 'Over']),
     meter('Tempo', `${r.tempo.toFixed(1)} : 1`, grade(r.tempoScore), tempoPos(r.tempo), [tempoPos(r.idealTempo / tol), tempoPos(r.idealTempo * tol)], ['Quick', `${r.idealTempo}:1`, 'Slow']),
     meter('Pace', `${Math.round(r.tD * 1000)} ms`, grade(r.paceScore), clamp01(0.5 + r.paceLn * 0.6), [0.5 - 0.25 * 0.6, 0.5 + 0.25 * 0.6], ['Slow', 'Smooth', 'Rushed']),
     meter('Line', r.straightScore >= 0.85 ? 'Straight' : 'Wobbly', grade(r.straightScore), clamp01(r.straightScore), [0.85, 1], ['Wobbly', '', 'Straight']),

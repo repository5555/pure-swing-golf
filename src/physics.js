@@ -62,6 +62,14 @@ export const SURF = {
 // ground steeper than this (rise over run) is rock: nothing grassed is (see terrain.js)
 const ROCK = 0.85;
 
+// Sand: it stops a quick ball almost at once, but a slow one on a raked slope trickles on down it, and settles where it's near
+// enough level (a rise of about one in five).
+const SAND = { still: 0.9, lazy: 1.35, creep: 0.9, from: 1.2, full: 3 };
+const sandDrag = (sp) => {
+  const k = clamp01((sp - SAND.from) / (SAND.full - SAND.from));
+  return SAND.still + SAND.creep * sp + SURF.bunker.roll * k * k * (3 - 2 * k);
+};
+
 const mphToMs = (v) => v * 0.44704;
 
 function aero(S, sp) {
@@ -541,9 +549,11 @@ export function simulateShot(o) {
       // off the green, grass holds a slow ball harder than a moving one, so a ball creeping down a
       // slope settles instead of trickling on for ages
       const hold = surf === 'green' ? 1 : 1 + 0.8 * Math.max(0, 1 - sp / 0.6);
-      const drag = face || off ? Math.min(1.4, sf.roll) : sf.roll * hold; // (bare rock hardly slows it)
+      const sand = surf === 'bunker' && !face && !off;
+      const drag = face || off ? Math.min(1.4, sf.roll) : sand ? sandDrag(sp) : sf.roll * hold; // (bare rock hardly slows it)
       const dec = (drag + PHYS.skidDrag * fast * fast * (surf === 'green' ? 0.5 : 1)) * gdt;
-      if (sp <= dec) {
+      const lazy = sand && sp < 0.4; // (hardly moving, and on ground that would hardly keep it so)
+      if (sp <= dec || (lazy && (!acc || Math.hypot(acc[0], acc[1]) < SAND.lazy))) {
         const slopeA = acc ? Math.hypot(acc[0], acc[1]) : 0;
         if (Math.hypot(p[0] - pin[0], p[1] - pin[1]) < PHYS.cupR) {
           out.events.push({ t, type: 'holed' }); // died right over the hole
@@ -552,7 +562,7 @@ export function simulateShot(o) {
           push(t + 0.15, [pin[0], pin[1], 0]);
           return out;
         }
-        if (!off && !(face && slopeA > drag) && slopeA < sf.roll * (surf === 'green' ? 0.9 : 1.6)) {
+        if (!off && !(face && slopeA > drag) && slopeA < (sand ? SAND.lazy : sf.roll * (surf === 'green' ? 0.9 : 1.6))) {
           out.events.push({ t, type: 'rest' });
           out.end = t;
           push(t, p);

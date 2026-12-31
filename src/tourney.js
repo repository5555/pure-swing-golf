@@ -36,7 +36,7 @@ export function setUp(cup, level, holes) {
   if (!choice.offer.length) choice.offer = deal(null);
   const par = holes.reduce((a, h) => a + h.par, 0);
   $('cupTitle').textContent = CUP;
-  $('cupSub').textContent = `You against 40 players at Saltspruce. ${holes.length === 18 ? 'Eighteen' : 'Nine'} holes, par ${par}, on ${LEVELS[level]}.`;
+  $('cupSub').textContent = `You against 40 players at Seastack Shores. ${holes.length === 18 ? 'Eighteen' : 'Nine'} holes, par ${par}, on ${LEVELS[level]}.`;
   const card = (i) => `<button class="mate" role="radio" aria-checked="${choice.partner === i}" data-mate="${i ?? ''}">${i == null ? '<i class="face none"></i><b>Nobody</b>' : `${face(i)}<b>${PLAYERS[i].name.replace(' ', '<br>')}</b>`}</button>`;
   $('cupBody').innerHTML = `
     <div class="cup-long" role="radiogroup" aria-label="How many holes">${[['coast', '9 Holes'], ['full', '18 Holes']].map(([k, name]) => `<button role="radio" aria-checked="${choice.course === k}" data-long="${k}">${name}</button>`).join('')}</div>

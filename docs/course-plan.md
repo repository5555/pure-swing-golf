@@ -5,7 +5,7 @@ land, so the coastline, cliffs, river, creeks, hills and mountains are identical
 camera angle and map. Everything shared lives in `src/world.js`; the holes live in `src/course.js`.
 
 **Status:** the 3-hole demo (the original holes) is still the main game on the title screen. The
-course is called **Saltspruce**: play its front nine, its back nine or all 18 (par 72, about 6,820 yd).
+course is called **Seastack Shores**: play its front nine, its back nine or all 18 (par 72, about 6,820 yd).
 
 **Rules the code enforces on the property:**
 - A bunker never touches a green. One that would is moved off it, or dropped if there's no room.

@@ -4342,13 +4342,15 @@ export class ShotView {
     if (this.slope) {
       // (only while you're lining one up yourself: never when it's your partner's putt, in a cutscene, a replay, a tap-in or behind the menu)
       const film = this._title || this.guest || this.onGolfer || !!fb || !!G.tap || !!G.replay;
-      const want = G.club.putter && G.state === 'aim' && !film ? (this.mode === 'read' ? 1 : 0.85) : 0;
+      // (for a chip or a pitch as well, as far as 60 yards out, unless they're switched off)
+      const away = Math.hypot(b.x - this.hole.pin.x, b.y - this.hole.pin.y);
+      const want = G.slopes !== false && (G.club.putter || away < 60) && G.state === 'aim' && !film ? (this.mode === 'read' ? 1 : 0.85) : 0;
       const sl = this.slope;
       if (film) sl.alpha = 0;
       sl.alpha += (want - sl.alpha) * Math.min(1, dt * 4);
       sl.mesh.visible = sl.alpha > 0.01;
       sl.mat.uniforms.uAlpha.value = sl.alpha;
-      const size = this.mode === 'read' ? 0.065 : 0.08;
+      const size = this.mode === 'read' ? 0.065 : 0.08 * (G.club.putter ? 1 : Math.min(2.2, Math.max(1, away / 14)));
       sl.mat.uniforms.uSize.value = size;
       sl.mat.uniforms.uScale.value = (this.stage.h || this.renderer.domElement.height) / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
       if (sl.mesh.visible) this.flowSlope(dt, size * 0.5);

@@ -16,77 +16,130 @@ function spherePoints(n) {
 const DIMPLES = spherePoints(360);
 
 const cache = new Map();
+const BIG = 384;
+let big = null;
+/**
+ * The ball, front-on, worked out dot by dot like a photo of one: every dimple a little hollow in the surface, lit by the sun from the
+ * upper left, blue sky from above and light off the grass from below, with a gloss coat. Done once, at one size; the rest are scaled
+ * from it, so it costs nothing to have on screen.
+ */
+function photoBall() {
+  if (big) return big;
+  const n = BIG;
+  const R = n / 2 - 1.5;
+  const c = document.createElement('canvas');
+  c.width = c.height = n;
+  const ctx = c.getContext('2d');
+  // how far each dimple tips the surface, and how deep it is there
+  const tx = new Float32Array(n * n);
+  const ty = new Float32Array(n * n);
+  const deep = new Float32Array(n * n);
+  const rd = 0.098; // (how big a dimple is, on a ball 1 across the middle)
+  const [ca, sa, cb, sb] = [Math.cos(0.42), Math.sin(0.42), Math.cos(0.5), Math.sin(0.5)];
+  for (const [x0, y0, z0] of DIMPLES) {
+    // (turned, so the pattern doesn't sit square)
+    const xa = x0 * ca + z0 * sa;
+    const z = -x0 * sa + z0 * ca;
+    const x = xa * cb - y0 * sb;
+    const y = xa * sb + y0 * cb;
+    if (z < -0.05) continue;
+    const [px, py] = [n / 2 + x * R, n / 2 - y * R];
+    const box = rd * R + 2;
+    for (let j = Math.max(0, Math.floor(py - box)); j <= Math.min(n - 1, py + box); j++)
+      for (let i = Math.max(0, Math.floor(px - box)); i <= Math.min(n - 1, px + box); i++) {
+        const nx = (i + 0.5 - n / 2) / R;
+        const ny = -(j + 0.5 - n / 2) / R;
+        const q = nx * nx + ny * ny;
+        if (q >= 1) continue;
+        const nz = Math.sqrt(1 - q);
+        const [dx, dy, dz] = [nx - x, ny - y, nz - z];
+        const d = Math.sqrt(dx * dx + dy * dy + dz * dz) / rd;
+        if (d >= 1) continue;
+        // a shallow bowl with a rounded lip: steepest two thirds of the way out
+        const tip = 0.62 * d * (1 - d ** 6);
+        const k = j * n + i;
+        if (d > 0.001) {
+          tx[k] -= (dx / (d * rd)) * tip;
+          ty[k] -= (dy / (d * rd)) * tip;
+        }
+        deep[k] = 1 - d * d;
+      }
+  }
+  const unit = (v) => v.map((a) => a / Math.hypot(...v));
+  const sun = unit([-0.5, 0.66, 0.62]);
+  const half = unit([sun[0], sun[1], sun[2] + 1]);
+  const img = ctx.createImageData(n, n);
+  const tone = (v) => 255 * Math.pow(clamp01((v * (1 + v * 0.1)) / (1 + v * 0.13)), 1 / 2.2);
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const X = (i + 0.5 - n / 2) / R;
+      const Y = -(j + 0.5 - n / 2) / R;
+      const q = Math.hypot(X, Y);
+      const edge = clamp01((1 - q) * R + 0.5);
+      if (!edge) continue;
+      const Z = Math.sqrt(Math.max(0, 1 - q * q));
+      const k = j * n + i;
+      let nx = X + tx[k];
+      let ny = Y + ty[k];
+      let nz = Z;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      nx /= l;
+      ny /= l;
+      nz /= l;
+      const lit = nx * sun[0] + ny * sun[1] + nz * sun[2];
+      const key = clamp01((lit + 0.12) / 1.12); // (it's a little see-through: the light creeps round)
+      const up = 0.5 + 0.5 * ny;
+      const shade = (1 - 0.16 * deep[k]) * (0.62 + 0.38 * Z); // (less light gets into a hollow, and round the side by the grass)
+      const down = clamp01(-ny) * (0.35 + 0.65 * (1 - Z));
+      const s = clamp01(nx * half[0] + ny * half[1] + nz * half[2]);
+      const gloss = 0.55 * s ** 90 + 0.1 * s ** 14;
+      const rim = 0.16 * (1 - Z) ** 4 * up;
+      const o = k * 4;
+      img.data[o] = tone(0.86 * (1.0 * key + shade * (0.17 * up + 0.05) + 0.06 * down) + gloss + rim * 0.85);
+      img.data[o + 1] = tone(0.86 * (0.965 * key + shade * (0.2 * up + 0.055) + 0.1 * down) + gloss + rim * 0.95);
+      img.data[o + 2] = tone(0.84 * (0.9 * key + shade * (0.25 * up + 0.05) + 0.035 * down) + gloss + rim);
+      img.data[o + 3] = 255 * edge;
+    }
+  ctx.putImageData(img, 0, 0);
+  return (big = c);
+}
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
-/** The ball, front-on, lit from the upper left, as an offscreen canvas (cached per pixel size). */
+/** …at the size it's wanted (halved a step at a time, so the dimples stay clean). */
 function ballSprite(px) {
   px = Math.max(8, Math.round(px));
   if (cache.has(px)) return cache.get(px);
-  const c = document.createElement('canvas');
-  c.width = c.height = px;
-  const ctx = c.getContext('2d');
-  const R = px / 2 - 0.5;
-  const cx = px / 2;
-  const cy = px / 2;
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, R, 0, Math.PI * 2);
-  ctx.clip();
-  ctx.fillStyle = '#f6f7f2';
-  ctx.fillRect(0, 0, px, px);
-
-  // Dimples: little hollows, shadowed on the side towards the light, lit on the far side.
-  const rd = R * 0.105;
-  const tilt = 0.35; // turn the ball a little so the pattern isn't symmetric
-  for (const [x0, y0, z0] of DIMPLES) {
-    const x = x0 * Math.cos(tilt) + z0 * Math.sin(tilt);
-    const z = -x0 * Math.sin(tilt) + z0 * Math.cos(tilt);
-    const y = y0;
-    if (z <= 0.08) continue; // back of the ball
-    const px2 = cx + x * R;
-    const py2 = cy - y * R;
-    const rr = Math.hypot(x, y);
-    const ang = Math.atan2(-y, x);
-    ctx.save();
-    ctx.translate(px2, py2);
-    ctx.rotate(ang);
-    ctx.scale(z, 1); // squashed towards the rim
-    const g = ctx.createRadialGradient(rd * 0.25, rd * 0.25, 0, 0, 0, rd);
-    g.addColorStop(0, 'rgba(255,255,255,0.0)');
-    g.addColorStop(0.55, 'rgba(120,128,118,0.10)');
-    g.addColorStop(1, `rgba(90,98,88,${0.28 + 0.1 * rr})`);
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, 0, rd, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+  let from = photoBall();
+  let at = from.width;
+  for (;;) {
+    const to = at / 2 > px ? Math.round(at / 2) : px;
+    const c = document.createElement('canvas');
+    c.width = c.height = to;
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(from, 0, 0, to, to);
+    from = c;
+    at = to;
+    if (to === px) break;
   }
-
-  // Shading: bright upper left, darker towards the lower-right rim.
-  const sh = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.4, R * 0.1, cx, cy, R * 1.02);
-  sh.addColorStop(0, 'rgba(255,255,255,0.35)');
-  sh.addColorStop(0.55, 'rgba(255,255,255,0)');
-  sh.addColorStop(0.85, 'rgba(70,80,70,0.18)');
-  sh.addColorStop(1, 'rgba(40,48,40,0.45)');
-  ctx.fillStyle = sh;
-  ctx.fillRect(0, 0, px, px);
-  // Specular glint
-  const sp = ctx.createRadialGradient(cx - R * 0.38, cy - R * 0.42, 0, cx - R * 0.38, cy - R * 0.42, R * 0.32);
-  sp.addColorStop(0, 'rgba(255,255,255,0.9)');
-  sp.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = sp;
-  ctx.fillRect(0, 0, px, px);
-  ctx.restore();
-  cache.set(px, c);
-  return c;
+  if (cache.size > 60) cache.clear(); // (it's tried in every size, with the skills' sliders)
+  cache.set(px, from);
+  return from;
 }
 
 /** Draw a dimpled golf ball centred at (x, y) with radius r (CSS px). */
 export function drawGolfBall(ctx, x, y, r, { shadow = true } = {}) {
   const dpr = ctx.getTransform().a || 1;
   if (shadow) {
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    // a soft shadow, away from the sun, darkest right up against the ball
+    const [sx, sy] = [x + r * 0.22, y + r * 0.3];
+    const g = ctx.createRadialGradient(sx, sy, r * 0.55, sx, sy, r * 1.28);
+    g.addColorStop(0, 'rgba(0,0,0,0.6)');
+    g.addColorStop(0.55, 'rgba(0,0,0,0.34)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.ellipse(x + r * 0.15, y + r * 0.22, r, r * 0.92, 0, 0, Math.PI * 2);
+    ctx.arc(sx, sy, r * 1.28, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.drawImage(ballSprite(2 * r * dpr), x - r, y - r, 2 * r, 2 * r);

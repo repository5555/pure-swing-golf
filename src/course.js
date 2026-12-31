@@ -412,11 +412,11 @@ function localize(def) {
 }
 
 /**
- * The courses: the three-hole demo (the original holes, each on its own ground) and Saltspruce, eighteen holes on the one
+ * The courses: the three-hole demo (the original holes, each on its own ground) and Seastack Shores, eighteen holes on the one
  * property: its front nine (coast), its back nine (back) or the lot (full). HOLES is whichever is being played. A hole's
  * `number` is what's on its flag; its place in HOLES is its index.
  */
-export const COURSE_NAME = 'Saltspruce';
+export const COURSE_NAME = 'Seastack Shores';
 const numbered = (list) => list.map((h, i) => ({ ...h, number: i + 1 }));
 const EIGHTEEN = numbered([...NINE, ...BACK].map(localize));
 export const COURSES = {

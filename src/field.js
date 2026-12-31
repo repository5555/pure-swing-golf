@@ -1,4 +1,4 @@
-// The tournament at Saltspruce (nine holes or eighteen): who's in it, what they shoot and how it stands. Forty made-up players, none of them
+// The tournament at Seastack Shores (nine holes or eighteen): who's in it, what they shoot and how it stands. Forty made-up players, none of them
 // after anybody real. Their scores for the whole round are drawn when it begins (from the one seed, so it's the same round
 // when it's picked up again) and come out as you play; how good they are goes by the difficulty.
 import { mulberry32 } from './util.js';

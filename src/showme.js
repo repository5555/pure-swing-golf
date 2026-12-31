@@ -1,6 +1,6 @@
 // "Show Me": your last swing on a big swing pad, next to a better one, both moving, at half speed. The better one can be a
 // straight shot, a draw or a fade.
-import { TUNING, idealSwing } from './swing.js';
+import { TUNING, idealSwing, drawRoutes } from './swing.js';
 import { drawGolfBall } from './ballart.js';
 import { handed } from './hand.js';
 
@@ -98,6 +98,7 @@ export function showMe(r, said, { curve = 0 } = {}) {
     lane(2 * geo.br, 'rgba(243,236,219,0.1)');
     lane(1.4, 'rgba(243,236,219,0.55)', [4, 6]);
     ctx.setLineDash([]);
+    if (TUNING.fan && !r.putter && shape) drawRoutes(ctx, geo, { r1: geo.br + 34, L: geo.lmax * Math.min(1, r.rawPower), only: -shape });
     drawGolfBall(ctx, geo.ballX, geo.ballY, geo.br);
     // round and round, with a rest at the end of each
     const t = Math.min(total, (((now - start) / 1000) * SLOW) % (total + 0.7));

@@ -68,13 +68,19 @@ export function lieEffect(club, lie) {
   return { ...e, carry: e.carry * wp };
 }
 
+/** How far your golfer hits it, next to the game's own distances (the Power skill). Longest clubs most; a wedge hardly at all. */
+// (reachFor: (club) => how far, 1 as the game has it; spin: off the irons; scatter: how much grass and sand throw it off)
+export const GOLFER = { reachFor: null, spin: 1, scatter: 1 };
+const REACH = { DR: 1, '3W': 0.92, '5I': 0.75, '7I': 0.62, '9I': 0.48, PW: 0.4, SW: 0.3 };
+const reachOf = (club) => (GOLFER.reachFor ? 1 + (GOLFER.reachFor(club) - 1) * (REACH[club.id] ?? 0.5) : 1);
+
 /** Full-power, pure-strike carry for display (aim ring, auto club choice). */
 export function expectedCarry(club, lie) {
   if (club.putter) return 0;
-  return club.carry * lieEffect(club, lie).carry;
+  return club.carry * reachOf(club) * lieEffect(club, lie).carry;
 }
 
-export const powerToCarry = (club, p) => club.carry * Math.pow(Math.max(0, p), 1.08);
+export const powerToCarry = (club, p) => club.carry * reachOf(club) * Math.pow(Math.max(0, p), 1.08);
 export const powerToPutt = (p) => PUTT_MAX * Math.pow(Math.max(0, p), 1.4);
 
 // Spin drops on part swings, and faster than the ball speed: a full wedge spins at 9–10,000 rpm, a 50
@@ -234,7 +240,7 @@ export function fullLaunch({ club, lie, swing, spin = 0, loft = 0, slope = null,
   const back = Math.max(0, -spin);
   spinRpm *= 1 + 0.4 * back - 0.55 * top;
   launch += 1.5 * back - 2 * top;
-  spinRpm *= le.spin;
+  spinRpm *= le.spin * (club.loft > 20 ? GOLFER.spin : 1);
   launch += le.launch;
   if (flyer) {
     spinRpm *= 0.55;
@@ -254,6 +260,10 @@ export function fullLaunch({ club, lie, swing, spin = 0, loft = 0, slope = null,
     spinRpm *= clamp(1 + slope.along * 0.02, 0.75, 1.3);
     f *= 1 - Math.max(0, slope.along) * 0.006 - Math.max(0, -slope.across) * 0.004;
   }
+  // A draw comes off a touch lower with less spin, so it runs; a fade flies higher and stops sooner.
+  const bend = clamp(curveDeg / 5, -1, 1);
+  spinRpm *= 1 + 0.07 * bend;
+  launch += 0.5 * bend;
   // Face-to-path tilts the spin axis: that's what curves the ball.
   const axisDeg = clamp(curveDeg * 2.2 * club.curveK, -45, 45);
   const speed = speedTable(club).full * f;
@@ -327,7 +337,7 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft
   }
   if (!club.putter) {
     // Manufactured shots (big loft changes) are harder to control.
-    const sc = le.scatter + Math.abs(loft) * 0.06;
+    const sc = le.scatter * GOLFER.scatter + Math.abs(loft) * 0.06;
     startDeg += gauss() * sc * 0.5;
     curveDeg += gauss() * sc;
     if (le.grab) {

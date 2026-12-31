@@ -68,6 +68,31 @@ const _q = [0, 1, 2, 3].map(() => new THREE.Quaternion());
 const _m4 = new THREE.Matrix4();
 const _p = new THREE.Vector3();
 const _e = new THREE.Vector3();
+const _eq = new THREE.Quaternion();
+/** The points of a club's head furthest out every way (in the club's own space): enough to know what it's touching. */
+function headEnds(club) {
+  const all = [];
+  club.updateMatrixWorld(true);
+  const inv = club.matrixWorld.clone().invert();
+  club.children[0].traverse((o) => {
+    const p = o.isMesh && o.geometry?.attributes.position;
+    if (!p) return;
+    const to = inv.clone().multiply(o.matrixWorld);
+    for (let i = 0; i < p.count; i++) all.push(new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(to));
+  });
+  const ends = new Set();
+  for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) {
+    if (!x && !y && !z) continue;
+    let best = null;
+    let far = -Infinity;
+    for (const p of all) {
+      const d = p.x * x + p.y * y + p.z * z;
+      if (d > far) (far = d), (best = p);
+    }
+    if (best) ends.add(best);
+  }
+  return [...ends];
+}
 const Z_AXIS = new THREE.Vector3(0, 0, 1); // out from the golfer towards the ball
 const Y_AXIS = new THREE.Vector3(0, 1, 0); // a bone's own long axis
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -1587,6 +1612,26 @@ export class Golfer {
     for (const c of G.curl) c.bone.quaternion.copy(c.q);
   }
 
+  /**
+   * The whole head stays on top of the grass, as it really lies under it (a green's never quite level, and he may have walked
+   * off somewhere): lifted straight up by as much as it's under. Gives how much (m).
+   */
+  clearTurf(club) {
+    const m = this.m;
+    if (!this.surface || m.trial || !m.addr) return 0;
+    const ends = (club.userData.ends ||= headEnds(club));
+    let under = 0;
+    for (const p of ends) {
+      const w = _e.copy(p).applyMatrix4(club.matrixWorld);
+      under = Math.max(under, this.surface(w.x, w.z) + 0.0015 - w.y);
+    }
+    if (under <= 0) return 0;
+    under = Math.min(under / YD, 0.12);
+    club.position.addScaledVector(_e.set(0, 1, 0).applyQuaternion(_eq.copy(m.body.quaternion).invert()), under);
+    club.updateMatrixWorld(true);
+    return under;
+  }
+
   /** Where the trail elbow would like to point as he is now (body space). */
   elbowPole(to) {
     const { spine, neck, arms, tuck } = this.m;
@@ -1638,6 +1683,7 @@ export class Golfer {
     club.position.copy(wrist).sub(G.L.pos.clone().applyQuaternion(club.quaternion)).addScaledVector(m.slide, now.fixW);
     this.steady(club);
     club.updateMatrixWorld(true);
+    if (this.putter) this.clearTurf(club);
     const cq = club.getWorldQuaternion(new THREE.Quaternion());
     for (const k of ['L', 'R']) reach(arms[k], G[k].pos.clone().applyMatrix4(club.matrixWorld), cq.clone().multiply(G[k].quat));
     for (const c of G.curl) c.bone.quaternion.copy(c.q); // the grip stays the same all through the swing
@@ -2514,6 +2560,9 @@ export class Golfer {
     }
     club.position.copy(hand).sub(_v[0].copy(held).applyQuaternion(Q));
     club.updateMatrixWorld(true);
+    // (its toe and heel hang lower than the middle of it, and the ground needn't be level where he's got to)
+    const up = this.clearTurf(club);
+    if (up) hand.copy(held).applyQuaternion(Q).add(club.position);
     const hold = m.body.getWorldQuaternion(new THREE.Quaternion()).multiply(Q);
     const own = [L, R].map((a) => a.hand.getWorldQuaternion(new THREE.Quaternion()));
     const set = (arm, q) => {
@@ -2529,7 +2578,7 @@ export class Golfer {
       if (k > 0.001) reachFolded(L, m.body.localToWorld(lead.lerp(_v[0].copy(G.L.pos).applyQuaternion(Q).add(club.position), k)), own[0].slerp(grips, k), w);
       else if (outBy[0]) reach(L, m.body.localToWorld(lead.clone()), own[0]);
       else set(L, own[0]);
-    } else if (w < 1 || outBy[0]) reach(L, m.body.localToWorld(hand.clone()), grips);
+    } else if (w < 1 || outBy[0] || up) reach(L, m.body.localToWorld(hand.clone()), grips);
     else set(L, grips);
     // his fingers: round the grip, or as open or closed as they were
     const fist = Math.max(rec.curl[1] * 0.85, at('fist'));
