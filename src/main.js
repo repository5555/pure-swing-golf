@@ -1,7 +1,7 @@
 import { HOLES, buildHole, buildRange, forgetHoles, surfaceAt, lieAt, LIE_NAMES, useCourse, currentCourse, COURSES, COURSE_NAME, about } from './course.js';
 import { offerRecord, holeDone as bestHole, roundDone, bestsHTML, clearBests } from './bests.js';
 import { Renderer } from './render.js';
-import { SwingPad, shapeName, setDifficulty, mostPower, TUNING, LOOKS, LOOK } from './swing.js';
+import { SwingPad, shapeName, setDifficulty, mostPower, TUNING, METER, LOOKS, LOOK } from './swing.js';
 import { SKILLS, PRESETS, HOT, padFor, reachFor, spinFor, scatterFor, spinLimit, strainOf, afterStrike, afterShot, practised, finished, grown } from './skills.js';
 import { GEAR, START, geared } from './gear.js';
 import { skillsPanel, openPanel, panelOpen, syncPanel } from './skillspanel.js';
@@ -194,7 +194,6 @@ function syncZone() {
     pad.drawnAt = 0;
     if (on !== was) {
       document.body.classList.toggle('in-zone', on);
-      syncZoneBtn();
       if (on) hud.toast('In the Zone!', 'good', 1600);
     }
   }
@@ -261,12 +260,6 @@ function feelResult(what) {
   improve(finished({ ...it, short: it.from < 60 }));
 }
 const saveSkills = () => savePref('pureSwing.skills', JSON.stringify({ ...G.skills, conf: G.conf, gear: G.gear }));
-/** The switch beside Practice Swing: what it's like in the zone, there and then. */
-function syncZoneBtn() {
-  const b = $('zoneBtn');
-  b.classList.toggle('on', !!TUNING.zone);
-  b.setAttribute('aria-pressed', String(!!TUNING.zone));
-}
 function setZone(v) {
   G.zone = v;
   savePref('pureSwing.zone', v);
@@ -274,7 +267,6 @@ function setZone(v) {
   G.inZone = false;
   syncZone();
 }
-$('zoneBtn').addEventListener('click', () => G.state === 'aim' && setZone(TUNING.zone ? 'off' : 'on'));
 /** Another shot hit: how the run of pure ones stands. */
 function zoneCount(r) {
   if (r.tapIn) return;
@@ -1191,7 +1183,7 @@ $('quickBtn').addEventListener('click', () => {
   G.quickFire = !G.quickFire;
   savePref(QUICK_KEY, G.quickFire ? '1' : '0');
   showQuickFire();
-  hud.toast(G.quickFire ? 'Quick Fire on: swing again as soon as you\'re ready' : 'Quick Fire off', '', 1800);
+  hud.toast(G.quickFire ? 'Quick Fire On' : 'Quick Fire Off', '', 1800);
   if (!G.quickFire && G.rechargeAt) endRecharge();
   renderQfLog();
 });
@@ -1315,7 +1307,8 @@ $('optTime').innerHTML = Object.entries(TIMES)
   .join('');
 shotView.setTime(G.timeOfDay);
 // the gallery: how many come to watch
-G.gallery = pref('pureSwing.gallery', 'grow', (v) => v in GALLERY);
+G.gallery = pref('pureSwing.gallery', 'grow', (v) => v in GALLERY || v === 'big');
+if (G.gallery === 'big') G.gallery = 'large'; // (as it used to be called)
 shotView.gallery.size = G.gallery;
 const crowd = new CrowdPlay(shotView.gallery, () => ({ x: shotView.camera.position.x, y: shotView.camera.position.z }));
 partner.onHoled = (s) => {
@@ -1465,6 +1458,27 @@ $('optTips').addEventListener('click', () => {
   if (!G.tips) hud.swingSays(null), hud.setWhy(null);
   applyPrefs();
 });
+/** The swing meter: straight up and down, or curved. */
+function setMeter(v) {
+  METER.straight = v !== 'curved';
+  savePref('pureSwing.meter', v);
+  showMeter();
+}
+function showMeter() {
+  document.body.classList.toggle('straight', METER.straight);
+  const now = METER.straight ? 'straight' : 'curved';
+  $('optMeter').value = now;
+  for (const b of $('meterPick').children) {
+    b.classList.toggle('on', b.dataset.meter === now);
+    b.setAttribute('aria-checked', String(b.dataset.meter === now));
+  }
+  pad.trace = null;
+  pad.resize();
+}
+METER.straight = pref('pureSwing.meter', 'straight', (v) => v === 'straight' || v === 'curved') !== 'curved';
+showMeter();
+$('optMeter').addEventListener('change', (e) => setMeter(e.target.value));
+for (const b of $('meterPick').children) b.addEventListener('click', () => setMeter(b.dataset.meter));
 $('optZone').addEventListener('change', (e) => {
   setZone(e.target.value);
 });
@@ -1666,6 +1680,7 @@ function teeUpTick() {
 }
 window.addEventListener('pointerdown', endTeeUp, true);
 $('pracBtn').addEventListener('click', () => practiceSwing());
+$('backBtn').addEventListener('click', () => practiceSwing());
 /** Which way the green slopes, shown by moving dots: on or off, from as far out as a pitch. */
 const nearGreen = () => G.mode !== 'range' && !!G.hole && (!!G.club?.putter || distToPin() < 60);
 function setSlopes(on) {
@@ -1675,12 +1690,9 @@ function setSlopes(on) {
   syncSlopes();
 }
 function syncSlopes() {
-  $('slopeBtn').setAttribute('aria-pressed', String(G.slopes));
-  $('slopeBtn').querySelector('i').textContent = G.slopes ? 'On' : 'Off';
   $('optSlope').setAttribute('aria-checked', String(G.slopes));
   $('optSlope').querySelector('span').textContent = `Slope Dots: ${G.slopes ? 'On' : 'Off'}`;
 }
-$('slopeBtn').addEventListener('click', () => setSlopes(!G.slopes));
 $('optSlope').addEventListener('click', () => setSlopes(!G.slopes));
 $('mullBtn').addEventListener('click', mulligan);
 /** Buttons that come and go: read the green (lining up a putt), replay (until the next swing). */
@@ -1689,12 +1701,11 @@ function updateButtons() {
   $('readBtn').classList.toggle('hidden', !putting);
   $('pracBtn').classList.toggle('hidden', !(G.state === 'aim' && G.club && !G.replay && !G.flyby && !G.teeing && G.view === '3d' && shotView.golfer.shown));
   $('pracName').textContent = G.prac === 'ready' ? 'Back to the Ball' : G.club?.putter ? 'Practice Stroke' : 'Practice Swing';
-  $('zoneBtn').classList.toggle('hidden', $('pracBtn').classList.contains('hidden') || !!G.tourney || skillsNow());
+  $('backBtn').classList.toggle('hidden', G.prac !== 'ready');
   $('confBtn').classList.toggle('hidden', !(skillsNow() && !G.replay && !G.flyby));
   $('pracBtn').classList.toggle('busy', !!G.prac && G.prac !== 'ready');
   const nearPin = G.state === 'aim' && G.mode !== 'range' && !G.replay && G.view === '3d' && G.hole && (G.club?.putter || dist(G.ball.x, G.ball.y, G.hole.pin.x, G.hole.pin.y) < 25);
   $('pinBtn').classList.toggle('hidden', !nearPin);
-  $('slopeBtn').classList.toggle('hidden', !(G.state === 'aim' && !G.replay && !G.flyby && nearGreen()));
   // (your last shot again: there till you've hit the next, whether or not you have the shot summary on)
   $('mullBtn').classList.toggle('hidden', !(G.prev && G.state === 'aim' && G.mode !== 'range' && !G.replay && !G.reading && !G.prac && !G.teeing && !partner.on));
   $('tapBtn').classList.toggle('hidden', !canTapIn());
@@ -2235,7 +2246,7 @@ function updateCamera(dt) {
 
 function update(dt, now) {
   G.now = now;
-  crowd.hush(G.state === 'aim' && (pad.phase === 'back' || pad.phase === 'down' || pad.phase === 'address'));
+  crowd.hush(G.state === 'aim' && (pad.phase === 'back' || pad.phase === 'down' || pad.phase === 'address'), G.state !== 'aim' || pad.phase !== 'idle');
   // (once it's well on its way, the swing pad and the club make way for the picture on a phone)
   const away = isCompact() && G.view === '3d' && !G.replay && (G.state === 'moving' ? G.shotClock > (G.shot?.putt ? 0.8 : 1.3) : !!shotView.away && !['aim', 'title'].includes(G.state));
   if (away !== !!shotView.away) {
@@ -2753,17 +2764,6 @@ async function whenReady(btn, go) {
     if (b.textContent === 'Getting Ready…') b.textContent = name;
   }
 }
-$('startBtn').addEventListener('click', () => {
-  sfx.initAudio();
-  whenReady($('startBtn'), startDemo);
-});
-const startDemo = () => {
-  G.tourney = G.mate = null;
-  useCourse('demo');
-  G.scores = [];
-  freshRound();
-  startHole(0);
-};
 /** A new round: level-headed again. */
 function freshRound() {
   G.skilled = false;
@@ -2815,7 +2815,7 @@ $('bestsClear').addEventListener('click', () => {
 // Seastack Shores: the front nine, the back nine or all eighteen
 {
   const all = about('full');
-  $('coastNote').textContent = `18 Holes · Par ${all.par}`;
+  $('coastNote').textContent = 'The Coast · Play 3, 9 or 18 Holes';
   $('courseName').textContent = COURSE_NAME;
   $('courseSub').textContent = `Eighteen holes on the coast · Par ${all.par} · ${all.yds.toLocaleString()} yards`;
   for (const b of document.querySelectorAll('#coursePick [data-course]')) {
@@ -2831,7 +2831,7 @@ $('bestsClear').addEventListener('click', () => {
   for (const id of ['desert', 'links']) {
     const b = $(id + 'Btn');
     const { par, holes } = about(id);
-    b.querySelector('small').textContent = `${holes} ${id === 'desert' ? 'Desert' : 'Seaside Links'} Holes · Par ${par}`;
+    b.querySelector('small').textContent = `${id === 'desert' ? 'The Desert' : 'Seaside Links'} · ${holes} Holes · Par ${par}`;
     b.addEventListener('click', () => {
       sfx.initAudio();
       whenReady(b, () => startCoast(id));
@@ -3189,6 +3189,7 @@ const setOptsMenu = (open) => {
   if (open) {
     applyPrefs(); // (what they say can hang on where you are: the range, a tournament, how hard it is)
     fillHolePicker();
+    $('optsMenu').scrollTop = 0;
     // beside the burger when the buttons stack, below it when they sit in a row
     const b = $('menuBtn');
     const row = getComputedStyle($('topRight')).flexDirection !== 'column';
@@ -3203,6 +3204,7 @@ const setOptsMenu = (open) => {
 };
 $('menuBtn').addEventListener('click', () => applyPrefs()); // (what's on offer depends on where you are)
 $('menuBtn').addEventListener('click', () => setOptsMenu($('optsMenu').classList.contains('hidden')));
+$('shotActs').addEventListener('click', (e) => e.target.closest('button') && setOptsMenu(false));
 $('optMenu').addEventListener('click', () => {
   setOptsMenu(false);
   $('resumeBtn').classList.toggle('hidden', G.state === 'title' || G.state === 'done');
@@ -3240,7 +3242,7 @@ async function getSet(ask) {
   }
   if (ask && isUpright()) $('turn').classList.remove('hidden');
 }
-for (const id of ['startBtn', 'rangeBtn', 'skillsBtn', 'gearBtn', 'resumeBtn', 'cupGo']) $(id).addEventListener('click', () => getSet(true));
+for (const id of ['desertBtn', 'linksBtn', 'rangeBtn', 'skillsBtn', 'gearBtn', 'resumeBtn', 'cupGo']) $(id).addEventListener('click', () => getSet(true));
 for (const id of ['repNext', 'doneNext', 'fsBtn']) $(id).addEventListener('click', () => getSet(false));
 function setSideways(on) {
   sideways = on;

@@ -1,4 +1,4 @@
-// What the gallery sounds like: a murmur while nothing's happening, the hush as you swing, "ooh", a groan, a cheer, a roar, and clapping.
+// What the gallery sounds like: next to nothing while nothing's happening (now and then a few of them talking low, somewhere off to one side), silence as you swing, "ooh", a groan, a cheer, a roar, and clapping.
 // The voices are all made here (dozens of them at once, each its own pitch and timing, through the shapes a mouth makes), worked
 // out once in the background the first time there's a crowd; the clapping is a recording, laid over itself for a bigger one.
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -6,7 +6,8 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 let A = null; // the game's own sound: { ac, master, wetBus, claps() } (see audio.js)
 let made = null;
 let voices = null;
-let hum = null;
+let chat = null; // what's being said just now
+let next = 0; // (the timer for the next of it)
 const SMALL = !!window.matchMedia?.('(pointer: coarse)').matches; // (phones: fewer voices to work out)
 const level = { size: 0, hush: 0 };
 
@@ -116,11 +117,22 @@ function make() {
       const f = pitch(k) * rnd(1.6, 2.3);
       return { at: k < 90 ? rnd(0, 0.4) : rnd(0.4, 3.4), len: rnd(1.2, 3.4), f: [f * 0.75, f * rnd(1.1, 1.35), f * rnd(0.7, 0.95)], g: rnd(0.35, 1), air: 1.5 };
     }, AH);
-    // talk: short soft syllables, all over one another
-    const talk = await chorus(9, 420, (k) => {
-      const f = pitch(k) * rnd(0.85, 1.15);
-      return { at: rnd(0, 8.6), len: rnd(0.12, 0.34), f: [f, f * rnd(0.95, 1.2), f * rnd(0.8, 1)], g: rnd(0.15, 1), air: 0.5 };
-    }, [[480, 560, 3, 1], [1250, 1150, 3, 0.45], [2400, 2500, 4, 0.14]]);
+    // talk: a few people, each saying a few words and then listening. More breath than voice in it: they're keeping it down
+    const words = [];
+    for (let who = 0; who < 7; who++) {
+      const f = pitch(who) * rnd(0.88, 1.1);
+      for (let t = rnd(0, 2.5); t < 13; t += rnd(0.8, 3.2)) {
+        const n = 3 + Math.floor(rnd(0, 7));
+        for (let i = 0; i < n && t < 13.4; i++) {
+          const len = rnd(0.09, 0.22);
+          // (each phrase falls away towards its end)
+          const p = f * (1.12 - (0.24 * i) / n) * rnd(0.94, 1.08);
+          words.push({ at: t, len, f: [p, p * rnd(0.98, 1.1), p * rnd(0.85, 0.98)], g: rnd(0.35, 1) * (1 - (0.4 * i) / n), air: 1.7 });
+          t += len + rnd(0.01, 0.07);
+        }
+      }
+    }
+    const talk = await chorus(14, words.length, (k) => words[k % words.length], [[420, 600, 1.6, 1], [1350, 1100, 2, 0.4], [2500, 2400, 3, 0.1]]);
     voices = { ooh, groan, cheer, roar, talk };
     return voices;
   })());
@@ -153,44 +165,67 @@ export const crowdSound = {
   set(sound, size) {
     A = sound || A;
     level.size = size;
-    if (!A || !size) return void this.settle();
-    make().then(() => {
-      if (!hum) {
-        const { ac, master } = A;
-        const s = ac.createBufferSource();
-        // (joined end to start)
-        s.buffer = loop(ac, voices.talk);
-        s.loop = true;
-        const f = ac.createBiquadFilter();
-        f.type = 'lowpass';
-        f.frequency.value = 1500;
-        const g = ac.createGain();
-        g.gain.value = 0;
-        s.connect(f).connect(g).connect(master);
-        s.start();
-        hum = { g, f };
-      }
-      this.settle();
-    }).catch((e) => console.warn('No crowd sounds.', e));
+    if (!A || !size) return void this.quiet();
+    make().then(() => this.wait()).catch((e) => console.warn('No crowd sounds.', e));
+  },
+  /** Some time from now, a few of them have something to say. (The more there are, the less long it is.) */
+  wait(from = 9, to = 22) {
+    clearTimeout(next);
+    if (level.size) next = setTimeout(() => {
+      this.talk();
+      this.wait(15, 40 - 12 * level.size);
+    }, rnd(from, to) * 1000);
+  },
+  /** A few seconds of it, low, coming up out of nothing and going again. */
+  talk(how = 1) {
+    if (!A || !voices || !level.size || level.hush || document.hidden) return;
+    const { ac, master, wetBus } = A;
+    const t = ac.currentTime;
+    const len = rnd(2.2, 4.8);
+    const s = ac.createBufferSource();
+    s.buffer = voices.talk;
+    s.playbackRate.value = rnd(0.93, 1.07);
+    const f = ac.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = rnd(700, 1300);
+    const g = ac.createGain();
+    const v = how * (0.022 + 0.03 * level.size) * rnd(0.6, 1);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(v, t + len * 0.35);
+    g.gain.linearRampToValueAtTime(0, t + len);
+    const p = ac.createStereoPanner();
+    p.pan.value = rnd(-0.8, 0.8);
+    const w = ac.createGain();
+    w.gain.value = 0.35;
+    s.connect(f).connect(g).connect(p).connect(master);
+    p.connect(w).connect(wetBus);
+    s.start(t, rnd(0, 13 - len * 1.07), len * 1.07);
+    chat = { g, s };
+  },
+  /** Not another word. */
+  quiet() {
+    clearTimeout(next);
+    if (!chat) return;
+    const t = A.ac.currentTime;
+    chat.g.gain.cancelScheduledValues(t);
+    chat.g.gain.setTargetAtTime(0, t, 0.12);
+    chat.s.stop(t + 0.7);
+    chat = null;
   },
   /** on: quiet, please. */
   hush(on) {
     if (level.hush === +on) return;
     level.hush = +on;
-    this.settle();
-  },
-  settle() {
-    if (!hum) return;
-    const t = A.ac.currentTime;
-    const v = level.size * 0.085 * (level.hush ? 0.06 : 1);
-    hum.g.gain.setTargetAtTime(v, t, level.hush ? 0.28 : 1.4);
-    hum.f.frequency.setTargetAtTime(900 + 1500 * level.size, t, 0.5);
+    if (on) this.quiet();
+    else if (voices) this.wait();
   },
   /**
    * kind: clap, ooh, groan, cheer or roar; how: how much of it (0 to 1); far: how far off they are (yd); wait: seconds from now.
    */
   say(kind, how = 1, far = 0, wait = 0) {
     if (!A || !level.size || !voices) return;
+    // (and they talk about it afterwards)
+    if (how > 0.5) this.wait(wait + 3, wait + 5);
     const near = 1 / (1 + far / 70);
     const lp = clamp(11000 - far * 45, 1600, 11000);
     const size = level.size;
@@ -214,17 +249,3 @@ export const crowdSound = {
     return !!voices;
   },
 };
-
-function loop(ac, b) {
-  const sr = b.sampleRate;
-  const x = Math.round(sr * 0.8);
-  const len = b.length - x;
-  const o = ac.createBuffer(b.numberOfChannels, len, sr);
-  for (let c = 0; c < b.numberOfChannels; c++) {
-    const d = b.getChannelData(c);
-    const q = o.getChannelData(c);
-    for (let i = 0; i < len; i++) q[i] = d[i];
-    for (let i = 0; i < x; i++) q[i] = d[i] * Math.sin((1.5708 * i) / x) + d[len + i] * Math.cos((1.5708 * i) / x);
-  }
-  return o;
-}

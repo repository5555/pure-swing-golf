@@ -206,7 +206,7 @@ function paintDesert(g, hole, S, [ox, oy, wYd, hYd], tones, noise) {
   for (let i = 0; i < (W * H) / 9; i++) {
     const x = -M + rnd() * W;
     const y = -M + rnd() * H;
-    const r = 0.05 + rnd() * rnd() * 0.3;
+    const r = 0.03 + rnd() * rnd() * rnd() * 0.2;
     const t = rnd();
     if (x < ox - 1 || y < oy - 1 || x > ox + wYd + 1 || y > oy + hYd + 1) continue;
     g.fillStyle = 'rgba(74,48,30,0.5)';
@@ -238,6 +238,54 @@ function paintDesert(g, hole, S, [ox, oy, wYd, hYd], tones, noise) {
   lay();
   g.filter = 'none';
   g.restore();
+}
+
+/** The links' rough: green in the hollows, wheat-gold where the grass has dried, brown with heather here and there, all tussocks. */
+function paintLinks(g, hole, S, [ox, oy, wYd, hYd]) {
+  const rnd = mulberry32(hole.seed * 23 + 5);
+  const M = 45;
+  const { w, h } = hole.bounds;
+  const W = w + M * 2;
+  const H = h + M * 2;
+  const seen = (x, y, r) => x + r > ox && y + r > oy && x - r < ox + wYd && y - r < oy + hYd;
+  const tones = ['#5d7a35', '#6b843f', '#c4b070', '#b8a463', '#a59a58', '#4f6c30'];
+  for (let i = 0; i < (W * H) / 90; i++) {
+    const x = -M + rnd() * W;
+    const y = -M + rnd() * H;
+    const r = 2.5 + rnd() * rnd() * 27;
+    const c = rnd() < 0.07 ? '#705a4c' : tones[Math.floor(rnd() * tones.length)];
+    const a = 0.3 + rnd() * 0.42;
+    const flat = 0.5 + rnd() * 0.5;
+    const turn = rnd() * 3.14;
+    if (!seen(x, y, r) || hole.coastDist(x, y) < 27 + r * 0.6) continue;
+    g.save();
+    g.translate(x, y);
+    g.rotate(turn);
+    g.scale(1, flat);
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, r);
+    gr.addColorStop(0, c + Math.round(a * 255).toString(16).padStart(2, '0'));
+    gr.addColorStop(1, c + '00');
+    g.fillStyle = gr;
+    g.fillRect(-r, -r, r * 2, r * 2);
+    g.restore();
+  }
+  // tussocks: each a pale crown with its own shade beside it
+  g.lineCap = 'round';
+  for (let i = 0; i < (W * H) / 2.6; i++) {
+    const x = -M + rnd() * W;
+    const y = -M + rnd() * H;
+    const r = 0.12 + rnd() * 0.34;
+    const t = rnd();
+    if (!seen(x, y, 1) || hole.coastDist(x, y) < 24) continue;
+    g.fillStyle = 'rgba(52,58,24,0.26)';
+    g.beginPath();
+    g.ellipse(x + r * 0.5, y + r * 0.4, r, r * 0.7, 0.6, 0, 6.3);
+    g.fill();
+    g.fillStyle = t < 0.4 ? 'rgba(206,188,122,0.42)' : t < 0.8 ? 'rgba(150,158,84,0.42)' : 'rgba(110,126,60,0.42)';
+    g.beginPath();
+    g.ellipse(x, y, r, r * 0.7, 0.6, 0, 6.3);
+    g.fill();
+  }
 }
 
 /** Paint the ground for a region of the hole at S device pixels per yard. */
@@ -321,9 +369,9 @@ export function coastLayers(hole, ox, oy, wYd, hYd) {
         if (hole.land) {
           // (dunes: pale gold on the tops, a little green left in the hollows)
           const gold = Math.min(1, Math.max(0, (big - 0.25) / 0.35));
-          r = 138 + 40 * gold + 16 * t + n;
-          g = 134 + 20 * gold + 12 * t + n;
-          b = 66 + 22 * gold + n;
+          r = 112 + 58 * gold + 16 * t + n;
+          g = 128 + 22 * gold + 12 * t + n;
+          b = 60 + 26 * gold + n;
         }
         const shrub = valueNoise(x / 6, y / 6, 409) * 0.6 + valueNoise(x / 2.5, y / 2.5, 411) * 0.4;
         // (patches of a cooler sage green, faint: dark patches here read as shadows with no trees)
@@ -403,6 +451,7 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
     g.imageSmoothingEnabled = true;
     g.drawImage(opts.bed ? L.bed : L.map, L.ox, L.oy, L.W, L.H);
     g.restore();
+    if (hole.land === 'links') paintLinks(g, hole, S, [ox, oy, wYd, hYd]);
   }
 
   // Fairways: a narrow first cut that fades into the rough, mowing stripes, grain.

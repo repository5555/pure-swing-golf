@@ -27,10 +27,10 @@ export class CrowdPlay {
     this.said = {};
   }
   /** They clap (clap, up: how many of them), and are heard: [what, how much, how long after] … */
-  do(key, { clap = 0, up = 0, at, reach = 130, time = 3 }, ...sounds) {
-    this.said[key] = [{ clap, up, at, reach, time }, sounds];
+  do(key, { clap = 0, up = 0, at, reach = 130, time = 3, wait = 0 }, ...sounds) {
+    this.said[key] = [{ clap, up, at, reach, time, wait }, sounds];
     if (!this.g.on) return;
-    this.g.react({ clap, up, at, reach, time });
+    this.g.react({ clap, up, at, reach, time, wait });
     const e = this.eye();
     const far = Math.max(0, dist(e.x, e.y, at.x, at.y) - 12);
     for (const [what, how, wait = 0] of sounds) say.say(what, how, far, wait);
@@ -41,7 +41,8 @@ export class CrowdPlay {
     if (s) this.do(key, s[0], ...s[1]);
   }
   /** Quiet as he swings; talking again once it's away. */
-  hush(on) {
+  hush(on, watching = on) {
+    this.g.watching = watching;
     say.hush(on);
   }
 
@@ -53,8 +54,8 @@ export class CrowdPlay {
     const lost = s.end === 'water' || s.end === 'ob';
     const at = s.at;
     if (lost || s.contact < 0.55) this.do('struck', { at, reach: 60, time: 1.2 }, ['ooh', 0.35, 0.7]);
-    else if (greatOne(s) && s.contact > 0.8) this.do('struck', { clap: 0.8, up: 0.12, at, reach: 70, time: 2.6 }, ['cheer', 0.45, 0.35], ['clap', 0.75, 0.5]);
-    else if (s.contact > 0.8) this.do('struck', { clap: 0.45, at, reach: 60, time: 2 }, ['clap', 0.4, 0.6]);
+    else if (greatOne(s) && s.contact > 0.8) this.do('struck', { clap: 0.8, up: 0.12, at, reach: 70, time: 2.8, wait: 0.45 }, ['cheer', 0.45, 0.5], ['clap', 0.75, 0.8]);
+    else if (s.contact > 0.8) this.do('struck', { clap: 0.35, at, reach: 60, time: 2, wait: 0.7 }, ['clap', 0.32, 1]);
   }
   /** Down it comes, close to the flag. */
   landed(at) {

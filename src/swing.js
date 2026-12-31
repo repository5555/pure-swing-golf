@@ -4,6 +4,9 @@ import { clamp, gauss, deg } from './util.js';
 import { drawGolfBall } from './ballart.js';
 import { HAND, putText } from './hand.js';
 
+/** Which way the swing meter runs: straight up and down, or round the club's own arc. */
+export const METER = { straight: true };
+
 /** Knobs for the feel of the swing. Tweak these to make it easier or harder. */
 export const TUNING = {
   ballYFrac: 0.235, // where the ball sits in the pad (fraction of pad height)
@@ -561,10 +564,10 @@ export class SwingPad {
   }
 
   get geo() {
-    const ballX = this.w * TUNING.ballXFrac;
+    const ballX = this.w * (METER.straight ? 0.5 : TUNING.ballXFrac);
     const ballY = this.h * TUNING.ballYFrac;
     const lmax = this.h * TUNING.backswingFrac;
-    const depth = this.isPutter ? 0 : TUNING.arcDepth * this.w;
+    const depth = this.isPutter || METER.straight ? 0 : TUNING.arcDepth * this.w;
     const R = depth > 0 ? (lmax * lmax + depth * depth) / (2 * depth) : Infinity;
     const arcX = (y) => {
       if (!isFinite(R)) return ballX;

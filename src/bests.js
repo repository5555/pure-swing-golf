@@ -4,7 +4,7 @@
 
 const KEY = 'pureSwing.bests';
 const ROUNDS_KEPT = 5;
-const COURSE_NAMES = { demo: '3-Hole Demo', coast: 'Seastack Shores Front Nine', back: 'Seastack Shores Back Nine', full: 'Seastack Shores, All 18', desert: 'Ember Mesa', links: 'Gannet Links' };
+const COURSE_NAMES = { demo: 'Seastack Shores, 3 Holes', coast: 'Seastack Shores Front Nine', back: 'Seastack Shores Back Nine', full: 'Seastack Shores, All 18', desert: 'Ember Mesa', links: 'Gannet Links' };
 
 const blank = () => ({ v: 1, rounds: { demo: [], coast: [], back: [], full: [] }, rec: {}, count: { ace: 0, eagle: 0, birdie: 0, rounds: 0 } });
 

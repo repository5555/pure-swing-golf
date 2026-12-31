@@ -1,5 +1,5 @@
 import { drawGolfBall } from './ballart.js';
-import { strikeColor } from './swing.js';
+import { strikeColor, METER } from './swing.js';
 import { handed, putText } from './hand.js';
 // Quick tutorial in three parts:
 //  1. A tour of the screen: a spotlight on each control with a short note.
@@ -11,7 +11,7 @@ const TOUR = [
   {
     target: ['pad'],
     title: 'Swing Pad',
-    text: 'This is your club. The curved guide is the club’s natural arc. Touch the ball, pull down it <b>slowly</b> for power, then swing <b>up through the middle</b> of the ball.',
+    text: 'This is your club. The lane is the path to swing along. Touch the ball, pull down it <b>slowly</b> for power, then swing <b>up through the middle</b> of the ball.',
   },
   {
     target: ['club'],
@@ -44,7 +44,7 @@ const TOUR = [
   {
     target: ['menuBtn', 'mapBtn'],
     title: 'Menu and Map',
-    text: '<b>Menu</b> turns the sound on or off and takes you back to the main menu (course or range). The <b>map</b> button flips between the 3D view and the whole hole.',
+    text: '<b>Menu</b> has practice swings, mulligans, pulling the pin, the swing meter’s shape, the gallery, sound and more. The <b>map</b> button flips between the 3D view and the whole hole.',
   },
   {
     target: null,
@@ -58,7 +58,7 @@ const SWINGS = [
     title: 'Flush It',
     tag: 'Pure',
     tagClass: 'good',
-    text: 'Pull down <b>slowly</b> along the curved guide, then swing back up the same arc <b>through the middle</b> of the ball. Smooth rhythm: about three times longer going back than coming down. The closer you stay to the <b>dots</b>, the bigger your sweet spot.',
+    text: 'Pull down <b>slowly</b> along the lane, then swing back up the same way <b>through the middle</b> of the ball. Smooth rhythm: about three times longer going back than coming down. The closer you stay to the <b>dots</b>, the bigger your sweet spot.',
     top: 0, // finger x offset at the top of the backswing (px, mini pad)
     strike: 0, // where the downswing crosses the ball (− toe, + heel)
     flight: { start: 0, curve: 0, len: 1 },
@@ -67,7 +67,7 @@ const SWINGS = [
     title: 'Draw',
     tag: 'Curves left',
     tagClass: 'ok',
-    text: 'Come down from <b>inside the arc</b> (the golfer’s side) and swing <b>out to the right</b> through the middle of the ball: in-to-out. It starts a touch right and curves back to the left.',
+    text: 'Come down from <b>inside the dots</b> (the golfer’s side) and swing <b>out to the right</b> through the middle of the ball: in-to-out. It starts a touch right and curves back to the left.',
     top: -16,
     strike: 0,
     flight: { start: 34, curve: -44, len: 1 },
@@ -76,7 +76,7 @@ const SWINGS = [
     title: 'Fade',
     tag: 'Curves right',
     tagClass: 'ok',
-    text: 'Come down from <b>outside the arc</b> and cut <b>across to the left</b> through the ball: out-to-in. It starts a touch left and curves back to the right.',
+    text: 'Come down from <b>outside the dots</b> and cut <b>across to the left</b> through the ball: out-to-in. It starts a touch left and curves back to the right.',
     top: 16,
     strike: 0,
     flight: { start: -34, curve: 44, len: 1 },
@@ -327,12 +327,12 @@ export class Tutorial {
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    const bx = w * 0.56;
+    const bx = w * (METER.straight ? 0.5 : 0.56);
     const by = h * 0.24;
     const L = h * 0.56;
     const br = 11;
     // The swing arc (a right-hander stands on the left): inside going back, square at the ball, inside after.
-    const depth = 0.21 * w;
+    const depth = METER.straight ? 1e-3 : 0.21 * w; // (as good as straight)
     const R = (L * L + depth * depth) / (2 * depth);
     const arcX = (y) => {
       const d = Math.min(Math.abs(y - by), R);

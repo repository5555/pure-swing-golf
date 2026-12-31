@@ -470,6 +470,7 @@ let DETAIL = null;
 const PHOTO = {
   uGrassPh: { value: null },
   uSandPh: { value: null },
+  uDesertPh: { value: null }, // the desert floor: grit and small stones (Poly Haven, CC0; asked for when there's a desert)
   uPhReady: { value: 0 },
   // repeats per yard of the short grass and the rough, how strongly the photo shows, sand repeats per yard
   uPhTune: { value: new THREE.Vector4(0.45, 0.28, 1.8, 0.8) },
@@ -505,6 +506,17 @@ function loadPhotoGround() {
     if (++n === Object.keys(files).length) PHOTO.uPhReady.value = 1;
   };
   for (const [key, file] of Object.entries(files)) L.load(`assets/ground/${file}.jpg`, done(key));
+}
+
+let desertAsked = false;
+function loadDesertFloor() {
+  if (desertAsked) return;
+  desertAsked = true;
+  new THREE.TextureLoader().load('assets/ground/desert.jpg', (t) => {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    PHOTO.uDesertPh.value = t;
+  });
 }
 
 /** Lambert ground with the grass grain added close to the camera. */
@@ -854,6 +866,34 @@ function loadRockShapes() {
 }
 
 const ROCK_GLSL = `
+// Red rock, in beds laid one on another: each bed its own colour and depth, cut by upright cracks, streaked dark where water
+// has run down. (Looked up along the face and up it, big things first, so it doesn't repeat like brickwork.)
+vec3 redRock(vec3 p, vec3 n, sampler2D tex) {
+  float u = abs(n.x) > abs(n.z) ? p.z : p.x;
+  float wob = texture2D(tex, p.xz * 0.004 + 0.21).r - 0.5;
+  float h = p.y + wob * 14.0;
+  float bed = texture2D(tex, vec2(0.13 + wob * 0.05, h * 0.011)).r;
+  float bed2 = texture2D(tex, vec2(0.57 + u * 0.0012, h * 0.052)).r;
+  float crack = texture2D(tex, vec2(u * 0.021 + 0.4, h * 0.0028)).r;
+  float crack2 = texture2D(tex, vec2(u * 0.09, h * 0.011 + 0.3)).r;
+  vec3 c = mix(vec3(0.36, 0.145, 0.08), vec3(0.56, 0.31, 0.19), smoothstep(0.32, 0.66, bed));
+  c = mix(c, vec3(0.68, 0.46, 0.31), smoothstep(0.62, 0.78, bed2) * 0.55);
+  c *= 0.70 + 0.55 * bed2;
+  c *= 0.48 + 0.5 * smoothstep(0.3, 0.52, crack) + 0.2 * crack2;
+  c = mix(c, vec3(0.19, 0.095, 0.065), smoothstep(0.6, 0.8, crack2) * smoothstep(0.42, 0.62, crack) * 0.5);
+  #ifndef LITE
+  float close = 1.0 - smoothstep(60.0, 200.0, distance(p, cameraPosition));
+  if (close > 0.0) c *= mix(1.0, 0.55 + 0.9 * texture2D(tex, vec2(u * 0.33, h * 0.21)).r, close);
+  #endif
+  return c;
+}
+// The slopes at its feet: fallen stones and dust, redder and rougher than the plain.
+vec3 scree(vec3 base, vec3 p, sampler2D tex) {
+  float a = texture2D(tex, p.xz * 0.06).r;
+  float b = texture2D(tex, p.xz * 0.31 + 0.4).r;
+  vec3 c = mix(base, vec3(0.45, 0.22, 0.125), 0.62) * (0.62 + 0.45 * a + 0.38 * b);
+  return mix(c, vec3(0.20, 0.17, 0.085), smoothstep(0.62, 0.72, b * 0.55 + a * 0.45) * 0.55);
+}
 uniform sampler2D uCliffPh;
 uniform sampler2D uStonePh;
 uniform float uRockPh;
@@ -931,6 +971,7 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
   DETAIL ??= detailTexture();
   PHOTO.uGrassPh.value ??= DETAIL;
   PHOTO.uSandPh.value ??= DETAIL;
+  PHOTO.uDesertPh.value ??= GREY;
   for (const k of ['uLawn', 'uLawnN', 'uRough', 'uRoughN']) PHOTO[k].value ??= DETAIL;
   loadPhotoGround();
   const m = new THREE.MeshLambertMaterial({ map, ...opts });
@@ -946,7 +987,7 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
       // (moving vertices, not discarding pixels, keeps the GPU's early depth test working)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;\nif (vWPos.x > uCut.x && vWPos.x < uCut.z && vWPos.z > uCut.y && vWPos.z < uCut.w) transformed.y -= 0.6;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform vec2 uSat;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nuniform vec3 uContact;\nuniform sampler2D uLawn;\nuniform sampler2D uLawnN;\nuniform sampler2D uRough;\nuniform sampler2D uRoughN;\nuniform vec4 uPh2;\nuniform vec4 uPh3;\nuniform float uPhDark;\nuniform float uRockOn;\nvarying vec3 vWPos;\n' + ROCK_GLSL + '\nvec2 gPl;\nvec2 gPr;\nvec2 gPl1;\nvec2 gPr1;\nfloat gW0;\nfloat gW1;\nfloat gRoughW;\nfloat gBump;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform sampler2D uDesertPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform vec2 uSat;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nuniform vec3 uContact;\nuniform sampler2D uLawn;\nuniform sampler2D uLawnN;\nuniform sampler2D uRough;\nuniform sampler2D uRoughN;\nuniform vec4 uPh2;\nuniform vec4 uPh3;\nuniform float uPhDark;\nuniform float uRockOn;\nvarying vec3 vWPos;\n' + ROCK_GLSL + '\nvec2 gPl;\nvec2 gPr;\nvec2 gPl1;\nvec2 gPr1;\nfloat gW0;\nfloat gW1;\nfloat gRoughW;\nfloat gBump;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -1031,6 +1072,12 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
           }
           float amp = mix(0.28, 1.15, len);
           float grain = mix(1.0, 1.0 + (a - 0.5) * 0.76 * amp, near * 0.85);
+          if (uRockOn > 1.5 && sandW > 0.01 && len > 0.122) {
+            // the open desert: grit close by, the same at a bigger size further off, and broad drifts
+            float g1 = texture2D(uDesertPh, vWPos.xz * 0.36).r - 0.5;
+            float g2 = texture2D(uDesertPh, mat2(0.8, -0.6, 0.6, 0.8) * vWPos.xz * 0.083 + 0.3).r - 0.5;
+            grain = 1.0 + sandW * (g1 * 1.5 * (1.0 - smoothstep(10.0, 45.0, camD)) + g2 * 0.95 * (1.0 - 0.5 * smoothstep(60.0, 160.0, camD)) + (b - 0.5) * 0.3 + (c - 0.5) * 0.45);
+          }
           if (uPhReady < 0.5) {
             grain *= 1.0 + (b - 0.5) * 0.26 * mix(0.35, 1.0, len);
             grain *= 0.93 + 0.14 * c;
@@ -1067,8 +1114,13 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
           if (wn.y < 0.0) wn = -wn;
           // (how steep goes by the rounded ground, or a bank only just steep enough comes out in tiles)
           float rockW = 1.0 - smoothstep(0.42, 0.72, mix(wn.y, inverseTransformDirection(normalize(vNormal), viewMatrix).y, 0.85));
+          float lie = mix(wn.y, inverseTransformDirection(normalize(vNormal), viewMatrix).y, 0.85);
+          if (uRockOn > 1.5) {
+            float sc = 1.0 - smoothstep(0.86, 0.965, lie);
+            if (sc > 0.01) diffuseColor.rgb = mix(diffuseColor.rgb, scree(diffuseColor.rgb, vWPos, uDetail), sc);
+          }
           if (uRockOn < 1.5) rockW = max(rockW, (1.0 - smoothstep(0.6, 2.2, vWPos.y)) * (1.0 - smoothstep(0.82, 0.95, wn.y)));
-          if (rockW > 0.01) diffuseColor.rgb = mix(diffuseColor.rgb, rockTone(vWPos, wn, uDetail), rockW);
+          if (rockW > 0.01) diffuseColor.rgb = mix(diffuseColor.rgb, uRockOn > 1.5 ? redRock(vWPos, wn, uDetail) : rockTone(vWPos, wn, uDetail), rockW);
         }
         #ifndef LITE
         if (gBump > 0.001 && gW0 > 0.0) {
@@ -1097,7 +1149,8 @@ const HILL = {
   grass: new THREE.Color('#7d8346'),
   conifer: new THREE.Color('#1f3a25'),
   brush: new THREE.Color('#6b6a3e'),
-  dune: new THREE.Color('#9b9150'),
+  dune: new THREE.Color('#a39a5a'),
+  hollow: new THREE.Color('#6f8142'),
 };
 
 /**
@@ -1192,11 +1245,20 @@ function oceanMaterial() {
         float h0 = vnoise(q) + 0.5 * vnoise(q * 2.3 + 5.0);
         float hx = vnoise(q + vec2(e, 0.0)) + 0.5 * vnoise((q + vec2(e, 0.0)) * 2.3 + 5.0);
         float hz = vnoise(q + vec2(0.0, e)) + 0.5 * vnoise((q + vec2(0.0, e)) * 2.3 + 5.0);
-        vec2 chop = vec2(hx - h0, hz - h0) / e * mix(0.3, 0.07, far);
+        vec2 chop = vec2(hx - h0, hz - h0) / e * mix(0.3, 0.02, far);
+        // (waves too small and far off to see one by one are smoothed out, or they sparkle)
+        float fine = smoothstep(40.0, 260.0, camD);
+        sl *= 1.0 - 0.93 * fine;
+        chop *= 1.0 - 0.9 * fine;
         vec3 n = normalize(vec3(-(sl.x + chop.x), 1.0, -(sl.y + chop.y)));
         vec3 v = normalize(cameraPosition - vW);
         float fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        // (far off, what's seen of each wave is the side turned to you: less of the bright horizon in it, more of the sky higher up)
+        fres *= 1.0 - 0.42 * fine;
+        // (long soft bands of wind on it instead)
+        fres *= 1.0 + fine * 0.35 * (vnoise(p * vec2(0.012, 0.03) + t * 0.02) - 0.5) + fine * 0.3 * (vnoise(p * vec2(0.05, 0.11)) - 0.5) * (1.0 - far);
         vec3 r = reflect(-v, n);
+        r = normalize(vec3(r.x, max(r.y, 0.0) + 0.24 * fine, r.z));
         vec3 sky = mix(mix(uHorizon, uTop, 0.35), uTop, pow(smoothstep(0.0, 0.6, r.y), 0.65));
         if (uSkyReady > 0.5) sky = pow(skyPhoto(vec3(r.x, max(r.y, 0.02), r.z)), vec3(1.1)) * 0.95;
         float d = vDepth;
@@ -1935,6 +1997,7 @@ export class ShotView {
 
   setHole(hole, ground, noise) {
     const land = LANDS[hole.land];
+    if (hole.land === 'desert') loadDesertFloor();
     ROCK_ON.value = hole.land === 'desert' ? 2 : hole.world && !land ? 1 : 0;
     ROCK_PH.uRockTint.value.set(...(land?.rock || [1, 1, 1]), land?.rock ? 1 : 0);
     if (land?.rock) loadRockPhotos();
@@ -2117,7 +2180,7 @@ export class ShotView {
         if (wd.sea || wd.h < 0.2) c.copy(HILL.bed).lerp(HILL.deep, Math.min(1, -wd.h / 12));
         else if (wd.cliff > 0.35) c.copy(HILL.rock).multiplyScalar(0.85 + 0.3 * fbm(x / 9, z / 9, 7, 2));
         else if (wd.beach > 0.25) c.copy(HILL.sand);
-        else if (hole.land) c.copy(HILL.dune).multiplyScalar(0.85 + 0.35 * fbm(x / 24, z / 24, s + 5, 2));
+        else if (hole.land) c.copy(HILL.dune).lerp(HILL.hollow, THREE.MathUtils.smoothstep(fbm(x / 31, z / 31, s + 5, 2), 0.4, 0.62) * 0.75).multiplyScalar(0.85 + 0.3 * fbm(x / 12, z / 12, s + 9, 2));
         else c.lerp(HILL.grass, Math.min(1, wd.coastal * 1.2)).lerp(HILL.conifer, 0.35 * (1 - wd.coastal));
       } else if (desert && fbm(x / 13, z / 13, s + 5, 2) > 0.56) c.lerp(HILL.brush, 0.45); // (brush, too far off to draw)
       col[i * 3] = c.r;
@@ -2133,20 +2196,29 @@ export class ShotView {
       loadRockPhotos();
       hm.onBeforeCompile = (sh) => {
         sh.uniforms.uDetail = { value: DETAIL };
+        sh.uniforms.uRockOn = ROCK_ON;
         Object.assign(sh.uniforms, ROCK_PH);
         sh.vertexShader = sh.vertexShader
           .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;');
         sh.fragmentShader = sh.fragmentShader
-          .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nvarying vec3 vWPos;\n' + ROCK_GLSL)
+          .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform float uRockOn;\nvarying vec3 vWPos;\n' + ROCK_GLSL)
           .replace(
             '#include <color_fragment>',
             `#include <color_fragment>
             {
               vec3 wn = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
               if (wn.y < 0.0) wn = -wn;
-              float rockW = 1.0 - smoothstep(0.45, 0.75, wn.y);
-              if (rockW > 0.01) diffuseColor.rgb = mix(diffuseColor.rgb, rockTone(vWPos, wn, uDetail), rockW);
+              if (uRockOn > 1.5) {
+                float lie = mix(wn.y, inverseTransformDirection(normalize(vNormal), viewMatrix).y, 0.85);
+                float sc = 1.0 - smoothstep(0.86, 0.965, lie);
+                if (sc > 0.01) diffuseColor.rgb = mix(diffuseColor.rgb, scree(diffuseColor.rgb, vWPos, uDetail), sc);
+                float rockW = 1.0 - smoothstep(0.5, 0.74, lie);
+                if (rockW > 0.01) diffuseColor.rgb = mix(diffuseColor.rgb, redRock(vWPos, wn, uDetail), rockW);
+              } else {
+                float rockW = 1.0 - smoothstep(0.45, 0.75, wn.y);
+                if (rockW > 0.01) diffuseColor.rgb = mix(diffuseColor.rgb, rockTone(vWPos, wn, uDetail), rockW);
+              }
             }`
           );
       };
@@ -4881,7 +4953,7 @@ export class ShotView {
     const L = LEVELS[key];
     if (!L) return;
     this.level = key;
-    this.gallery.cap = { high: 1, medium: 0.7, low: 0.45, basic: 0.2, phone: 0.17 }[key] ?? 0.6;
+    this.gallery.cap = { high: 1, medium: 1, low: 0.7, basic: 0.45, phone: 0.45 }[key] ?? 0.8;
     this.gallery.resize();
     if (setLite(L.lite, this.scene) && this.prepared) this.stage.ready();
     this.golfer.simple(LITE.on);

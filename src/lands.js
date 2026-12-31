@@ -27,7 +27,7 @@ export const LANDS = {
     wind: 20,
     calm: 5, // (never stiller than this)
     firm: true, // the ground's hard and dry: the ball runs
-    paint: { forestFloor: '#8d8a4c', rough: '#9c9450', deep: '#a8954e', firstCut: '#86a04e', fairway: '#83aa52', tee: '#86ad54', fringe: '#7fa84c', green: '#8cbb59', bank: '#7b7a44' },
+    paint: { forestFloor: '#8f8f50', rough: '#7f8c48', deep: '#93934f', firstCut: '#7f9c4b', fairway: '#83aa52', tee: '#86ad54', fringe: '#7fa84c', green: '#8cbb59', bank: '#7b7a44' },
     fog: [170, 1150],
     ridges: [{ r: 1050, lo: 0, hi: 62, haze: 0.6, col: 0x5c6f52, mesa: 0 }],
   },
@@ -167,11 +167,20 @@ export function linksWorld(def) {
 export function desertHills(x, y, out, s) {
   if (out <= 0) return 0;
   const plain = smooth(0, 130, out) * (1 + 9 * fbm(x / 150, y / 150, s + 13));
-  const m = fbm(x / 175, y / 175, s + 71, 3);
-  const away = smooth(70, 170, out);
-  const top = 30 + 62 * fbm(x / 330, y / 330, s + 83, 2);
-  // (a skirt of fallen rock, a sheer face, and a nearly level top)
-  return plain + away * (smooth(0.49, 0.6, m) * top * 0.34 + smooth(0.565, 0.605, m) * top * 0.66);
+  if (out < 70) return plain;
+  // (kept well back from the hole: they end in a face of their own, rather than sloping away to nothing)
+  const M = (a, b) => fbm(a / 185, b / 185, s + 71, 2);
+  const m = M(x, y) - 0.3 * (1 - smooth(70, 250, out));
+  if (m < 0.36) return plain;
+  // how far in from the edge of the table this is, in yards (- outside it): every face comes out as steep as the next
+  const e = 9;
+  const g = Math.max(0.0016, Math.hypot(M(x + e, y) - M(x - e, y), M(x, y + e) - M(x, y - e)) / (2 * e));
+  const d = (m - 0.55) / g + (fbm(x / 26, y / 26, s + 97, 2) - 0.5) * 30;
+  if (d < -52) return plain;
+  const top = 26 + 60 * fbm(x / 330, y / 330, s + 83, 2);
+  // (a skirt of fallen rock, a sheer face, a ledge, another face, and a nearly level top)
+  const skirt = Math.pow(smooth(-60, 4, d), 1.5) * 0.3;
+  return plain + top * (skirt + smooth(0, 9, d) * 0.38 + smooth(9, 26, d) * 0.04 + smooth(26, 34, d) * 0.24 + smooth(34, 140, d) * 0.05);
 }
 
 /**
@@ -192,6 +201,9 @@ export function plant(hole, open) {
     list.push({ as, x, y, h: tall, r: tall * wide, rot: rnd() * 6.283, v: Math.floor(rnd() * 8) });
   };
   const off = (x, y) => distToPolyline(x, y, hole.centerline);
+  // how steep the hills are there: nothing grows up a rock face
+  const hill = (x, y) => desertHills(x, y, Math.hypot(Math.max(0, -x, x - w), Math.max(0, -y, y - h)), (hole.seed || 1) * 7 + 3);
+  const steep = (x, y) => (x > -70 && y > -70 && x < w + 70 && y < h + 70 ? 0 : Math.hypot(hill(x + 3, y) - hill(x - 3, y), hill(x, y + 3) - hill(x, y - 3)) / 6);
   const free = (x, y, room, list) => !list.some((t) => Math.abs(t.x - x) < room && Math.abs(t.y - y) < room && dist(t.x, t.y, x, y) < room);
   if (hole.land === 'desert') {
     // name, how common, how tall (yd, from and to), how wide next to that
@@ -204,14 +216,14 @@ export function plant(hole, open) {
       const d = off(x, y);
       if (d < hole.clear - 4 || rnd() > 0.24 + 0.36 * smooth(hole.clear, hole.clear + 40, d)) continue;
       const kind = pick(BIG);
-      if (open(x, y, 2.5) && free(x, y, 7, trees)) put(trees, x, y, kind);
+      if (open(x, y, 2.5) && free(x, y, 7, trees) && steep(x, y) < 0.17) put(trees, x, y, kind);
     }
     for (let i = 0; i < ((w + M * 2) * (h + M * 2)) / 17; i++) {
       const x = -M + rnd() * (w + M * 2);
       const y = -M + rnd() * (h + M * 2);
       // (in drifts, thin near the grass)
       if (rnd() > (0.18 + 0.7 * smooth(0.35, 0.65, fbm(x / 26, y / 26, hole.seed + 9, 2))) * (off(x, y) < hole.clear ? 0.45 : 1)) continue;
-      if (open(x, y, 0.8)) put(scrub, x, y, pick(LOW));
+      if (open(x, y, 0.8) && steep(x, y) < 0.34) put(scrub, x, y, pick(LOW));
     }
     return { trees, scrub };
   }
@@ -252,7 +264,7 @@ export function boulders(hole, open) {
     const cx = -M + rnd() * (w + M * 2);
     const cy = -M + rnd() * (h + M * 2);
     const d = distToPolyline(cx, cy, hole.centerline);
-    if (d < hole.clear + 7) continue;
+    if (d < hole.clear + 7 || Math.hypot(Math.max(0, -cx, cx - w), Math.max(0, -cy, cy - h)) > 85) continue;
     const big = rnd() * rnd();
     const n = 1 + Math.floor(rnd() * 5);
     for (let k = 0; k < n; k++) {

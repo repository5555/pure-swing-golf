@@ -1,6 +1,6 @@
 // What a swing did and what to do about it, in plain words. It works from the numbers the swing pad gives (analyzeSwing in
 // swing.js), so what it says is what really made the ball do that.
-import { TUNING } from './swing.js';
+import { TUNING, METER } from './swing.js';
 import { HAND, handed } from './hand.js';
 
 const secs = (t) => `${t.toFixed(2)} s`;
@@ -30,7 +30,7 @@ function pathOf(r) {
   if (r.straightScore < 0.85) return ['Wobbly', 'bad'];
   if (Math.abs(lean) >= 6) return [lean > 0 ? 'Up to the right' : 'Up to the left', 'ok'];
   if (r.putter) return ['Straight', 'good'];
-  return r.lineScore > 0.8 ? ['Right on the line', 'good'] : r.lineScore > 0.45 ? ['Close to the line', 'good'] : ['Off the curve', 'ok'];
+  return r.lineScore > 0.8 ? ['Right on the line', 'good'] : r.lineScore > 0.45 ? ['Close to the line', 'good'] : ['Off the line', 'ok'];
 }
 
 /** Which way it bent, and how much. c: degrees, + to the right. */
@@ -122,7 +122,7 @@ function words(r, curve) {
       if (r.zone === 'in') return { why: `You came down through the ${c < 0 ? 'draw' : 'fade'} gate and out through its zone, so the ball ${name} ${way}.`, fix: c < 0 === r.fingerAngle > 0 ? 'That’s how to do it. For a straight shot, follow the dots.' : '' };
       if (r.zone === 'past') return { why: `You swung out past the ${c < 0 ? 'draw' : 'fade'} zone, so the ball ${name} hard ${way}.`, fix: 'Swing out through the middle of the zone.' };
       // (up to the ball in a straight line, cutting the corner of the curve: that comes out as a little to the right)
-      if (c < 0 && r.lineScore < 0.6 && Math.abs(r.fingerAngle) < 9) return { why: `You cut straight across to the ball instead of following the curve, so it ${name} ${way}.`, fix: 'Follow the dots: the last part is almost straight up.' };
+      if (!METER.straight && c < 0 && r.lineScore < 0.6 && Math.abs(r.fingerAngle) < 9) return { why: `You cut straight across to the ball instead of following the curve, so it ${name} ${way}.`, fix: 'Follow the dots: the last part is almost straight up.' };
       return { why: `You swung up toward the ${c < 0 ? 'right' : 'left'}, so the ball ${name} ${way}.`, fix: Math.abs(c) >= 5 ? `Lean less for a gentle ${c < 0 ? 'draw' : 'fade'}. For a straight shot, follow the dots.` : `That’s how to hit a ${c < 0 ? 'draw' : 'fade'}. For a straight shot, follow the dots.` };
     }
     if (cause === 'speed') return c < 0 ? { why: `Your downswing was too fast, so the club face closed and the ball ${name} left.`, fix: TARGET(r) } : { why: `Your downswing was too slow, so the club face stayed open and the ball ${name} right.`, fix: TARGET(r) };

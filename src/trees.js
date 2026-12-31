@@ -361,7 +361,7 @@ function farMaterial(atlas) {
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uAtlas: { value: null }, uRef: { value: new THREE.Vector3() }, uNear: { value: NEAR }, uSun: { value: new THREE.Vector3() } }]),
     vertexShader: `
       attribute vec4 aCell; // the type's picture in the atlas: u, v, width, height
-      attribute vec3 aTint;
+      attribute vec4 aTint; // its colour; then how far off a low plant has sunk into the ground's own colour (0: a tree, never)
       uniform vec3 uRef; uniform float uNear; uniform vec3 uSun; uniform float uTime; uniform vec2 uWind;
       varying vec2 vUv; varying vec3 vTint; varying float vLight; varying float vGlow;
       #include <fog_pars_vertex>
@@ -370,6 +370,7 @@ function farMaterial(atlas) {
         float sx = length(instanceMatrix[0].xyz);
         float sy = length(instanceMatrix[1].xyz);
         vec2 to = cameraPosition.xz - base.xz;
+        if (aTint.w > 0.0) sy *= 1.0 - smoothstep(aTint.w * 0.45, aTint.w, length(to));
         vec3 right = normalize(vec3(to.y, 0.0, -to.x));
         vec3 w = base + right * position.x * sx + vec3(0.0, position.y * sy, 0.0);
         // (as the 3D trees do: leaning and rocking with the wind, more at the top)
@@ -378,7 +379,7 @@ function farMaterial(atlas) {
         float gust = 0.55 + 0.45 * sin(uTime * 0.37 + base.x * 0.02 + base.z * 0.013);
         w.xz += uWind * top * top * (0.35 * sin(uTime * 1.1 + tp) + 0.45) * gust * 0.02 * sy;
         vUv = aCell.xy + uv * aCell.zw;
-        vTint = aTint;
+        vTint = aTint.rgb;
         // trees between you and the sun are backlit, a little darker; ones with the sun behind you, brighter
         vec2 vd = normalize(-to);
         vLight = 1.0 - 0.18 * dot(vd, normalize(uSun.xz));
@@ -395,8 +396,8 @@ function farMaterial(atlas) {
       #include <fog_pars_fragment>
       void main() {
         vec4 c = texture2D(uAtlas, vUv);
-        if (c.a < 0.35) discard;
-        gl_FragColor = vec4(c.rgb * vTint * (vLight + ${GLOW} * vGlow * 0.9), 1.0);
+        if (c.a < 0.3) discard;
+        gl_FragColor = vec4(c.rgb * vTint * (vLight + ${GLOW} * vGlow * 0.9), smoothstep(0.25, 0.55, c.a));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
@@ -490,7 +491,7 @@ export function plantForest(kit, trees, H) {
   // Far: one camera-facing picture per tree, the whole forest in one instanced mesh.
   const geo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   const cell = new Float32Array(plants.length * 4);
-  const tints = new Float32Array(plants.length * 3);
+  const tints = new Float32Array(plants.length * 4);
   const farMesh = new THREE.InstancedMesh(geo, kit.far, Math.max(1, plants.length));
   farMesh.renderOrder = -1;
   plants.forEach((pl, i) => {
@@ -502,10 +503,11 @@ export function plantForest(kit, trees, H) {
     sc.set(c.w * scale, c.h * scale, 1);
     farMesh.setMatrixAt(i, m.compose(p, q.identity(), sc));
     cell.set([c.col / atlas.cols, c.row / atlas.rows, 1 / atlas.cols, 1 / atlas.rows], i * 4);
-    tints.set([pl.col.r, pl.col.g, pl.col.b], i * 3);
+    const k = ty.pale || 1; // (small and far off, what's between its stalks shows through)
+    tints.set([pl.col.r * k, pl.col.g * k, pl.col.b * k, ty.sinks || 0], i * 4);
   });
   geo.setAttribute('aCell', new THREE.InstancedBufferAttribute(cell, 4));
-  geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(tints, 3));
+  geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(tints, 4));
   farMesh.count = plants.length;
   // Each far tree's data as planted, so the pictures can be put in a new order: nearest first, so the GPU
   // can skip the trees standing behind them in a wood (it rejects hidden pixels before colouring them)
@@ -520,7 +522,7 @@ export function plantForest(kit, trees, H) {
       const i = farOrder[j];
       M.set(farSrc.mat.subarray(i * 16, i * 16 + 16), j * 16);
       cell.set(farSrc.cell.subarray(i * 4, i * 4 + 4), j * 4);
-      tints.set(farSrc.tint.subarray(i * 3, i * 3 + 3), j * 3);
+      tints.set(farSrc.tint.subarray(i * 4, i * 4 + 4), j * 4);
     }
     farMesh.instanceMatrix.needsUpdate = true;
     geo.attributes.aCell.needsUpdate = true;

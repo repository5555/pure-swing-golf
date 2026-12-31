@@ -387,16 +387,16 @@ export const FLORA = {
       { as: 'pear', kind: 'bush', make: pear },
       { as: 'agave', kind: 'bush', make: agave },
       { as: 'barrel', kind: 'bush', make: barrel },
-      { as: 'brush', kind: 'bush', make: brush(['#75783f', '#878549', '#5f6434', '#97915a'], 31) },
-      { as: 'brush2', kind: 'bush', make: brush(['#8a8d74', '#767b62', '#9c9a7c', '#a8a285'], 37) },
-      { as: 'tuft', kind: 'grass', make: grass(['#c9b077', '#b59a62', '#dcc690'], null, 41, 5) },
+      { as: 'brush', kind: 'bush', sinks: 420, pale: 1.15, make: brush(['#75783f', '#878549', '#5f6434', '#97915a'], 31) },
+      { as: 'brush2', kind: 'bush', sinks: 420, pale: 1.15, make: brush(['#8a8d74', '#767b62', '#9c9a7c', '#a8a285'], 37) },
+      { as: 'tuft', kind: 'grass', sinks: 130, pale: 1.2, make: grass(['#c9b077', '#b59a62', '#dcc690'], null, 41, 5) },
     ],
   },
   links: {
     edge: 0x8a7e45,
     types: [
-      { as: 'fescue', kind: 'grass', make: grass(['#8d8046', '#7f743d', '#9a8c50', '#767039'], ['#a08a55', '#8f7a48'], 43) },
-      { as: 'fescue2', kind: 'grass', make: grass(['#7f7c42', '#737239', '#8e8349', '#85793f'], ['#9a8452', '#8a7044'], 47) },
+      { as: 'fescue', kind: 'grass', sinks: 120, pale: 1.08, make: grass(['#a39c5c', '#8f9650', '#b3a566', '#7f8a48'], ['#cdb981', '#bda56c'], 43) },
+      { as: 'fescue2', kind: 'grass', sinks: 120, pale: 1.08, make: grass(['#8a9450', '#7b8845', '#a59d5c', '#98964f'], ['#c4ad74', '#b39a64'], 47) },
       // gorse: dark, dense and prickly, half covered in yellow flower
       { as: 'gorse', kind: 'bush', make: () => ({ ...stand(cards(7, 1.6, 0.14, 53, ['#ffffff', '#dfe6cf', '#f3f3df'])), mat: card(mound(['#3c5a2c', '#46642f', '#314c26', '#e3bb2a', '#3a562b', '#50703a'], 59)), sways: DULL }) },
     ],

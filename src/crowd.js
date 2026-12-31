@@ -1,18 +1,17 @@
 // The gallery: people along the ropes, watching. Each is one flat picture that always faces the camera (as the far trees are), taken from
-// models/crowd.webp: 32 people, each in four poses seen from four sides. All of them together are one thing to draw, and the
+// models/crowd.webp: 24 people, each in four poses, seen from seven ways round (four with their arms up). All of them together are one thing to draw, and the
 // graphics chip does the work of turning them to watch the ball and of their clapping, so a few thousand cost next to nothing.
 import * as THREE from 'three';
 import { mulberry32, dist } from './util.js';
 import { openGround, openMap } from './course.js';
 
-export const GALLERY = { grow: 'Follows Your Play', small: 'Small', big: 'Big', off: 'Off' };
-const MOST = 4200; // the biggest crowd, on a computer
-const SMALL = 220;
-const FEW = 45; // whoever turns up for a beginner
-const ACROSS = 32;
-const DOWN = 16;
-const WIDE = 1.0936; // what one picture covers (yd)
-const TALL = 2.5;
+export const GALLERY = { grow: 'Follows Your Play', small: 'Small', medium: 'Medium', large: 'Large', huge: 'Huge', off: 'Off' };
+const SIZES = { small: 90, medium: 300, large: 750, huge: 1600 };
+const MOST = SIZES.huge;
+const FEW = 35; // whoever turns up for a beginner
+const STAR = 1000; // and to see somebody winning
+const ACROSS = 24;
+const DOWN = 25;
 const FILE = new URL('../models/crowd.webp', import.meta.url).href;
 
 let pic = null;
@@ -46,10 +45,10 @@ function peopleMaterial() {
     alphaToCoverage: true,
     uniforms: THREE.UniformsUtils.merge([
       THREE.UniformsLib.fog,
-      { uPic: { value: null }, uBall: { value: new THREE.Vector3() }, uTime: { value: 0 }, uClap: { value: 0 }, uUp: { value: 0 }, uFrom: { value: new THREE.Vector4(0, 0, 0, 1e4) }, uLight: { value: new THREE.Vector3(1, 1, 1) } },
+      { uPic: { value: null }, uBall: { value: new THREE.Vector3() }, uSlow: { value: new THREE.Vector3() }, uIdle: { value: 1 }, uTime: { value: 0 }, uClap: { value: 0 }, uUp: { value: 0 }, uFrom: { value: new THREE.Vector4(0, 0, 0, 1e4) }, uLight: { value: new THREE.Vector3(1, 1, 1) } },
     ]),
     vertexShader: `${PERSON}
-      uniform vec3 uBall; uniform float uTime; uniform float uClap; uniform float uUp; uniform vec4 uFrom;
+      uniform vec3 uBall; uniform vec3 uSlow; uniform float uIdle; uniform float uTime; uniform float uClap; uniform float uUp; uniform vec4 uFrom;
       varying vec2 vUv; varying float vLit;
       #include <fog_pars_vertex>
       float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
@@ -59,12 +58,18 @@ function peopleMaterial() {
         float far = length(cam.xz);
         vec2 to = cam.xz / max(far, 1e-3);
         // which way they face: towards the ball, more or less
-        vec2 b = uBall.xz - aAt.xz;
-        float face = atan(b.x, b.y) + (h1(s + 3.0) - 0.5) * 0.9;
+        // (some are quicker to turn than others)
+        vec2 b = mix(uBall.xz, uSlow.xz, h1(s + 13.0)) - aAt.xz;
+        float face = atan(b.x, b.y) + (h1(s + 3.0) - 0.5) * 0.7;
+        // while nothing's happening, now and then one turns to whoever's beside them for a bit
+        float beat = uTime / (6.0 + 6.0 * h1(s + 11.0)) + h1(s + 12.0) * 9.0;
+        float now = floor(beat);
+        float g0 = h1(s + now * 0.37 - 0.37);
+        float g1 = h1(s + now * 0.37);
+        face += uIdle * mix(g0 < 0.3 ? g0 * 9.0 - 1.35 : 0.0, g1 < 0.3 ? g1 * 9.0 - 1.35 : 0.0, smoothstep(0.0, 0.1, beat - now));
         float a = face - atan(to.x, to.y);
         a = mod(a + 3.14159265, 6.2831853) - 3.14159265;
         float turned = abs(a);
-        float view = turned < 0.42 ? 0.0 : turned < 1.2 ? 1.0 : turned < 2.15 ? 2.0 : 3.0;
         // what they're doing: most of them the same thing, those nearest the shot the most
         float near = 1.0 - smoothstep(uFrom.w * 0.5, uFrom.w, distance(aAt.xz, uFrom.xz));
         float k = h1(s + 7.0);
@@ -76,16 +81,20 @@ function peopleMaterial() {
           pose = 3.0;
           hop = max(0.0, sin(uTime * (7.0 + 3.0 * h1(s)) + s * 50.0)) * 0.13 * up;
         } else if (k < up + clap) pose = fract(uTime * (2.6 + 1.2 * h1(s + 1.0)) + h1(s + 2.0)) < 0.5 ? 1.0 : 2.0;
+        // (arms up: a taller picture, from fewer sides)
+        float arms = step(2.5, pose);
+        float row = pose * 7.0 + floor(turned / 3.14159265 * mix(6.0, 3.0, arms) + 0.5);
+        vec2 size = mix(vec2(0.95, 2.2), vec2(1.0936, 2.5), arms);
         vec2 q = position.xy;
         vec2 side = vec2(to.y, -to.x);
         vec3 at = aAt.xyz;
         float sway = sin(uTime * (0.5 + 0.5 * h1(s + 5.0)) + s * 60.0) * 0.025 * q.y;
-        at.xz += side * (q.x * ${WIDE.toFixed(4)} * (0.95 + 0.1 * h1(s + 9.0)) + sway) * aWho.y;
-        at.y += (q.y * ${TALL.toFixed(2)} - 0.03) * aWho.y + hop;
+        at.xz += side * (q.x * size.x * (0.95 + 0.1 * h1(s + 9.0)) + sway) * aWho.y;
+        at.y += (q.y * size.y - 0.03) * aWho.y + hop;
         // (never one of them up against the lens)
         float seen = step(4.5, far);
         float flip = a < 0.0 ? -1.0 : 1.0;
-        vUv = vec2((aWho.x + 0.5 + q.x * flip * 0.98) / ${ACROSS}.0, 1.0 - (pose * 4.0 + view + 1.0 - q.y * 0.995) / ${DOWN}.0);
+        vUv = vec2((aWho.x + 0.5 + q.x * flip * 0.98) / ${ACROSS}.0, 1.0 - (row + 1.0 - q.y * 0.995) / ${DOWN}.0);
         vLit = aWho.w;
         vec4 mvPosition = viewMatrix * vec4(at, 1.0);
         gl_Position = projectionMatrix * mvPosition * seen + vec4(0.0, 0.0, -2.0, 0.0) * (1.0 - seen);
@@ -217,7 +226,10 @@ export function lineUp(hole, H, most) {
    * place it is (0 the best), apart: how close together.
    */
   const fill = (line, rows, draw, apart) => {
+    let knot = 0;
     for (let i = 0; i < line.length; i++) {
+      // (in twos and threes and little knots of people, with gaps between, rather than evenly spread)
+      if (i % 4 === 0) knot = rnd() * 4.5;
       const p = line[i];
       if (!p) continue;
       for (let r = 0; r < rows; r++) {
@@ -227,7 +239,7 @@ export function lineUp(hole, H, most) {
         const x = p[0] + p[2] * o - p[3] * j;
         const y = p[1] + p[3] * o + p[2] * j;
         if (!inside(x, y) || !clear(x, y) || !fits(x, y, 0.6) || steep(x, y) > 0.62) continue;
-        out.push({ x, z: y, rank: draw + r * 0.8 + rnd() * 3.2 });
+        out.push({ x, z: y, rank: draw + r * 0.9 + knot + rnd() * 1.6 });
       }
     }
     // the rope: straight runs from stake to stake
@@ -396,14 +408,13 @@ export class Gallery {
   want(all) {
     const most = Math.min(all, MOST * this.cap);
     if (this.size === 'off') return 0;
-    if (this.size === 'small') return Math.min(SMALL, most);
-    if (this.size === 'big') return Math.round(most);
+    if (SIZES[this.size]) return Math.round(Math.min(SIZES[this.size], most));
     const b = Math.min(1, Math.max(0, this.buzz));
-    return Math.round(FEW + (most - FEW) * (0.12 * b + 0.88 * b * b));
+    return Math.round(FEW + (Math.min(STAR, most) - FEW) * (0.25 * b + 0.75 * b * b));
   }
   /** How loud a crowd it is, 0 to 1. */
   get loud() {
-    return this.on ? Math.min(1, Math.pow(this.count / 2600, 0.42)) : 0;
+    return this.on ? Math.min(1, Math.pow(this.count / MOST, 0.42)) : 0;
   }
   get on() {
     return this.count > 0;
@@ -529,7 +540,7 @@ export class Gallery {
     this.group.visible = this.count > 0;
     this.rope.visible = this.count > 120;
     // (no rope down the fairways till there are people enough to line them)
-    this.rope.geometry.setDrawRange(0, this.count > 1300 ? Infinity : this.near);
+    this.rope.geometry.setDrawRange(0, this.count > 600 ? Infinity : this.near);
   }
 
   /** They stand back to let you play: from (x, z), towards (fx, fz). The rope's let down there too. */
@@ -562,11 +573,12 @@ export class Gallery {
   }
 
   /** What they make of it: { clap, up: how many of them (0 to 1), at: where, reach: how far off they can tell, time: how long (s) }. */
-  react({ clap = 0, up = 0, at = null, reach = 1e4, time = 3 }) {
+  react({ clap = 0, up = 0, at = null, reach = 1e4, time = 3, wait = 0 }) {
     if (!this.on) return;
     this.clapTo = clap;
     this.upTo = up;
-    this.left = time;
+    this.wait = wait;
+    this.left = time + wait;
     const u = this.mesh.material.uniforms.uFrom.value;
     if (at) u.set(at.x, 0, at.y, reach);
     else u.w = 1e4;
@@ -579,14 +591,19 @@ export class Gallery {
   update(dt, ball, still) {
     if (!this.on) return;
     if (this.left > 0 && (this.left -= dt) <= 0) this.upTo = this.clapTo = 0;
-    const k = (to, now) => now + (to - now) * Math.min(1, dt * (to > now ? 6 : 1.6));
-    this.up = k(this.upTo, this.up);
-    this.clap = k(this.clapTo, this.clap);
+    // (a few start it and the rest join in; it dies away the same)
+    this.wait = Math.max(0, (this.wait || 0) - dt);
+    const k = (to, now, up) => now + (to - now) * Math.min(1, dt * (to > now ? (this.wait ? 0 : up) : 1.5));
+    this.up = k(this.upTo, this.up, 5);
+    this.clap = k(this.clapTo, this.clap, 3);
+    this.idle = (this.idle ?? 1) + ((this.watching ? 0 : 1) - (this.idle ?? 1)) * Math.min(1, dt * 2.5);
     if (still) return;
     const u = this.mesh.material.uniforms;
     u.uTime.value = (u.uTime.value + Math.min(dt, 0.1)) % 1000;
     u.uUp.value = this.up;
     u.uClap.value = this.clap;
+    u.uIdle.value = this.idle;
     u.uBall.value.lerp(ball, Math.min(1, dt * 5));
+    u.uSlow.value.lerp(ball, Math.min(1, dt * 1.8));
   }
 }

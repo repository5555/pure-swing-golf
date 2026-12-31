@@ -422,7 +422,7 @@ const numbered = (list) => list.map((h, i) => ({ ...h, number: i + 1 }));
 const EIGHTEEN = numbered([...NINE, ...BACK].map(localize));
 const LAND = landHoles(localize);
 export const COURSES = {
-  demo: { name: '3-Hole Demo', holes: numbered(ORIGINAL) },
+  demo: { name: `${COURSE_NAME}, 3 Holes`, holes: numbered(ORIGINAL) },
   coast: { name: `${COURSE_NAME}, Front Nine`, holes: EIGHTEEN.slice(0, 9) },
   back: { name: `${COURSE_NAME}, Back Nine`, holes: EIGHTEEN.slice(9) },
   full: { name: `${COURSE_NAME}, All 18`, holes: EIGHTEEN },

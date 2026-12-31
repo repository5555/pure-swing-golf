@@ -56,7 +56,7 @@ function photoBall() {
         const d = Math.sqrt(dx * dx + dy * dy + dz * dz) / rd;
         if (d >= 1) continue;
         // a shallow bowl with a rounded lip: steepest two thirds of the way out
-        const tip = 0.62 * d * (1 - d ** 6);
+        const tip = 0.8 * d * (1 - d ** 5);
         const k = j * n + i;
         if (d > 0.001) {
           tx[k] -= (dx / (d * rd)) * tip;
@@ -66,7 +66,8 @@ function photoBall() {
       }
   }
   const unit = (v) => v.map((a) => a / Math.hypot(...v));
-  const sun = unit([-0.5, 0.66, 0.62]);
+  const ink = inkOn(n, R);
+  const sun = unit([-0.52, 0.7, 0.5]);
   const half = unit([sun[0], sun[1], sun[2] + 1]);
   const img = ctx.createImageData(n, n);
   const tone = (v) => 255 * Math.pow(clamp01((v * (1 + v * 0.1)) / (1 + v * 0.13)), 1 / 2.2);
@@ -89,21 +90,66 @@ function photoBall() {
       const lit = nx * sun[0] + ny * sun[1] + nz * sun[2];
       const key = clamp01((lit + 0.12) / 1.12); // (it's a little see-through: the light creeps round)
       const up = 0.5 + 0.5 * ny;
-      const shade = (1 - 0.16 * deep[k]) * (0.62 + 0.38 * Z); // (less light gets into a hollow, and round the side by the grass)
-      const down = clamp01(-ny) * (0.35 + 0.65 * (1 - Z));
+      const shade = (1 - 0.26 * deep[k]) * (0.5 + 0.5 * Z) * (1 - 0.35 * clamp01(-Y) ** 2); // (less light gets into a hollow, and round the side by the grass)
+      const down = clamp01(-ny) * (0.35 + 0.65 * (1 - Z)) * (1 - 0.6 * clamp01(-Y - 0.6));
       const s = clamp01(nx * half[0] + ny * half[1] + nz * half[2]);
-      const gloss = 0.55 * s ** 90 + 0.1 * s ** 14;
+      // (a hard little sun in every dimple near it, and the softer sheen of the lacquer; the horizon shows as a paler band round the top)
+      const gloss = 0.85 * s ** 150 + 0.13 * s ** 18 + 0.05 * clamp01(1 - Math.abs(ny - 0.72) / 0.16) * (1 - Z);
       const rim = 0.16 * (1 - Z) ** 4 * up;
       const o = k * 4;
-      img.data[o] = tone(0.86 * (1.0 * key + shade * (0.17 * up + 0.05) + 0.06 * down) + gloss + rim * 0.85);
-      img.data[o + 1] = tone(0.86 * (0.965 * key + shade * (0.2 * up + 0.055) + 0.1 * down) + gloss + rim * 0.95);
-      img.data[o + 2] = tone(0.84 * (0.9 * key + shade * (0.25 * up + 0.05) + 0.035 * down) + gloss + rim);
+      const [r, g, b] = [1 - 0.93 * ink[k * 4 + 3] / 255, 1 - 0.93 * ink[k * 4 + 3] / 255, 1 - 0.9 * ink[k * 4 + 3] / 255];
+      img.data[o] = tone(0.88 * r * (1.0 * key + shade * (0.15 * up + 0.035) + 0.085 * down) + gloss + rim * 0.85);
+      img.data[o + 1] = tone(0.88 * g * (0.965 * key + shade * (0.18 * up + 0.04) + 0.15 * down) + gloss + rim * 0.95);
+      img.data[o + 2] = tone(0.86 * b * (0.9 * key + shade * (0.24 * up + 0.04) + 0.045 * down) + gloss + rim);
       img.data[o + 3] = 255 * edge;
     }
   ctx.putImageData(img, 0, 0);
   return (big = c);
 }
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/** What's printed on it: a number, and a line to aim it by, laid round the curve of the ball. */
+function inkOn(n, R) {
+  const f = document.createElement('canvas');
+  f.width = f.height = n;
+  const c = f.getContext('2d');
+  c.translate(n / 2, n / 2);
+  c.rotate(-0.3);
+  c.fillStyle = '#000';
+  c.font = `700 ${R * 0.5}px Arial, sans-serif`;
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText('7', 0, -R * 0.12);
+  c.fillRect(-R * 0.42, R * 0.2, R * 0.84, R * 0.07);
+  for (const s of [-1, 1]) {
+    c.beginPath();
+    c.moveTo(s * R * 0.6, R * 0.235);
+    c.lineTo(s * R * 0.4, R * 0.15);
+    c.lineTo(s * R * 0.4, R * 0.32);
+    c.fill();
+  }
+  const flat = c.getImageData(0, 0, n, n).data;
+  // (turned a little down and to the right, off the middle)
+  const out = new Uint8ClampedArray(n * n * 4);
+  const [cu, su, cv, sv] = [Math.cos(0.14), Math.sin(0.14), Math.cos(0.16), Math.sin(0.16)];
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const X = (i + 0.5 - n / 2) / R;
+      const Y = (j + 0.5 - n / 2) / R;
+      const q = X * X + Y * Y;
+      if (q >= 1) continue;
+      const Z = Math.sqrt(1 - q);
+      const x = X * cu - Z * su;
+      const z = X * su + Z * cu;
+      const y = Y * cv - z * sv;
+      if (Y * sv + z * cv < 0.3) continue;
+      const a = Math.round(n / 2 + Math.asin(Math.max(-1, Math.min(1, x))) * R);
+      const b = Math.round(n / 2 + Math.asin(Math.max(-1, Math.min(1, y))) * R);
+      if (a < 0 || b < 0 || a >= n || b >= n) continue;
+      out[(j * n + i) * 4 + 3] = flat[(b * n + a) * 4 + 3];
+    }
+  return out;
+}
 
 /** …at the size it's wanted (halved a step at a time, so the dimples stay clean). */
 function ballSprite(px) {
@@ -134,8 +180,8 @@ export function drawGolfBall(ctx, x, y, r, { shadow = true } = {}) {
     // a soft shadow, away from the sun, darkest right up against the ball
     const [sx, sy] = [x + r * 0.22, y + r * 0.3];
     const g = ctx.createRadialGradient(sx, sy, r * 0.55, sx, sy, r * 1.28);
-    g.addColorStop(0, 'rgba(0,0,0,0.6)');
-    g.addColorStop(0.55, 'rgba(0,0,0,0.34)');
+    g.addColorStop(0, 'rgba(0,0,0,0.66)');
+    g.addColorStop(0.5, 'rgba(0,0,0,0.38)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
