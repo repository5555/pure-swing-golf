@@ -104,6 +104,8 @@ function photoBall() {
   ctx.putImageData(img, 0, 0);
   return (big = c);
 }
+/** That picture itself. */
+export const ballPhoto = () => photoBall();
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 

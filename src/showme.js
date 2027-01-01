@@ -25,9 +25,9 @@ function at(samples, t) {
 }
 
 const HOW = {
-  '-1': 'To hit a draw: come down the blue lane, then swing straight through the ball and out the blue on the other side.',
+  '-1': 'To hit a draw: come down on the left, then swing straight through the ball and out to the right, along the arrow.',
   0: '',
-  1: 'To hit a fade: come down the pink lane, then swing straight through the ball and out the pink on the other side.',
+  1: 'To hit a fade: come down on the right, then swing straight through the ball and out to the left, along the arrow.',
 };
 
 /** r: the swing (with the stroke it was made with); said: coach()'s words on it; curve: how it bent (that's the one shown first). */

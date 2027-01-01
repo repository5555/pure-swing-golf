@@ -76,7 +76,7 @@ const past = (r) => (own(r) ? 'into the red' : 'past 100%');
 const STOP = (r) => (own(r) ? 'Stop before the red.' : 'Stop at the yellow 100% line.');
 const TARGET = (r) => `Aim for about ${secs(r.idealD)} coming down.`;
 
-const GATE = (side) => `Start your ${side > 0 ? 'draw' : 'fade'} earlier: come down the ${side > 0 ? 'blue' : 'pink'} lane, then go straight through the ball.`;
+const GATE = (side) => `Start your ${side > 0 ? 'draw' : 'fade'} earlier: come down on the ${side > 0 ? 'left' : 'right'}, then go straight through the ball and out to the ${side > 0 ? 'right' : 'left'}.`;
 // (which way its line turned as it got to the ball)
 const BENT = 'Your line bent at the ball instead of going straight through it';
 const COMMIT = 'Pick your line, then swing straight through the ball and out the other side.';
@@ -124,7 +124,7 @@ function words(r, curve) {
     const [cause] = Object.entries(from).sort((a, b) => b[1] - a[1])[0];
     if (cause === 'path') {
       if (r.zone === 'late') return { why: `You swung out through the ${r.fingerAngle > 0 ? 'draw' : 'fade'} side, but came down the middle, so it only bent a little.`, fix: GATE(r.fingerAngle) };
-      if (r.zone === 'in') return { why: `You swung through the ${c < 0 ? 'blue, on the draw' : 'pink, on the fade'} side, so the ball ${name} ${way}.`, fix: c < 0 === r.fingerAngle > 0 ? 'That’s how to do it: further out for more, less for a gentle one. For a straight shot, stay in the middle lane.' : '' };
+      if (r.zone === 'in') return { why: `You swung through on the ${c < 0 ? 'draw' : 'fade'} side, so the ball ${name} ${way}.`, fix: c < 0 === r.fingerAngle > 0 ? 'That’s how to do it: further out for more, less for a gentle one. For a straight shot, stay in the middle lane.' : '' };
       if (r.zone === 'past') return { why: `You swung out past the ${c < 0 ? 'draw' : 'fade'} side, so the ball ${name} hard ${way}.`, fix: 'Swing out a little less to the side.' };
       // (up to the ball in a straight line, cutting the corner of the curve: that comes out as a little to the right)
       if (!METER.straight && c < 0 && r.lineScore < 0.6 && Math.abs(r.fingerAngle) < 9) return { why: `You cut straight across to the ball instead of following the curve, so it ${name} ${way}.`, fix: 'Follow the line: the last part is almost straight up.' };
@@ -140,7 +140,7 @@ function words(r, curve) {
     };
   }
   if (r.zone === 'late') return { why: `You swung out through the ${r.fingerAngle > 0 ? 'draw' : 'fade'} side, but came down the middle, so it stayed about straight.`, fix: GATE(r.fingerAngle) };
-  if (r.zone === 'line' && r.came && Math.abs(r.cameAt) > 0.25) return { why: `You came down on the ${r.came > 0 ? 'draw' : 'fade'} side but swung out straight, so it hardly bent.`, fix: `For a ${r.came > 0 ? 'draw' : 'fade'}, keep going: out to the ${r.came > 0 ? 'right' : 'left'}, through the ${r.came > 0 ? 'blue' : 'pink'}.` };
+  if (r.zone === 'line' && r.came && Math.abs(r.cameAt) > 0.25) return { why: `You came down on the ${r.came > 0 ? 'draw' : 'fade'} side but swung out straight, so it hardly bent.`, fix: `For a ${r.came > 0 ? 'draw' : 'fade'}, keep going: out to the ${r.came > 0 ? 'right' : 'left'}, along the arrow.` };
   if (r.paceLn < -0.2) return { why: `Your downswing was ${speedOf(r)[1] === 'bad' ? 'much too' : 'a little'} slow, so it came up about ${Math.max(1, Math.round((1 - r.paceMult) * 100))}% short.`, fix: TARGET(r) };
   if (r.startDeg < -2.5 || r.startDeg > 2.5) return { why: `It flew straight, but started ${r.startDeg < 0 ? 'left' : 'right'} of where you aimed.`, fix: r.faceSpeed < -1 || (r.pull < -1 && r.startDeg < 0) ? `${r.overswing > 0.02 && r.faceSpeed > -1 ? `You pulled back ${past(r)}, and that drags it left. ${STOP(r)}` : `Your downswing was too fast, and that drags it left. ${TARGET(r)}`}` : r.faceSpeed > 1 ? `Your downswing was too slow. ${TARGET(r)}` : 'Stay close to the middle, all the way up.' };
   if (r.strikeOff >= 0.15) return { why: `Good swing, but a little off the ${r.strikeSide.toLowerCase()} side of the sweet spot, so you lost about ${Math.max(1, Math.round((1 - r.strikeMult * r.contactMult) * 100))}% of your distance.`, fix: 'Come up through the middle of the ball.' };

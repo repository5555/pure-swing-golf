@@ -1,6 +1,6 @@
 // What's under the swing: the ground the ball's really lying on, close up and from above, drawn blade by blade (or grain by
 // grain), and the head of the club in his hands. Each is drawn once and kept, so a frame only has to lay them down.
-import { renderClub, finish, STYLE, BALL_R } from './clubart.js';
+import { clubBehind, STYLE, BALL_R } from './clubart.js';
 
 const canvas = (w, h) => {
   const c = document.createElement('canvas');
@@ -22,6 +22,16 @@ const GRASS = {
   firstcut: { soil: [36, 60, 22], dark: [54, 90, 34], light: [150, 188, 84], n: 760, len: 22, wide: 1.5, nap: 0.2, dead: 0.08 },
   rough: { soil: [26, 46, 17], dark: [46, 78, 30], light: [142, 178, 80], n: 480, len: 36, wide: 1.9, nap: 0.12, dead: 0.08 },
   deep: { soil: [14, 27, 10], dark: [32, 56, 21], light: [124, 150, 64], n: 360, len: 56, wide: 2.3, nap: 0.08, dead: 0.11 },
+};
+// …and how what stands up out of it does. up: how many (as n); lie: how far over they lean; tall: long enough to go by the ball's size
+const STAND = {
+  tee: { up: 560, len: 11.5, wide: 1.5, lie: 0.62 },
+  fairway: { up: 520, len: 13.5, wide: 1.55, lie: 0.62 },
+  green: { up: 640, len: 6, wide: 1.2, lie: 0.7 },
+  fringe: { up: 560, len: 10, wide: 1.45, lie: 0.65 },
+  firstcut: { up: 420, len: 21, wide: 1.9, lie: 0.6, tall: true },
+  rough: { up: 330, len: 32, wide: 2.3, lie: 0.62, tall: true },
+  deep: { up: 270, len: 50, wide: 2.7, lie: 0.6, tall: true },
 };
 const SAND = { bunker: [[222, 206, 168], 16], waste: [[196, 150, 104], 30] };
 /** On the links the long grass is dry and pale; in the desert there's sand between it. */
@@ -129,39 +139,57 @@ export function groundArt(lie, land, g, dpr) {
   return c;
 }
 
+/** Raked sand: worked out dot by dot as a surface with the sun low across it, so the furrows, the ripples and every grain have a lit side. */
 function sand(x, w, h, k, rnd, [col, rough], g) {
-  x.fillStyle = css(col);
-  x.fillRect(0, 0, w, h);
-  // the rake's lines, a little wandering, lit on one side
-  for (let i = -2; i < w / (7 * k) + 2; i++) {
-    const at = i * 7 * k;
-    const amp = 2.5 * k;
-    for (const [o, tone, a] of [[0, [92, 70, 42], 0.17], [2.4 * k, [255, 250, 232], 0.34]]) {
-      x.strokeStyle = css(tone, rough > 20 ? a * 0.35 : a);
-      x.lineWidth = 2.2 * k;
-      x.beginPath();
-      for (let y = -4; y <= h + 6; y += 9) x[y < 0 ? 'moveTo' : 'lineTo'](at + o + Math.sin(y / 70 + i * 0.12) * amp + (rnd() - 0.5) * 0.8, y);
-      x.stroke();
+  const S = Math.min(1.5, x.getTransform().a || 1);
+  const W = Math.round(w * S);
+  const H = Math.round(h * S);
+  const soft = (n) => {
+    // (slow, rolling unevenness)
+    const c = Math.ceil(w / n) + 3;
+    const v = Array.from({ length: c * (Math.ceil(h / n) + 3) }, () => rnd());
+    return (px, py) => {
+      const [a, b] = [px / n, py / n];
+      const [i, j] = [Math.floor(a), Math.floor(b)];
+      const [u, t] = [a - i, b - j].map((q) => q * q * (3 - 2 * q));
+      const q = (di, dj) => v[(j + dj) * c + i + di];
+      return (q(0, 0) * (1 - u) + q(1, 0) * u) * (1 - t) + (q(0, 1) * (1 - u) + q(1, 1) * u) * t;
+    };
+  };
+  const [roll, lump, warp] = [soft(64 * k), soft(13 * k), soft(90 * k)];
+  const up = new Float32Array(W * H);
+  const raked = rough > 20 ? 0.25 : 1;
+  const b = (g && (g.hole || g.br)) || 1;
+  for (let j = 0; j < H; j++)
+    for (let i = 0; i < W; i++) {
+      const px = i / S;
+      const py = j / S;
+      let z = roll(px, py) * 9 * k + lump(px, py) * 2.2 * k;
+      // the rake's furrows, run across on the slant and wandering
+      const f = (py + px * 0.34 + warp(px, py) * 30 * k) / (9.5 * k);
+      z += raked * 1.25 * k * (Math.abs(Math.sin(f * Math.PI)) ** 0.7);
+      if (g) {
+        // the dent the ball's in, and the lip pushed up round it
+        const r = Math.hypot(px - g.x, py - g.y) / b;
+        if (r < 2.6) z = z * Math.min(1, r / 2.2) + b * (0.3 * Math.exp(-(((r - 1.42) / 0.3) ** 2)) - 0.4 * Math.exp(-((r / 0.95) ** 2)));
+      }
+      up[j * W + i] = z + (rnd() - 0.5) * 0.62;
     }
-  }
-  // the hollow it's sat down in
-  if (g) {
-    const b = g.hole || g.br;
-    const r = b * 1.9;
-    const s = x.createRadialGradient(g.x, g.y, b * 0.8, g.x, g.y, r);
-    s.addColorStop(0, 'rgba(96,72,40,0.5)');
-    s.addColorStop(0.62, 'rgba(120,92,56,0.22)');
-    s.addColorStop(0.82, 'rgba(255,248,226,0.4)');
-    s.addColorStop(1, 'rgba(255,248,226,0)');
-    x.fillStyle = s;
-    x.fillRect(g.x - r, g.y - r, r * 2, r * 2);
-  }
-  for (let i = 0; i < (w * h) / 5; i++) {
-    const v = rnd();
-    x.fillStyle = v > 0.55 ? `rgba(255,250,235,${0.16 + 0.3 * rnd()})` : `rgba(88,62,34,${0.1 + 0.26 * rnd()})`;
-    const s = 0.7 + rnd() * 0.9;
-    x.fillRect(rnd() * w, rnd() * h, s, s);
-  }
+  const d = x.createImageData(W, H);
+  for (let j = 0; j < H; j++)
+    for (let i = 0; i < W; i++) {
+      const a = j * W + i;
+      const dx = (up[a + (i < W - 1 ? 1 : 0)] - up[a - (i ? 1 : 0)]) * S * 0.5;
+      const dy = (up[a + (j < H - 1 ? W : 0)] - up[a - (j ? W : 0)]) * S * 0.5;
+      const lit = (0.44 * dx + 0.38 * dy + 0.86) / Math.sqrt(1 + dx * dx + dy * dy) / 0.86;
+      const v = 0.34 + 0.6 * Math.max(0, Math.min(1.45, lit)) + (rnd() - 0.5) * 0.09;
+      const speck = rnd() < 0.012 ? 0.66 : 1;
+      for (let q = 0; q < 3; q++) d.data[a * 4 + q] = Math.min(255, col[q] * v * speck * (q === 2 ? 0.97 + 0.03 * v : 1));
+      d.data[a * 4 + 3] = 255;
+    }
+  const c = canvas(W, H);
+  c.getContext('2d').putImageData(d, 0, 0);
+  x.drawImage(c, 0, 0, w, h);
   if (rough > 20)
     for (let i = 0; i < (w * h) / 900; i++) {
       const [px, py, r] = [rnd() * w, rnd() * h, (0.8 + rnd() * 2) * k];
@@ -176,62 +204,50 @@ function sand(x, w, h, k, rnd, [col, rough], g) {
     }
 }
 
-/** What comes up round the ball and over the edge of it: nothing on a mown lie, a little in the rough, a lot in the deep. */
-export function overBall(lie, land, br, dpr) {
-  const G = GRASS[lie];
-  const much = { firstcut: 0.2, rough: 0.5, deep: 0.85 }[lie] || 0;
-  if ((!G || !much) && !SAND[lie]) return null;
-  const key = ['over', lie, land, Math.round(br), dpr].join();
-  if (kinds.has(key)) return kinds.get(key);
-  const R = br * 2.6;
-  const c = canvas(R * 2 * dpr, R * 2 * dpr);
-  const x = c.getContext('2d');
-  x.scale(dpr, dpr);
-  x.translate(R, R);
-  const rnd = random(311);
-  if (SAND[lie]) {
-    // (a lip of it against the near side of the ball)
-    for (let i = 0; i < 260; i++) {
-      const a = Math.PI * (0.12 + 0.76 * rnd());
-      const r = br * (0.93 + 0.13 * rnd() * rnd());
-      x.fillStyle = css(mix(SAND[lie][0], rnd() > 0.5 ? [255, 250, 232] : [120, 92, 58], 0.35), 0.9);
-      x.fillRect(Math.cos(a) * r, Math.sin(a) * r, 1.2, 1.2);
-    }
-  } else {
-    const o = LAND[land]?.[lie];
-    const [dark, light] = o ? [o[1], o[2]] : [G.dark, G.light];
-    const k = br / 23;
-    const n = 26 + 74 * much;
-    for (let i = 0; i < n; i++) {
-      const a = rnd() * Math.PI * 2;
-      const near = 0.5 + 0.5 * Math.sin(a); // (more of it on the near side, where the club has to get through)
-      if (rnd() > 0.25 + 0.75 * near) continue;
-      const r = br * (1.04 + 0.5 * rnd());
-      const len = br * much * (0.5 + 1.2 * rnd()) * (0.5 + 0.6 * near);
-      // (each its own way, not all at the middle of it)
-      blade(x, Math.cos(a) * r, Math.sin(a) * r, a - Math.PI / 2 + (rnd() - 0.5) * 2.6, len + (r - br), G.wide * k * (0.9 + 0.6 * rnd()), css(mix(dark, light, 0.15 + 0.85 * rnd())), (rnd() - 0.5) * 1.1);
-    }
-  }
-  kinds.set(key, c);
-  return Object.assign(c, { R });
-}
+/** How far down in it the ball sits (its radii), and how much hangs over it. */
+export const sinkOf = (lie) => ({ tee: 0, green: 0.04, fringe: 0.08, fairway: 0.09, firstcut: 0.16, rough: 0.24, deep: 0.36, bunker: 0.34, waste: 0.16 }[lie] ?? 0.09);
 
-/** The same, already at the size it's wanted: shrinking a big picture every frame is slow. */
-export function headAt(club, loft, k, dpr, tip) {
-  const art = headArt(club, loft, tip);
-  const key = Math.round(k * 4) + '@' + dpr;
-  if (art.key !== key) {
-    art.key = key;
-    art.at = {};
-    for (const p of ['pic', 'dark']) {
-      const c = canvas(art.w * k * dpr, art.h * k * dpr);
-      const x = c.getContext('2d');
-      x.imageSmoothingQuality = 'high';
-      x.drawImage(art[p], 0, 0, c.width, c.height);
-      art.at[p] = c;
-    }
+/**
+ * The blades that stand up off it, for turf.js: { rows, ring }, each { ys: where each one's rooted, far to near, data: x, y, length, width,
+ * which way it leans, how much, a number of its own, how stiff it isn't, red, green, blue }. ring: what's right round the ball.
+ */
+export function bladesOf(lie, land, { w, h, room, br, fine, few = 1, x: bx, y: by, seen = () => true }) {
+  const none = { ys: [], data: new Float32Array(0) };
+  if (SAND[lie]) return { rows: none, ring: none };
+  const L = GRASS[lie] ? lie : 'fairway';
+  const G = { ...GRASS[L], ...STAND[L] };
+  const o = LAND[land]?.[L];
+  if (o) [G.soil, G.dark, G.light] = o;
+  const rnd = random(4111 + L.length * 7);
+  const straw = [196, 180, 112];
+  const pack = (list) => {
+    list.sort((a, b) => a[1] - b[1]);
+    return { ys: list.map((b) => b[1]), data: new Float32Array(list.flat()) };
+  };
+  const one = (x, y, len, wide, a, lean) => {
+    let v = mix(G.dark, G.light, Math.min(1, 0.22 + 0.78 * rnd()));
+    v = [v[0] * (0.92 + 0.2 * rnd()), v[1], v[2] * (0.8 + 0.4 * rnd())];
+    if (rnd() < G.dead * 1.3) v = mix(v, straw, 0.35 + 0.5 * rnd());
+    return [x, y, len, wide, a, lean, rnd() * 6.3, 0.6 + 0.8 * rnd(), ...v.map((q) => (q / 255) * 0.96)];
+  };
+  // (mown grass goes by the grain of the picture under it; the long stuff by the size of the ball)
+  const k = G.tall ? br / 23 : fine / 23;
+  const n = Math.min(15000, Math.round((((w + 2 * room) * h * G.up) / 1e4 / k / k) * few * 0.92));
+  const rows = [];
+  const wide = few < 1 ? 1.25 : 1; // (fewer of them: each a bit broader)
+  for (let i = 0; i < n; i++) {
+    const [px, py] = [rnd() * (w + 2 * room) - room, rnd() * (h + 24) - 4];
+    if (!seen(px, py)) continue; // (off the edge of the pad)
+    rows.push(one(px, py, G.len * k * (0.55 + 0.75 * rnd()), G.wide * wide * k * (0.75 + 0.6 * rnd()), (rnd() - 0.5) * Math.PI * 2 * (1 - G.nap), G.lie * (0.5 + 0.9 * rnd())));
   }
-  return art;
+  const ring = [];
+  const much = { firstcut: 34, rough: 80, deep: 130 }[L] || 0;
+  for (let i = 0; i < much; i++) {
+    const a = rnd() * Math.PI * 2;
+    const r = br * (0.98 + 0.75 * rnd());
+    ring.push([...one(bx + Math.cos(a) * r, by + Math.sin(a) * r, G.len * (br / 23) * (0.35 + 0.6 * rnd()), G.wide * (br / 23) * (0.8 + 0.6 * rnd()), rnd() * Math.PI * 2, G.lie * (0.6 + 0.8 * rnd()))]);
+  }
+  return { rows: pack(rows), ring: pack(ring) };
 }
 
 /** The colours that fly when it's struck. */
@@ -239,40 +255,23 @@ export const debrisOf = (lie, land) => (SAND[lie] ? [SAND[lie][0], mix(SAND[lie]
 
 const heads = new Map();
 /** How big it's drawn next to the ball: one as big as it really is would hide too much. */
-const sizeOf = (club) => (club.wood ? 0.8 : club.putter ? 0.84 : 0.9);
-/**
- * The club's head from above, or from behind it as well (tip: how many degrees back). Gives { pic, w, h, x, y }: laid down with
- * (x, y) on the middle of the back of the ball, at a size for a ball 1 px in radius (so multiply it all by the ball's).
- */
-export function headArt(club, loft, tip = 0) {
-  const key = [club.id, club.putter ? STYLE.putter : '', Math.round(loft), Math.round(tip / 5)].join();
+const sizeOf = (club) => (club.wood ? 0.84 : club.putter ? 0.86 : 0.95);
+/** A club behind its ball (see clubBehind), kept once it's drawn. br: the ball's radius, in dots of the screen. */
+export function headPic(club, loft, tip, lift, br) {
+  const t = Math.round(tip / 5) * 5;
+  const l = Math.round(loft);
+  const key = [club.id, club.putter ? STYLE.putter : '', l, t, Math.round(lift * 10), Math.round(br / 4)].join();
   if (heads.has(key)) return heads.get(key);
-  if (heads.size > 16) heads.delete(heads.keys().next().value);
-  const pic = document.createElement('canvas');
-  const size = [260, 220];
-  const { project, pxPerM, face } = renderClub(pic, { club, view: 'over', tip: Math.round(tip / 5) * 5, loft: Math.min(loft, 60), size, include: [[-0.1, 0.05, -0.01]], pad: 0.02, light: club.wood ? 0.9 : 0.7 });
-  // (the shaft runs off towards his hands: gone before it's cut off)
-  const x = pic.getContext('2d');
-  finish(x, size[0], size[1]);
-  x.globalCompositeOperation = 'destination-out';
-  const g = x.createLinearGradient(0, 0, size[0] * 0.2, 0);
-  g.addColorStop(0, 'rgba(0,0,0,1)');
-  g.addColorStop(1, 'rgba(0,0,0,0)');
-  x.fillStyle = g;
-  x.fillRect(0, 0, size[0] * 0.2, size[1]);
-  x.globalCompositeOperation = 'source-over';
-  const [fx, fy] = project(face.x, Math.min(BALL_R, 0.018), 0);
-  const s = sizeOf(club) / (pxPerM * BALL_R);
-  // (and its shadow on the grass)
-  const dark = canvas(size[0], size[1]);
-  const d = dark.getContext('2d');
-  d.filter = 'blur(5px)';
-  d.drawImage(pic, 0, 0, size[0], size[1]);
-  d.filter = 'none';
-  d.globalCompositeOperation = 'source-in';
-  d.fillStyle = 'rgb(6,14,6)';
-  d.fillRect(0, 0, size[0], size[1]);
-  const art = { pic, dark, w: size[0] * s, h: size[1] * s, x: fx * s, y: fy * s, half: 0.05 * pxPerM * s };
+  if (heads.size > 12) heads.delete(heads.keys().next().value);
+  const scale = sizeOf(club);
+  const px = Math.min(1000, Math.max(200, Math.ceil((2 * 0.128 * scale * br) / BALL_R / 2) * 2));
+  const art = clubBehind(club, { loft: l, tip: t, scale, lift, px });
+  art.key = key;
   heads.set(key, art);
   return art;
+}
+/** …from straight above, for the tutorial: { pic, w, h, x, y }, laid down with (x, y) on the back of the ball, for a ball 1 px in radius. */
+export function headArt(club, loft) {
+  const a = headPic(club, loft, 0, 0, 24);
+  return { pic: a.pic, dark: a.shade, w: a.half * 2, h: a.half * 2, x: a.half, y: a.half + 1 };
 }

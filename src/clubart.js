@@ -118,7 +118,26 @@ function carbonTex() {
   CARBON.repeat.set(10, 4);
   return CARBON;
 }
+/** The fine lines polishing leaves in steel: what keeps a flat side from looking like paper. */
+let BRUSHED = null;
+function brushed() {
+  if (BRUSHED) return BRUSHED;
+  BRUSHED = canvasTex((ctx, w, h) => {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 900; i++) {
+      const v = Math.random() < 0.5 ? 0 : 255;
+      ctx.fillStyle = `rgba(${v},${v},${v},${0.04 + 0.12 * Math.random()})`;
+      ctx.fillRect(Math.random() * w - 40, Math.random() * h, 30 + Math.random() * w * 0.7, 0.6 + Math.random());
+    }
+  }, 256, 256);
+  BRUSHED.colorSpace = THREE.NoColorSpace;
+  BRUSHED.wrapS = BRUSHED.wrapT = THREE.RepeatWrapping;
+  return BRUSHED;
+}
 const MAT = {
+  forged: () => new THREE.MeshPhysicalMaterial({ color: 0xc9ced2, metalness: 1, roughness: 0.36, roughnessMap: brushed(), bumpMap: brushed(), bumpScale: 0.35 }),
+  raw: () => new THREE.MeshPhysicalMaterial({ color: 0xa9adb0, metalness: 1, roughness: 0.46, roughnessMap: brushed(), bumpMap: brushed(), bumpScale: 0.4 }),
   chrome: () => new THREE.MeshPhysicalMaterial({ color: 0xdfe4e8, metalness: 1, roughness: 0.12 }),
   satin: () => new THREE.MeshPhysicalMaterial({ color: 0xb4b9bd, metalness: 1, roughness: 0.34 }),
   crown: () => new THREE.MeshPhysicalMaterial({ map: carbonTex(), color: 0x8a9098, metalness: 0.05, roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 0.34 }),
@@ -312,41 +331,85 @@ function woodHead(p) {
   return g;
 }
 
-/** An iron or a wedge: a thin top edge, a wide sole, a hollow in the back, and a neck that comes forward of the face a little. */
-function ironHead(wedge) {
+/**
+ * An iron or a wedge: a thin top edge, a wide sole, and a neck that comes forward of the face a little. The back's worked out point by
+ * point, like something forged: thick along the sole, a bar of steel behind where it hits the ball, and a hollow above that with a rim
+ * round it (a wedge is plainer: just the bar, thinning to the top). fine: for close up (the golfer's own needs far less).
+ */
+function ironHead(wedge, fine) {
   const g = new THREE.Group();
   const T = wedge ? 60 : 55;
   const pts = wedge
     ? [[-35, 5], [-18, 1.2], [4, 0], [24, 2], [38, 9], [45, 24], [45, 41], [38, 54], [27, 60], [15, 57], [-6, 44], [-25, 32], [-36, 26], [-40, 15]]
     : [[-35, 4.5], [-18, 1.2], [4, 0], [25, 1.8], [38, 8], [44, 21], [44, 37], [38, 49], [28, 55], [17, 53], [-4, 42.5], [-25, 32], [-36, 26], [-40, 15]];
-  const out = outlineOf(pts, 160);
-  const steel = wedge ? MAT.gun() : MAT.steel();
-  const thick = (y) => -mm(4.6 + (wedge ? 17 : 14) * Math.exp(-((Math.max(0, y) / 0.0105) ** 1.6)));
-  g.add(ringed(out, [
-    [mm(1.1), () => 0],
-    [mm(0.45), () => -mm(0.25)],
-    [0, () => -mm(1)],
-    [0, (y) => thick(y) * 0.55],
-    [mm(0.2), (y) => thick(y) + mm(1)],
-    [mm(1.4), (y) => thick(y)],
-    [mm(4.2), (y) => thick(y)],
-    [mm(5.6), (y) => Math.max(thick(y) + mm(0.8), -mm(4))],
-    [mm(7), () => -mm(2.6)],
-  ], steel));
-  const inner = out.map((p) => new THREE.Vector2(p.x, p.y));
-  const mid = new THREE.Vector2(mm(4), mm(26));
-  const fg = new THREE.ShapeGeometry(new THREE.Shape(inner.map((p) => p.clone().sub(mid).multiplyScalar(0.972).add(mid))));
+  const n = fine ? 160 : 72;
+  const out = outlineOf(pts, n).map((p) => [p.x * 1000, p.y * 1000]);
+  const steel = wedge ? MAT.raw() : MAT.forged();
+  steel.side = THREE.DoubleSide;
+  const up = (a, b, v) => {
+    const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  // how thick it is there (mm). q: 1 at the edge … 0 the middle
+  const thick = (x, y, q) => {
+    const sole = 3.4 + (wedge ? 18 : 15.5) * Math.exp(-((Math.max(0, y) / 9.5) ** 2));
+    const yy = y - 0.17 * x;
+    const bar = wedge ? 8.2 - 1.6 * up(8, 24, yy) - 2.9 * up(26, 30, yy) - 0.9 * up(32, 54, yy) : 9 - 1.2 * up(8, 19, yy) - 5 * up(20.5, 24, yy);
+    const rim = wedge ? 0 : (2.9 - 0.012 * (y - 20)) * up(0.8, 0.87, q) + 2.6;
+    return Math.max(sole, bar, rim);
+  };
+  const [mx, my] = [4, 26];
+  const pos = [];
+  const uv = [];
+  const idx = [];
+  let rows = 0;
+  const ring = (q, z) => {
+    for (const [ox, oy] of out) {
+      const x = mx + (ox - mx) * q;
+      const y = my + (oy - my) * q;
+      pos.push(mm(x), mm(y), mm(z(x, y, q)));
+      uv.push(x / 40, y / 40);
+    }
+    return rows++;
+  };
+  const join = (a, b) => {
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      idx.push(a * n + i, b * n + i, a * n + j, a * n + j, b * n + i, b * n + j);
+    }
+  };
+  // the front edge, eased; the side; then in over the back (each its own run of rings, so the corners between stay crisp)
+  const run = (list) => list.reduce((was, [q, z]) => {
+    const at = ring(q, z);
+    if (was != null) join(was, at);
+    return at;
+  }, null);
+  run([[0.965, () => 0], [0.985, () => -0.25], [1, () => -1]]);
+  run([[1, () => -1], [1, (x, y) => -0.5 * thick(x, y, 1)], [1, (x, y) => 0.7 - thick(x, y, 1)]]);
+  run([[1, (x, y) => 0.7 - thick(x, y, 1)], [0.99, (x, y) => 0.2 - thick(x, y, 0.99)], [0.975, (x, y) => -thick(x, y, 0.975)]]);
+  const m = fine ? 46 : 14;
+  const back = [];
+  for (let i = 0; i <= m; i++) back.push([0.975 * (1 - i / m) + 0.0001, (x, y, q) => -thick(x, y, q)]);
+  run(back);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  g.add(new THREE.Mesh(geo, steel));
+  const fg = new THREE.ShapeGeometry(new THREE.Shape(out.map(([x, y]) => new THREE.Vector2(mm(mx + (x - mx) * 0.968), mm(my + (y - my) * 0.968)))));
   fg.translate(0, 0, 0.00005);
   g.add(new THREE.Mesh(fg, faceMat(wedge ? 'wedge' : 'iron', -mm(40), 0, mm(85), mm(T))));
-  const badge = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.009, 0.0016, 2, 0.0007), MAT.badge());
-  badge.position.set(0.006, 0.026, -0.0042);
-  badge.rotation.z = 0.32;
-  g.add(badge);
+  // a slim dark line let into the bar, along the top of it
+  const inlay = new THREE.Mesh(new RoundedBoxGeometry(mm(wedge ? 26 : 40), mm(1.5), mm(0.9), 2, mm(0.4)), MAT.graphite());
+  inlay.position.set(mm(6), mm((wedge ? 21 : 16.2) + 0.17 * 6), -mm(wedge ? 7 : 8.1));
+  inlay.rotation.z = Math.atan(0.17);
+  g.add(inlay);
   const lie = wedge ? 64 : 62;
   const tilt = ((90 - lie) * Math.PI) / 180;
   const [dx, dy] = [-Math.sin(tilt), Math.cos(tilt)];
   // the neck: out of the heel, and round into the line of the shaft
-  g.add(tube([[-27, 12, -5.6, 5], [-34, 16.5, -5.4, 6.4], [-40.5, 25, -4.6, 6.9], [-40.5 + dx * 12, 25 + dy * 12, -4, 6.7], [-40.5 + dx * 34, 25 + dy * 34, -4, 6.4]], steel, 56));
+  g.add(tube([[-24, 11, -5.4, 4.6], [-33, 16, -5.4, 6.2], [-40.5, 25, -4.6, 6.9], [-40.5 + dx * 12, 25 + dy * 12, -4, 6.7], [-40.5 + dx * 34, 25 + dy * 34, -4, 6.4]], steel, fine ? 56 : 24, fine ? 28 : 14));
   shaftUp(g, -40.5 + dx * 33, 25 + dy * 33, -4, lie, { ferrule: 5.4 });
   g.userData.face = { x: 0.001, y: mm(T) * 0.38, hw: 0.034, hh: mm(T) * 0.34 };
   g.userData.kind = wedge ? 'wedge' : 'iron';
@@ -463,12 +526,12 @@ const WOOD = {
   '2W': { a: 53, back: 73, top: 28, bot: 20, lie: 57.5 },
   '3W': { a: 48, back: 62, top: 23, bot: 17, lie: 58 },
 };
-const makeHead = (kind) => (WOOD[kind] ? woodHead(WOOD[kind]) : kind.startsWith('PT') ? putterHead(kind.slice(3)) : ironHead(kind === 'W'));
+const makeHead = (kind, fine) => (WOOD[kind] ? woodHead(WOOD[kind]) : kind.startsWith('PT') ? putterHead(kind.slice(3)) : ironHead(kind === 'W', fine));
 
 function headFor(club) {
   const r = setup();
   const kind = kindOf(club);
-  if (!r.heads.has(kind)) r.heads.set(kind, makeHead(kind));
+  if (!r.heads.has(kind)) r.heads.set(kind, makeHead(kind, true));
   return r.heads.get(kind);
 }
 
@@ -483,6 +546,13 @@ export async function warmClubs(rest) {
   }
   all.add(ballMesh());
   await r.renderer.compileAsync(all, r.camera, r.scene);
+  // (and for the swing pad, out in the sun)
+  const O = outdoors(r);
+  await rest();
+  const pad = new THREE.Scene();
+  pad.environment = O.env;
+  pad.add(O.lights.clone());
+  await r.renderer.compileAsync(all, O.cam, pad);
   all.clear();
 }
 
@@ -496,6 +566,156 @@ function ballMesh() {
     );
   }
   return r.ball;
+}
+
+/** Lean it back by its loft about the leading edge, and turn it; the shaft keeps out of the lean. */
+function pose(head, loft, face = 0) {
+  const L = (Math.max(-20, Math.min(70, loft)) * Math.PI) / 180;
+  const S = new THREE.Matrix4().set(1, 0, 0, 0, 0, Math.cos(L), 0, 0, 0, -Math.sin(L), 1, 0, 0, 0, 0, 1);
+  const Sinv = S.clone().invert();
+  head.matrixAutoUpdate = false;
+  head.matrix.makeRotationY((face * Math.PI) / 180).multiply(S);
+  const shaft = head.userData.shaft;
+  const sb = shaft.userData.base.clone().applyMatrix4(S);
+  shaft.matrixAutoUpdate = false;
+  shaft.matrix.copy(Sinv).multiply(new THREE.Matrix4().makeTranslation(sb.x, sb.y, sb.z));
+  return { shaft, L };
+}
+
+/** Which way the sun shines on the swing pad: how far a shadow goes to the right, and back towards you, for each step up. */
+export const SUN = [0.5, 0.42];
+/** What a club out on the course has all round it: blue sky with a few clouds, dark trees along the edge of it, grass below. */
+function outdoors(r) {
+  if (r.out) return r.out;
+  const s = new THREE.Scene();
+  const t = canvasTex((x, w, h) => {
+    const g = x.createLinearGradient(0, 0, 0, h);
+    for (const [at, c] of [[0, '#6f8fb4'], [0.3, '#a9bfd4'], [0.46, '#eaeff1'], [0.5, '#f2efe4'], [0.545, '#8d9a72'], [0.7, '#6f7c55'], [1, '#434b34']]) g.addColorStop(at, c);
+    x.fillStyle = g;
+    x.fillRect(0, 0, w, h);
+    x.fillStyle = '#2a3327';
+    for (let i = 0; i < w; i += 3) x.fillRect(i, h * (0.445 + 0.03 * Math.sin(i * 0.06) * Math.sin(i * 0.017) - 0.012 * Math.random()), 3, h * 0.085);
+    for (let i = 0; i < 26; i++) {
+      const [cx, cy, R] = [Math.random() * w, h * (0.12 + 0.26 * Math.random()), 14 + 34 * Math.random()];
+      const c = x.createRadialGradient(cx, cy, 0, cx, cy, R);
+      c.addColorStop(0, 'rgba(255,255,255,0.85)');
+      c.addColorStop(1, 'rgba(255,255,255,0)');
+      x.fillStyle = c;
+      x.fillRect(cx - R, cy - R, R * 2, R * 2);
+    }
+  }, 512, 256);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.MeshBasicMaterial({ map: t, side: THREE.BackSide }));
+  s.add(dome);
+  const glow = (dir, size, v) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(size, 16, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(v, v * 0.97, v * 0.9) }));
+    m.position.set(...dir).normalize().multiplyScalar(40);
+    s.add(m);
+  };
+  glow([-SUN[0], 1, SUN[1]], 5, 30);
+  glow([-0.5, 0.42, -1], 9, 3.2); // (a bright bank of cloud behind you)
+  glow([0.9, 0.5, -0.5], 5, 2.2);
+  const p = new THREE.PMREMGenerator(r.renderer);
+  r.out = { env: p.fromScene(s, 0.01).texture };
+  const lights = new THREE.Group();
+  const light = (c, v, d) => {
+    const l = new THREE.DirectionalLight(c, v);
+    l.position.set(...d);
+    lights.add(l);
+  };
+  light(0xfff1dc, 2.6, [-SUN[0], 1, SUN[1]]);
+  light(0xe4eeff, 0.9, [-0.35, 0.55, -1]);
+  light(0xcfe6a8, 0.35, [0.2, -1, -0.3]);
+  r.out.lights = lights;
+  r.out.black = new THREE.MeshBasicMaterial({ color: 0, side: THREE.DoubleSide });
+  r.out.cam = new THREE.PerspectiveCamera(30, 1, 0.05, 3);
+  r.out.flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 4);
+  return r.out;
+}
+
+/**
+ * A club sat behind its ball on the ground, as you'd see it from above (tip 0) round to right behind it (90): for the swing pad.
+ * scale: how big it's drawn next to the ball; lift: how far the ball's off the ground (in balls' radii); px: how big a picture.
+ * Gives { pic, shade: the shadow it throws on the ground, seen from straight above, half: how far the pictures reach each way from
+ * the spot on the ground right under the ball, in balls' radii; deep: how far back it goes; hw; shows: 'face' or 'back' }.
+ */
+export function clubBehind(club, { loft, tip = 0, scale = 1, lift = 0, px = 420 }) {
+  const r = setup();
+  const O = outdoors(r);
+  const head = headFor(club);
+  const { kind, face: fc } = head.userData;
+  // (looked at right along its face, a club's only a sliver: so it's stood up a bit straighter, or the view kept on its face)
+  let L0 = Math.max(0, Math.min(loft, 64));
+  const iron = kind === 'iron' || kind === 'wedge';
+  const shows = tip < L0 - (iron ? 17 : 0) ? 'face' : 'back';
+  if (iron && shows === 'back') L0 = Math.max(0, Math.min(L0, tip - 21));
+  const { L } = pose(head, L0);
+  const Rb = BALL_R / scale;
+  const yc = Rb * (1 + lift);
+  const zb = Math.max(-0.004, (Rb - yc * Math.sin(L)) / Math.cos(L)) + 0.0015;
+  const at = new THREE.Vector3(fc.x, 0, zb);
+  const half = 0.128;
+  const t = (tip * Math.PI) / 180;
+  const { scene, renderer } = r;
+  const was = [scene.environment, renderer.toneMappingExposure, scene.environmentIntensity];
+  const others = scene.children.slice();
+  scene.remove(...others);
+  scene.add(head, O.lights);
+  scene.environment = O.env;
+  scene.environmentIntensity = kind === 'wood' ? 0.95 : 0.85;
+  renderer.toneMappingExposure = 0.98;
+  renderer.setPixelRatio(1);
+  const shot = (cam, size) => {
+    renderer.setSize(size, size, false);
+    renderer.render(scene, cam);
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const x = c.getContext('2d');
+    x.translate(size, 0);
+    x.scale(-1, 1);
+    x.drawImage(renderer.domElement, 0, 0);
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    return [c, x];
+  };
+  const D = 0.62;
+  const cam = O.cam;
+  cam.fov = (2 * Math.atan(half / D) * 180) / Math.PI;
+  cam.position.set(at.x, D * Math.cos(t), at.z - D * Math.sin(t));
+  cam.up.set(0, Math.sin(t), Math.cos(t));
+  cam.lookAt(at);
+  cam.updateProjectionMatrix();
+  const [pic, x] = shot(cam, Math.round(px));
+  // (the shaft runs off up to his hands: gone before it's cut off)
+  const c = px / 2;
+  const f = x.createRadialGradient(c, c, c * 0.72, c, c, c * 0.985);
+  f.addColorStop(0, 'rgba(0,0,0,0)');
+  f.addColorStop(1, 'rgba(0,0,0,1)');
+  x.globalCompositeOperation = 'destination-out';
+  x.fillStyle = f;
+  x.fillRect(0, 0, px, px);
+  // its shadow: the whole of it pressed flat along the sun's light
+  const flat = new THREE.Matrix4().set(1, SUN[0], 0, 0, 0, 0.0001, 0, 0, 0, -SUN[1], 1, 0, 0, 0, 0, 1);
+  head.matrix.premultiply(flat);
+  scene.overrideMaterial = O.black;
+  const q = O.flat;
+  [q.left, q.right, q.top, q.bottom] = [-half, half, half, -half];
+  q.position.set(at.x, 1, at.z);
+  q.up.set(0, 0, 1);
+  q.lookAt(at);
+  q.updateProjectionMatrix();
+  const [shade, sx] = shot(q, 112);
+  const sf = sx.createRadialGradient(56, 56, 36, 56, 56, 55);
+  sf.addColorStop(0, 'rgba(0,0,0,0)');
+  sf.addColorStop(1, 'rgba(0,0,0,1)');
+  sx.globalCompositeOperation = 'destination-out';
+  sx.fillStyle = sf;
+  sx.fillRect(0, 0, 112, 112);
+  scene.overrideMaterial = null;
+  scene.remove(head, O.lights);
+  scene.add(...others);
+  [scene.environment, renderer.toneMappingExposure, scene.environmentIntensity] = was;
+  const k = scale / BALL_R;
+  const deep = { wood: (WOOD[kindOf(club)]?.back || 60) / 1000, putter: STYLE.putter === 'blade' ? 0.03 : 0.07 }[kind] || 0.02;
+  return { pic, shade, half: half * k, deep: (deep + zb) * k, hw: 0.055 * k, shows };
 }
 
 const VIEWS = {
@@ -532,17 +752,8 @@ export function renderClub(target, { club, view = 'face', loft = 0, face = 0, ba
   r.renderer.setPixelRatio(1);
   r.renderer.setSize(W, H, false);
 
-  // Pose: shear for loft about the leading edge, turn for face angle; the shaft skips the shear.
   const head = headFor(club);
-  const L = (Math.max(-20, Math.min(70, loft)) * Math.PI) / 180;
-  const S = new THREE.Matrix4().set(1, 0, 0, 0, 0, Math.cos(L), 0, 0, 0, -Math.sin(L), 1, 0, 0, 0, 0, 1);
-  const Sinv = S.clone().invert();
-  head.matrixAutoUpdate = false;
-  head.matrix.makeRotationY((face * Math.PI) / 180).multiply(S);
-  const shaft = head.userData.shaft;
-  const sb = shaft.userData.base.clone().applyMatrix4(S);
-  shaft.matrixAutoUpdate = false;
-  shaft.matrix.copy(Sinv).multiply(new THREE.Matrix4().makeTranslation(sb.x, sb.y, sb.z));
+  const { shaft } = pose(head, loft, face);
   r.scene.add(head);
   let b = null;
   const fc = head.userData.face;

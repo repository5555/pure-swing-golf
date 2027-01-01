@@ -1,8 +1,10 @@
 // The swing pad: touch the ball, pull down (backswing), swing up through it.
 // Everything about the shot comes from how that finger/mouse stroke was made.
 import { clamp, gauss, deg } from './util.js';
-import { softMap, laneAt, laneOf, lay, pool, TINT } from './softpad.js';
-import { groundArt, overBall, headAt, debrisOf } from './closeup.js';
+import { lanes, laneAt, laneOf, pool } from './softpad.js';
+import { headPic, debrisOf, sinkOf } from './closeup.js';
+import { Turf } from './turf.js';
+import { SUN } from './clubart.js';
 import { drawGolfBall } from './ballart.js';
 import { HAND, putText } from './hand.js';
 
@@ -437,10 +439,15 @@ export class SwingPad {
     this.el = el;
     this.canvas = el.querySelector('canvas');
     this.ctx = this.canvas.getContext('2d');
-    // What seldom changes has pictures of its own underneath, drawn once and then left to the graphics chip: the ground with the
-    // middle lane, a draw's lane, a fade's (each as bright as it's wanted), and the words. Only what moves is drawn each frame.
+    // Underneath: the grass with the ball and the club in it (the graphics chip's: see turf.js), then the words, drawn only when they
+    // change. On top, the line of the swing and what flies when it's hit.
+    const turf = document.createElement('canvas');
+    el.insertBefore(turf, this.canvas);
+    this.turf = new Turf(turf);
+    this.breeze = [0.06, 0]; // (to the right, and back towards you: a share of a blade's length)
+    this.few = 1; // (share of the blades: see main)
     this.under = {};
-    for (const k of ['ground', '1', '-1', 'ink']) {
+    for (const k of ['ink']) {
       const c = document.createElement('canvas');
       el.insertBefore(c, this.canvas);
       this.under[k] = { c, x: c.getContext('2d'), key: '' };
@@ -456,7 +463,7 @@ export class SwingPad {
     this.tilt = 0;
     this.tip = 0; // how far the view's tipped back (degrees: see view())
     this.bits = [];
-    this.glow = { 1: 0.9, '-1': 0.9 }; // how brightly a draw's side is lit, and a fade's
+    this.glow = { 1: 0.5, '-1': 0.5 }; // how brightly a draw's side is lit, and a fade's
     this.trace = null; // last swing's stroke, kept on screen until the next one
     this.estimate = () => '';
     this.telling = () => false; // (true: say how each shot was struck, by the ball)
@@ -484,6 +491,7 @@ export class SwingPad {
       u.c.height = this.canvas.height;
       u.key = '';
     }
+    this.turf.resize(r.width, r.height, Math.min(this.dpr, this.few < 1 ? 1.5 : 2));
     this.drawnAt = 0; // (that's wiped it)
   }
 
@@ -644,6 +652,7 @@ export class SwingPad {
           result.stroke = stroke;
           this.trace.result = this.lastResult = result;
           this.strikeGround(g, result);
+          this.kick(result);
           navigator.vibrate?.(this.isPutter ? 8 : result.contactLabel === 'Pure' ? 16 : result.contact < 0.72 || result.shank ? [10, 40, 24] : 12);
           this.handlers.onSwing?.(result);
         };
@@ -662,6 +671,15 @@ export class SwingPad {
         if (g.ballY - p.y >= this.outAt(g)) this.waiting();
       }
     }
+  }
+
+  /** The jolt of it: the whole pad jumps, a crisp one for a pure strike, a rattle for a bad one. */
+  kick(r) {
+    if (this.isPutter || !this.el.animate) return;
+    const bad = r.contact < 0.72 || r.shank;
+    const k = (r.contactLabel === 'Pure' ? 1 : bad ? 0.8 : 0.6) * (0.4 + 0.6 * Math.min(1, r.power || 1));
+    const at = (x, y, s = 1) => ({ transform: `translate(${x * k}px, ${y * k}px) scale(${1 + (s - 1) * k})` });
+    this.el.animate(bad ? [at(0, 0), at(5, 3), at(-4, -2), at(3, 2), at(-2, 0), at(0, 0)] : [at(0, 0), at(0, -7, 1.022), at(0, 2, 0.997), at(0, 0)], { duration: bad ? 230 : 170, easing: 'ease-out', composite: 'add' });
   }
 
   /** How fast the club goes on past the ball: as fast as it came in, and a real swing never less than a crack of the whip. */
@@ -732,11 +750,13 @@ export class SwingPad {
     return 0;
   }
 
+  /** The colour of how well that was hit: green off the middle, through yellow, to red for a bad one. */
   strikeRGB() {
-    // (out of the middle, but fat or thin: that's not a green one)
     const r = this.trace?.result;
-    const poor = r && r.contact < 0.72 ? 0.3 + (0.72 - r.contact) : 0;
-    return strikeColor(this.trace?.whiff ? 1.2 : Math.max(poor, this.strikeOff())).join(',');
+    let bad = this.trace?.whiff ? 1.2 : this.strikeOff();
+    // (out of the middle, but fat or thin: that's not a green one)
+    if (r && !this.isPutter) bad = Math.max(bad, r.contact >= 0.9 ? 0 : r.contact >= 0.72 ? 0.22 : r.contact >= 0.5 ? 0.5 : 1);
+    return strikeColor(bad).join(',');
   }
 
   /** Impact: a flash and a ring in the strike's colour, sparks off a pure one, and what you did, in words. b: the ball, on screen. */
@@ -790,7 +810,7 @@ export class SwingPad {
     ctx.restore();
     // how it was struck, then what kind of shot that was
     if (!R && !this.trace.whiff) return;
-    const [main, sub, side] = this.trace.whiff ? ['Missed', '', 0] : (R.said ||= verdict(R, this.loftAdj || 0));
+    const [main, sub] = this.trace.whiff ? ['Missed', '', 0] : (R.said ||= verdict(R, this.loftAdj || 0));
     const a = clamp(age / 0.1, 0, 1) * clamp((SAY - age) / 0.6, 0, 1);
     const pop = 1 + 0.35 * (1 - easeOut(clamp(age / 0.22, 0, 1)));
     ctx.save();
@@ -810,7 +830,7 @@ export class SwingPad {
     const big = clamp(this.w * 0.17, 26, 42);
     const ty = Math.max(big * 0.75, y - br * 3.3);
     say(main.toUpperCase(), big * pop, `rgb(${col})`, ty);
-    if (sub) say(sub.toUpperCase(), big * 0.56, side > 0 ? '#a9d8ff' : side < 0 ? '#ffc2e0' : '#ffffff', ty + big * 0.76);
+    if (sub) say(sub.toUpperCase(), big * 0.56, '#ffffff', ty + big * 0.76);
     ctx.restore();
   }
 
@@ -820,7 +840,7 @@ export class SwingPad {
     const o = { fan: this.isPutter ? null : T.fan, reach: Math.min(g.ballY - 2, g.br * 5.2), end: g.lmax * 1.12, red: 0, strain: T.strain > 0.45 ? 1 : T.strain > 0.02 ? 0.1 : 0, zone: T.zone };
     if (!this.isPutter) Object.assign(o, { red: g.lmax * T.redAt, end: this.h - g.ballY });
     this.soft = o;
-    return softMap(g, this.w, this.h, o);
+    return lanes(g, this.w, this.h, o);
   }
 
   /**
@@ -849,7 +869,7 @@ export class SwingPad {
     };
     // (how far round behind it you are: 0 straight above … 80 nearly level with it)
     const tip = Math.min(80, this.tip || 0);
-    return (this.seen = { key, at, from, tip, flat: !this.tip, up: Math.sin((tip * Math.PI) / 180), down: Math.cos((tip * Math.PI) / 180) });
+    return (this.seen = { key, at, from, tip, sums: [K, c, s0], flat: !this.tip, up: Math.sin((tip * Math.PI) / 180), down: Math.cos((tip * Math.PI) / 180) });
   }
 
   /** One of the pictures underneath, straight onto the screen: drawn again only if what it shows (key) has changed. */
@@ -861,117 +881,67 @@ export class SwingPad {
     u.x.clearRect(0, 0, this.w, this.h);
     draw(u.x);
   }
-  /** …or laid on the ground: tipped back with it if it is, and fading away round a long oval. draw(ctx, m): m px to spare each side. */
-  ground(k, key, g, draw) {
-    const V = this.view(g);
-    this.layer(k, key + V.key, (x) => {
-      const { w, h, dpr } = this;
-      if (V.flat) draw(x, 0);
-      else {
-        const m = Math.round(w * 0.25);
-        const F = (this.spare ||= document.createElement('canvas'));
-        F.width = Math.round((w + 2 * m) * dpr);
-        F.height = Math.round(h * dpr);
-        const f = F.getContext('2d');
-        f.setTransform(dpr, 0, 0, dpr, m * dpr, 0);
-        draw(f, m);
-        // (row by row, each as wide as it looks from there)
-        const n = Math.round(h * dpr);
-        for (let j = 0; j < n; j++) {
-          const a = V.from(0, j / dpr);
-          const b = V.from(0, (j + 1) / dpr);
-          if (b.y < 0) continue;
-          const s = V.at(0, a.y).s;
-          const y0 = Math.max(0, a.y) * dpr;
-          x.drawImage(F, 0, y0, F.width, Math.max(1, b.y * dpr - y0), g.ballX - (g.ballX + m) * s, j / dpr, (w + 2 * m) * s, 1 / dpr + 0.02);
-        }
-      }
-      x.save();
-      x.globalCompositeOperation = 'destination-in';
-      x.globalAlpha = 0.95;
-      const top = Math.max(0, V.at(0, 0).y - 4); // (tipped back, the far end of it's nearer)
-      x.drawImage(this.oval(top), 0, 0, w, h);
-      x.restore();
-    });
-  }
-  /** The shape of it: a long oval, soft all round. */
-  oval(top) {
-    const { w, h } = this;
-    const key = [w, h, Math.round(top)].join();
-    if (this.ovalKey === key) return this.ovalPic;
-    const S = 0.4;
-    const c = document.createElement('canvas');
-    c.width = Math.ceil(w * S);
-    c.height = Math.ceil(h * S);
-    const x = c.getContext('2d');
-    const d = x.createImageData(c.width, c.height);
-    // (rounded right off at the top and the foot, straight up the sides: how far in from the edge each dot is, softened)
-    const rx = w / 2;
-    const ry = Math.min(h * 0.27, rx * 1.35);
-    for (let j = 0; j < c.height; j++)
-      for (let i = 0; i < c.width; i++) {
-        const px = Math.abs((i + 0.5) / S - rx) / rx;
-        const y = (j + 0.5) / S;
-        const py = Math.max(0, ry - (y - top), y - (h - ry)) / ry;
-        const q = Math.hypot(px, py);
-        const t = clamp((1 - q) / 0.24, 0, 1);
-        d.data[(j * c.width + i) * 4 + 3] = 255 * t * t * (3 - 2 * t);
-      }
-    x.putImageData(d, 0, 0);
-    this.ovalKey = key;
-    return (this.ovalPic = c);
-  }
-
-  drawFan(g, map, now) {
+  drawFan(g, now) {
     const took = this.trace?.result;
     const ctx = this.ctx;
     // the side you're on lights up, by as much as you're over there; the other goes quiet
-    const want = { 1: 0.9, '-1': 0.9 };
+    const want = { 1: 0.5, '-1': 0.5 };
     if (took && !took.shank) {
-      for (const sd of [1, -1]) want[sd] = took.bend * sd > 0.02 ? 1.1 + 0.6 * Math.abs(took.bend) : 0.4;
+      for (const sd of [1, -1]) want[sd] = took.bend * sd > 0.02 ? 0.75 + 0.45 * Math.abs(took.bend) : 0.2;
     } else if (this.phase === 'down') {
       const p = this.samples[this.samples.length - 1];
       const t = laneOf(g, p.x, p.y);
-      for (const sd of [1, -1]) want[sd] = (0.9 + 0.8 * clamp(t * sd, 0, 1)) * (1 - 0.6 * clamp(-t * sd * 2, 0, 1));
+      for (const sd of [1, -1]) want[sd] = (0.5 + 0.7 * clamp(t * sd, 0, 1)) * (1 - 0.6 * clamp(-t * sd * 2, 0, 1));
     }
     const k = 1 - Math.exp(-Math.min(0.1, (now - (this.glowAt || 0)) / 1000) * 16);
     this.glowAt = now;
     for (const sd of [1, -1]) this.glow[sd] += (want[sd] - this.glow[sd]) * k;
-    for (const sd of [1, -1]) {
-      this.ground(sd, map.id, g, (x) => {
-        lay(x, map[sd], this.w, this.h, 1.75);
-      });
-      const o = clamp(this.glow[sd] / 1.7, 0, 1).toFixed(2);
-      if (o !== this.under[sd].o) this.under[sd].c.style.opacity = this.under[sd].o = o;
-    }
     if (!took || took.shank || !took.stroke) return;
     // where that one went: a pool of light where it went out
     const fade = clamp(1 - (now - this.trace.at - 6000) / 3000, 0.4, 1);
-    const s = Math.abs(took.bend);
-    const sd = took.bend < 0 ? -1 : 1;
-    const c = s > 0.02 ? TINT[sd] : [255, 255, 255];
     const a = (took.fingerAngle * Math.PI) / 180;
     const r = g.br * 2;
     const p = this.view(g).at(g.ballX + Math.sin(a) * r, g.ballY - Math.cos(a) * r);
-    pool(ctx, p.x, p.y, g.br * p.s * (0.7 + 0.5 * s), c, (0.4 + 0.4 * s) * fade);
+    pool(ctx, p.x, p.y, g.br * p.s * 0.9, this.strikeRGB().split(',').map(Number), 0.34 * fade);
   }
 
-  /** The word on a zone past the ball. */
+  /** Which way to swing out for each: a line off past the ball, bending the way the ball will, and its name. */
   drawName(ctx, g, sd) {
-    const [z0, z1] = TUNING.fan;
-    const r = g.br * 2.5;
-    const sz = clamp(g.br * 0.46, 10, 15);
+    const V = this.view(g);
+    const b = g.br;
+    const spot = (x, y) => V.at(g.ballX + sd * x * b, g.ballY - y * b);
+    const high = Math.min(3.9, (g.ballY - 14) / b);
+    const pts = [];
+    for (let i = 0; i <= 14; i++) {
+      const u = i / 14;
+      pts.push(spot(0.78 + 1.35 * Math.sin(u * 2.15), 1.25 + (high - 1.25) * u));
+    }
+    ctx.save();
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 4;
+    const e = pts[14];
+    const l = ctx.createLinearGradient(0, pts[0].y, 0, e.y);
+    l.addColorStop(0, 'rgba(255,255,255,0)');
+    l.addColorStop(0.4, 'rgba(255,255,255,0.75)');
+    l.addColorStop(1, 'rgba(255,255,255,0.95)');
+    ctx.strokeStyle = l;
+    ctx.lineWidth = 2;
+    through(ctx, pts);
+    const q = pts[12];
+    const a = Math.atan2(e.y - q.y, e.x - q.x);
+    for (const t of [-2.5, 2.5]) {
+      ctx.moveTo(e.x, e.y);
+      ctx.lineTo(e.x + Math.cos(a + t) * 7, e.y + Math.sin(a + t) * 7);
+    }
+    ctx.stroke();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.shadowColor = 'rgba(0,0,0,0.6)';
-    ctx.shadowBlur = 4;
-    ctx.font = `italic 700 ${sz}px ${COND}`;
-    const a = ((z0 + Math.min(z1, z0 + 42)) / 2) * (Math.PI / 180);
-    const say = sd > 0 ? 'DRAW' : 'FADE';
-    ctx.fillStyle = 'rgba(255,255,255,0.92)';
-    const p = this.view(g).at(g.ballX + sd * Math.sin(a) * r, g.ballY - Math.cos(a) * r);
-    putText(ctx, say, p.x, p.y);
-    ctx.shadowBlur = 0;
+    ctx.font = `italic 700 ${clamp(b * 0.4, 10, 14)}px ${COND}`;
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    const p = spot(2.02, 1.2);
+    putText(ctx, sd > 0 ? 'DRAW' : 'FADE', p.x, p.y);
+    ctx.restore();
   }
 
   /**
@@ -1013,39 +983,166 @@ export class SwingPad {
     return { x: g.ballX, y: g.ballY, tilt: this.tilt, lift: 0, a: tr ? clamp((age - SAY) * 3, 0, 1) : 1 };
   }
 
-  drawHead(now, g) {
-    if (!this.club) return;
-    const at = this.headNow(now, g);
-    if (!at || at.a <= 0.01) return (this.lastHead = null);
-    const { ctx } = this;
-    const V = this.view(g);
-    const loft = this.club.loft + (this.loftAdj || 0);
-    const k0 = g.br * V.at(g.ballX, g.ballY).s; // (its size at the ball)
-    const art = headAt(this.club, loft, k0, this.dpr, V.tip);
-    const turn = (this.stance || 0) * (Math.PI / 180);
-    const put = (pic, x, y, a, dx = 0, dy = 0) => {
-      const p = V.at(x, y);
-      // (gone by the edge of the picture, not cut off at it)
-      const edge = clamp((p.y + g.br * 2.4) / (g.br * 1.6), 0, 1) * clamp((this.h + g.br * 0.8 - p.y) / (g.br * 1.6), 0, 1);
-      if (a * edge < 0.01) return;
-      const k = g.br * p.s * (1 + 0.1 * at.lift);
-      ctx.save();
-      ctx.globalAlpha = a * edge;
-      ctx.translate(p.x + dx * k, p.y + (0.96 * V.down + dy) * k);
-      ctx.rotate(at.tilt + turn);
-      ctx.drawImage(pic, -art.x * k, -art.y * k, art.w * k, art.h * k);
-      ctx.restore();
+  /** How high it's teed up, in balls' radii (0: it's on the ground). */
+  teed() {
+    if ((this.lie?.key || 'tee') !== 'tee' || this.isPutter) return 0;
+    const w = this.club?.wood || 0;
+    return w >= 1 ? 1.5 : w ? 0.85 : 0.45;
+  }
+
+  /** The grass, with the ball in it (or on its peg) and the club behind: what it all looks like just now, for turf.js to draw. */
+  turfNow(now, g, V, B, map) {
+    const lie = this.lie?.key || 'tee';
+    const sand = lie === 'bunker' || lie === 'waste';
+    const { up } = V;
+    const lift = this.teed();
+    const sink = sinkOf(lie);
+    const un = V.from(B.x, B.y + B.r * (1 - sink + lift) * up);
+    const under = [g.ballX, un.y];
+    const T = TUNING;
+    const tr = this.trace;
+    const age = tr ? (now - tr.at) / 1000 : 99;
+    const hit = tr && !tr.whiff && this.phase !== 'address' && this.phase !== 'back' && this.phase !== 'down';
+    const R = tr?.result;
+    const things = [];
+    const f = {
+      V: [...V.sums, g.ballX], up, top: Math.max(0, V.at(0, 0).y - 4), under, br: g.br, fine: 23 * PAD.k ** 0.5, lift, sink, lie, land: this.lie?.land || '', sand, few: this.few,
+      seen: (x, y) => {
+        const p = V.at(x, y);
+        const a = Math.abs(p.x - this.w / 2) / (this.w / 2);
+        const ry = Math.min(this.h * 0.27, this.w * 0.67);
+        const b = Math.max(0, ry - (p.y - V.at(0, 0).y), p.y - (this.h - ry)) / ry;
+        return a * a + b * b < 1.06;
+      },
+      lanes: map, glow: [this.glow[1] * 1.15, this.glow[-1] * 1.15, 0.8],
+      plain: T.zone ? [0.66, 0.5, 0.06] : T.strain > 0.45 ? [0.72, 0.12, 0.05] : T.strain > 0.02 ? [0.6, 0.48, 0.1] : this.isPutter ? [0.34, 0.38, 0.24] : [0.52, 0.56, 0.36],
+      breeze: this.breeze, things, ballS: 0.9, club: null, shade: null, hit: [0, -1, 0, 0],
     };
-    const L = Math.min(1, at.lift);
-    put(art.at.dark, at.x, at.y, at.a * (0.62 - 0.34 * L), 0.2 + 0.7 * L, (0.3 + 0.8 * L) * Math.max(0.3, V.down));
-    const was = this.lastHead;
-    if (at.down && was && !this.isPutter) {
-      // everywhere it's been since the last picture: a blur, the faster the longer
-      const n = clamp(Math.ceil(Math.hypot(at.x - was.x, at.y - was.y) / (g.br * 0.34)), 1, 20);
-      for (let i = 0; i < n; i++) put(art.at.pic, was.x + ((at.x - was.x) * i) / n, was.y + ((at.y - was.y) * i) / n, (at.a * (0.1 + (0.5 * i) / n)) / Math.sqrt(n));
+    const edge = (p) => clamp((p.y + g.br * 2.4) / (g.br * 1.6), 0, 1) * clamp((this.h + g.br * 0.8 - p.y) / (g.br * 1.6), 0, 1);
+
+    // the club
+    const at = this.club && this.headNow(now, g);
+    let inFront = -1;
+    if (at && at.a > 0.01) {
+      const art = headPic(this.club, this.club.loft + (this.loftAdj || 0), V.tip, lift, B.r * this.turf.dpr);
+      // (set down a little way behind a ball that's up on a peg, so the peg shows; it's gone as soon as the club moves)
+      const rest = lift ? clamp(1 - Math.abs(at.y - g.ballY) / (g.br * 2.5), 0, 1) * (at.down || (tr && age < 0.7) ? 0 : 1) : 0;
+      const back = g.br * (this.club.wood >= 1 ? 1.5 : 0.8) * rest;
+      const drop = lift * 0.93 * rest; // (and it sits on the ground till then, not up level with the ball)
+      const spot = (x, y) => [under[0] + x - g.ballX, under[1] + y - g.ballY + back];
+      const [cx, cy] = spot(at.x, at.y);
+      const L = Math.min(1, at.lift);
+      const was = this.lastHead;
+      const turn = (at.tilt + (this.stance || 0) * (Math.PI / 180)) * (0.3 + 0.7 * V.down);
+      const put = (t, x, y, a) => {
+        const p = V.at(x, y);
+        const k = art.half * g.br * p.s * (1 + 0.1 * at.lift * V.down);
+        t.put(t.picture('club' + art.key, () => art.pic), p.x, p.y + (bury + drop - at.lift * 1.3) * g.br * p.s * up, { r: k, turn, much: a * edge(p) });
+      };
+      const bury = lift || this.isPutter ? 0.02 : 0.1; // (its sole's down in the grass)
+      const near = cy + art.deep * g.br * (this.club.wood || this.isPutter ? 0.92 : 0.62) + g.br * 1.1 * V.down * (this.isPutter ? 0.2 : 1);
+      if (art.shows === 'face' && Math.abs(at.y - g.ballY) < g.br * 4) inFront = near + 0.02;
+      things.push({
+        y: near,
+        draw: (t) => {
+          if (at.down && was && !this.isPutter) {
+            // everywhere it's been since the last picture: a blur, the faster the longer
+            const n = clamp(Math.ceil(Math.hypot(at.x - was.x, at.y - was.y) / (g.br * 0.34)), 1, 20);
+            for (let i = 0; i < n; i++) put(t, ...spot(was.x + ((at.x - was.x) * i) / n, was.y + ((at.y - was.y) * i) / n), (at.a * (0.1 + (0.5 * i) / n)) / Math.sqrt(n));
+          }
+          put(t, cx, cy, at.a * (at.down && !this.isPutter ? 0.92 : 1));
+        },
+      });
+      const d = (at.lift * 2.4 - drop * 0.2) * g.br;
+      f.shade = { pic: art.shade, key: art.key, x: cx + SUN[0] * d, y: cy + SUN[1] * d, r: art.half * g.br, a: at.a * (0.95 - 0.5 * L) * edge(V.at(cx, cy)) };
+      const [vx, vy] = was ? [at.x - was.x, at.y - was.y] : [0, 0];
+      const v = Math.hypot(vx, vy);
+      f.club = { x: cx, y: cy, hw: art.hw * g.br, deep: art.deep * g.br, push: v > 0.5 && at.lift < 0.25 ? [vx / v, vy / v, clamp(v / g.br, 0, 1) * (1 - at.lift * 4)] : [0, 1, at.lift < 0.05 ? 0.3 : 0] };
+      this.lastHead = { x: at.x, y: at.y };
+    } else this.lastHead = null;
+
+    // the ball, and what's just happened to it
+    const gone = 0.75;
+    const dir = ((R ? R.startDeg : 0) * 1.6 * Math.PI) / 180;
+    const poor = R && /Topped|Chunked/.test(R.contactLabel);
+    const held = this.isPutter || !hit ? 0 : 0.034; // (for that long it's squashed on the face)
+    const low = sand ? [0.74, 0.66, 0.52, 1] : lie === 'green' ? [0.66, 0.72, 0.58, 0] : [0.42, 0.5, 0.34, 0];
+    things.push({
+      y: Math.max(under[1], inFront),
+      draw: (t) => {
+        if (lift * up > 0.05) this.drawPeg(t, V.at(...under), B, lift, up, hit ? age : -1, dir);
+        if (inFront > 0 && !hit) t.put(null, B.x + B.r * 0.2, B.y + B.r * 0.34, { r: B.r * 1.5, kind: 2, much: 0.6, tint: [0, 0, 0, 0.4] });
+        if (this.ballGlow) {
+          const [c, r1, a] = this.ballGlow;
+          t.put(null, B.x, B.y, { r: r1, kind: 2, much: a, tint: [...c.map((v) => v / 255), (B.r * 0.85) / r1] });
+        }
+        if (!hit) t.ball(B.x, B.y, B.r, { sink, tint: low });
+        else if (age < held) t.ball(B.x + Math.sin(dir) * B.r * 0.1, B.y - Math.cos(dir) * B.r * 0.16 * (1 - up * 0.5), B.r * 1.1, { ry: B.r * (0.84 + 0.1 * up), turn: dir, sink: 0, tint: [1, 1, 1, 0] });
+        else if (age < gone) {
+          const at2 = (u) => {
+            // (up and away: climbing by the club's loft, so from above it comes up at you and from behind it goes off into the distance)
+            const climb = this.isPutter || poor ? 0 : (clamp((this.club?.loft || 20) * 0.72, 10, 42) * Math.PI) / 180;
+            const d = g.br * (this.isPutter ? 9 : poor ? 11 : 74) * u;
+            const [far, high] = [d * Math.cos(climb), d * Math.sin(climb)];
+            const p = V.at(g.ballX + Math.sin(dir) * far, g.ballY - Math.cos(dir) * far);
+            const k = ((p.s / B.s) * (1 + (high / (g.br * 24)) * V.down)) / (1 + (far * up) / (g.br * 34));
+            return [p.x, p.y - high * p.s * up, B.r * k];
+          };
+          const u = age - held;
+          const a = (q) => clamp(q[1] / (B.r * 1.2), 0, 1) * clamp((gone - age) * 6, 0, 1);
+          // (too fast to see: drawn out along the way it's going)
+          if (!this.isPutter && !poor) for (let i = 6; i > 0; i--) {
+            const q = at2(Math.max(0, u - i * 0.0035));
+            t.ball(...q, { much: a(q) * (0.36 - i * 0.05), tint: [1, 1, 1, 0] });
+          }
+          const q = at2(u);
+          t.ball(...q, { much: a(q), tint: [1, 1, 1, 0] });
+        } else t.ball(B.x, B.y, B.r, { sink, tint: low, much: clamp((age - gone) * 4, 0, 1) });
+        t.around(under[1] - g.br * 2.2 * (1 - up));
+      },
+    });
+    if (hit) {
+      f.ballS = age < 0.05 ? 0.9 : age < gone ? 0 : 0.9 * clamp((age - gone) * 4, 0, 1);
+      const a = ((R ? R.fingerAngle : 0) * Math.PI) / 180;
+      if (age < 1.6) f.hit = [Math.sin(a), -Math.cos(a), (this.isPutter ? 0.12 : 1.15) * Math.exp(-age * 3.4), Math.cos(age * 21)];
     }
-    put(art.at.pic, at.x, at.y, at.a * (at.down && !this.isPutter ? 0.92 : 1));
-    this.lastHead = { x: at.x, y: at.y };
+    return f;
+  }
+
+  /** The peg it's stood on; when it's hit, sent tumbling after it. p: where it goes into the ground. */
+  drawPeg(t, p, B, lift, up, age, dir) {
+    const tall = lift * B.r * up + B.r * 0.1;
+    const r = B.r * 0.3;
+    const pic = t.picture('peg', () => {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 192;
+      const x = c.getContext('2d');
+      const g = x.createLinearGradient(8, 0, 56, 0);
+      for (const [at, v] of [[0, '#b9a98c'], [0.3, '#fffaf0'], [0.55, '#f1e6cf'], [1, '#8f7f63']]) g.addColorStop(at, v);
+      x.fillStyle = g;
+      x.beginPath();
+      x.moveTo(6, 6);
+      x.quadraticCurveTo(32, 20, 58, 6);
+      x.bezierCurveTo(56, 34, 41, 36, 40, 62);
+      x.lineTo(38, 192);
+      x.lineTo(26, 192);
+      x.lineTo(24, 62);
+      x.bezierCurveTo(23, 36, 8, 34, 6, 6);
+      x.fill();
+      const d = x.createLinearGradient(0, 0, 0, 192);
+      d.addColorStop(0, 'rgba(40,30,16,0.55)');
+      d.addColorStop(0.16, 'rgba(40,30,16,0)');
+      d.addColorStop(0.7, 'rgba(30,40,14,0)');
+      d.addColorStop(1, 'rgba(30,40,14,0.6)');
+      x.globalCompositeOperation = 'source-atop';
+      x.fillStyle = d;
+      x.fillRect(0, 0, 64, 192);
+      return c;
+    });
+    if (age < 0 || age > 0.75) return t.put(pic, p.x, p.y - tall / 2, { r, ry: tall / 2, much: age > 0.75 ? clamp((age - 0.75) * 4, 0, 1) : 1 });
+    const k = Math.min(1, age / 0.45);
+    t.put(pic, p.x + Math.sin(dir) * B.r * k + B.r * 0.9 * k, p.y - tall / 2 - B.r * (1.5 * k + 2.4 * Math.sin(Math.PI * k) * up), { r, ry: tall / 2, turn: age * 17, much: clamp((0.5 - age) * 6, 0, 1) });
   }
 
   /** The rush of the club through the ball: a streak along the way it came and went, gone in a blink. */
@@ -1115,13 +1212,16 @@ export class SwingPad {
 
   drawDivot(g) {
     const v = this.divot;
-    if (!v) return;
+    // (gone as the next ball comes)
+    const a = clamp((0.95 - (performance.now() - this.trace.at) / 1000) * 5, 0, 1);
+    if (!v || a <= 0) return;
     const { ctx } = this;
     const V = this.view(g);
     const p = V.at(v.x, v.y);
     ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.scale(p.s, p.s * Math.max(0.35, V.down));
+    ctx.globalAlpha = a;
+    ctx.translate(p.x, p.y + g.br * p.s * 0.75 * V.up);
+    ctx.scale(p.s, p.s * Math.max(0.3, V.down));
     ctx.rotate(v.dir);
     ctx.scale(v.wide, v.len / 2);
     // (a torn edge, pale where the grass is folded back, then the soil, darkest on the side away from the light)
@@ -1167,55 +1267,6 @@ export class SwingPad {
       }
     }
     ctx.restore();
-  }
-
-  /** The ball: sat in its lie, or away; then where it was struck, once it's gone. b: where it is on the screen. */
-  drawBall(now, g, b) {
-    const { ctx } = this;
-    const { x: ballX, y: ballY, r: br } = b;
-    const tr = this.trace;
-    const age = tr ? (now - tr.at) / 1000 : 99;
-    const hit = tr && !tr.whiff && this.phase !== 'address' && this.phase !== 'back' && this.phase !== 'down';
-    const top = overBall(this.lie?.key, this.lie?.land, br, Math.min(this.dpr, 1.5));
-    const grass = () => top && ctx.drawImage(top, ballX - top.R, ballY - top.R, top.R * 2, top.R * 2);
-    if (!hit) {
-      drawGolfBall(ctx, ballX, ballY, br);
-      grass();
-      if (this.spin && !this.isPutter) this.spinMark(ballX, ballY, br);
-      return;
-    }
-    const gone = 0.75;
-    if (age < gone) {
-      const r = tr.result;
-      const poor = r && /Topped|Chunked/.test(r.contactLabel);
-      const t = Math.max(0, age - 0.012);
-      const far = g.br * (this.isPutter ? 9 : poor ? 11 : 62) * t;
-      const dir = ((r ? r.startDeg : 0) * 1.6 * Math.PI) / 180;
-      const p = this.view(g).at(g.ballX + Math.sin(dir) * far, g.ballY - Math.cos(dir) * far);
-      const big = (p.s / b.s) * (this.isPutter || poor ? 1 : 1 + Math.min(0.5, t * 2.4) * this.view(g).down);
-      ctx.save();
-      const a = clamp(p.y / (br * 1.2), 0, 1) * clamp((gone - age) * 6, 0, 1);
-      ctx.globalAlpha = a;
-      if (a > 0.01) {
-        if (!this.isPutter && !poor && t > 0) {
-          // (too fast to see: drawn out along the way it's going)
-          for (let i = 5; i > 0; i--) {
-            const q = this.view(g).at(g.ballX + Math.sin(dir) * far * (1 - i * 0.13), g.ballY - Math.cos(dir) * far * (1 - i * 0.13));
-            ctx.globalAlpha = a * (0.34 - i * 0.055);
-            drawGolfBall(ctx, q.x, q.y, br * big * (1 - i * 0.05));
-          }
-          ctx.globalAlpha = a;
-        }
-        drawGolfBall(ctx, p.x, p.y, br * big);
-      }
-      ctx.restore();
-      grass();
-    } else {
-      ctx.save();
-      ctx.globalAlpha = clamp((age - gone) * 4, 0, 1);
-      drawGolfBall(ctx, ballX, ballY, br);
-      ctx.restore();
-    }
   }
 
   /** The spin you've put on it: a plain grey arrow, down for backspin and up for topspin, to where the club will meet the ball. */
@@ -1318,7 +1369,11 @@ export class SwingPad {
     const active = this.phase !== 'idle' && this.phase !== 'through';
     // (with no finger on it there's little going on: a few times a second is plenty, but for the burst at impact)
     const calm = !active && this.phase === 'idle' && !(this.trace && now - this.trace.at < SAY * 1000 + 100) && !(now - this.flash < 600);
-    if (calm && this.wasCalm && now - this.drawnAt < (this.hint ? 16 : 60)) return;
+    if (calm && this.wasCalm && now - this.drawnAt < (this.hint ? 16 : 60)) {
+      // (the grass never quite stops, though)
+      if (this.frame && now - this.turfAt > (!this.enabled ? 120 : this.few < 1 ? 45 : 30)) this.turf.draw(this.frame, (this.turfAt = now));
+      return;
+    }
     this.wasCalm = calm;
     const popping = !!this.trace && now - this.trace.at < SAY * 1000;
     if (popping !== this.popping) this.el.classList.toggle('struck', (this.popping = popping));
@@ -1334,12 +1389,6 @@ export class SwingPad {
     ctx.lineCap = 'round';
     const map = this.softly(g);
     const fan = !!TUNING.fan && !this.isPutter;
-    const lie = this.lie?.key || 'tee';
-    const land = this.lie?.land || '';
-    this.ground('ground', [lie, land, map.id].join(), g, (x, m) => {
-      x.drawImage(groundArt(lie, land, { w: w + 2 * m, h, br: 23 * PAD.k ** 0.5, hole: g.br, x: g.ballX + m, y: g.ballY }, Math.min(dpr, 1.5)), -m, 0, w + 2 * m, h);
-      lay(x, map.base, w, h, 1);
-    });
     const ticks = this.ticks();
     this.layer('ink', JSON.stringify([ticks, this.lie, this.spinTip, this.isPutter, active, g.br, g.ballY, HAND.left, V.key, fan && TUNING.fan, popping]), (x) => {
       this.drawTicks(x, g, ticks, active);
@@ -1348,9 +1397,8 @@ export class SwingPad {
     });
     this.demo = null;
     if (this.hint && this.enabled && this.phase === 'idle') this.demo = this.demoAt(now, g);
-    if (fan !== this.fanOn) for (const sd of [1, -1]) this.under[sd].c.style.display = (this.fanOn = fan) ? '' : 'none';
     if (this.trace) this.drawDivot(g);
-    if (fan) this.drawFan(g, map, now);
+    if (fan) this.drawFan(g, now);
 
     // too far back: the red at the foot of it comes up bright
     const back = active ? (this.maxY - g.ballY) / g.lmax : 0;
@@ -1371,6 +1419,14 @@ export class SwingPad {
     const seen = (p) => (V.flat ? p : V.at(p.x, p.y));
     const samples = active ? this.samples : this.trace?.samples;
     const follow = active ? null : this.trace?.follow;
+    ctx.save();
+    if (active) {
+      // (the ball's on top of it)
+      ctx.beginPath();
+      ctx.rect(0, 0, w, h);
+      ctx.arc(B.x, B.y, B.r, 0, Math.PI * 2, true);
+      ctx.clip('evenodd');
+    }
     if (samples && samples.length > 1) {
       const fade = active ? 1 : clamp(1 - (now - this.trace.at - 6000) / 3000, 0.35, 1);
       let maxI = 0;
@@ -1409,35 +1465,25 @@ export class SwingPad {
       }
     }
 
-    // (from above, the ball's over the club; from behind it, the club's in front of the ball)
-    const infront = V.tip > 20;
+    ctx.restore();
     if (this.trace && !active) this.drawRush(now, g);
-    if (!infront) this.drawHead(now, g);
 
-    // The ball
+    // What the ball has to say glows round it: nothing's ever drawn on the ball itself.
     const flashOn = now - this.flash < 500;
     const br = B.r;
-    const halo = (r0, r1, c, a) => {
-      const l = ctx.createRadialGradient(B.x, B.y, r0, B.x, B.y, r1);
-      l.addColorStop(0, `rgba(${c},${a})`);
-      l.addColorStop(1, `rgba(${c},0)`);
-      ctx.fillStyle = l;
-      ctx.beginPath();
-      ctx.arc(B.x, B.y, r1, 0, Math.PI * 2);
-      ctx.fill();
-    };
-    if (TUNING.zone) halo(br * 0.8, br * 1.7, '255,208,70', 0.75 + 0.15 * Math.sin(now / 320));
-    // (nothing's ever drawn on the ball itself: what it has to say glows round it)
+    this.ballGlow = null;
+    if (TUNING.zone) this.ballGlow = [[255, 208, 70], br * 1.75, 0.8 + 0.15 * Math.sin(now / 320)];
     if (active && !this.isPutter && this.phase !== 'address') {
       // the sweet spot: green, and as big as this swing leaves it. It shrinks, through yellow to red, as you pull back past 85%
       const left = 1 - riskOf(back);
       const warm = clamp((back - TUNING.warnAt) / 0.08, 0, 1);
       const hot = clamp((back - TUNING.redAt + 0.02) / 0.05, 0, 1);
-      halo(br * 0.9, br * (1.3 + 0.55 * left), [60 + 190 * warm, 226 - 20 * warm - 120 * hot, 120 - 60 * warm - 10 * hot], 0.85);
+      this.ballGlow = [[60 + 190 * warm, 226 - 20 * warm - 120 * hot, 120 - 60 * warm - 10 * hot], br * (1.35 + 0.55 * left), 0.9];
     }
-    if (flashOn) halo(br * 0.9, br + 13, '255,110,90', 0.95);
-    this.drawBall(now, g, B);
-    if (infront) this.drawHead(now, g);
+    if (flashOn) this.ballGlow = [[255, 110, 90], br + 14, 0.95];
+    this.frame = this.turfNow(now, g, V, B, map);
+    this.turf.draw(this.frame, (this.turfAt = now));
+    if (this.spin && !this.isPutter && (active || !this.trace || now - this.trace.at > 1000)) this.spinMark(B.x, B.y, br);
     if (this.trace) this.drawBits(now, g);
 
     // The last swing's line on across the ball, at the angle it really took, and a burst of the strike colour.

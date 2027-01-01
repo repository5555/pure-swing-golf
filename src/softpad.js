@@ -10,8 +10,8 @@ const soft = (a, b, v) => {
 };
 const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
 
-export const TINT = { 1: [30, 132, 255], '-1': [255, 62, 168] }; // a draw's, and a fade's
-const PALE = { 1: [176, 220, 255], '-1': [255, 200, 228] };
+export const TINT = { 1: [236, 240, 214], '-1': [236, 240, 214] }; // a draw's, and a fade's: just light, no colour of their own
+const PALE = TINT;
 const HOT = [255, 34, 40];
 const GOLD = [255, 206, 52];
 const PLAIN = [240, 243, 246];
@@ -121,6 +121,30 @@ export function softMap(g, w, h, o) {
   const out = { id: ++made, base: base.c, 1: side[1]?.c, '-1': side[-1]?.c };
   kept.set(key, out);
   return out;
+}
+
+/**
+ * The same, as numbers for the grass to be lit by (see turf.js): how strong the middle lane is at each dot, a draw's, a fade's, and
+ * the red. Gives { w, h, data } (four bytes to a dot).
+ */
+export function lanes(g, w, h, o) {
+  const m = softMap(g, w, h, o);
+  if (m.lanes) return m.lanes;
+  const get = (c) => c?.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  const [b, d, f] = [get(m.base), get(m[1]), get(m[-1])];
+  const n = b.length / 4;
+  const data = new Uint8Array(n * 4);
+  const W = m.base.width;
+  const from = o.red ? g.ballY + o.red : 1e9;
+  for (let i = 0; i < n; i++) {
+    const y = ((Math.floor(i / W) + 0.5) * h) / m.base.height;
+    const red = y > from - 1 && b[i * 4] > 200 && b[i * 4 + 1] < 90;
+    data[i * 4] = red ? 0 : b[i * 4 + 3];
+    data[i * 4 + 1] = d ? d[i * 4 + 3] : 0;
+    data[i * 4 + 2] = f ? f[i * 4 + 3] : 0;
+    data[i * 4 + 3] = red ? b[i * 4 + 3] : 0;
+  }
+  return (m.lanes = { id: m.id, w: W, h: m.base.height, data });
 }
 
 /** Lay one down, at some strength (past 1: brighter still). */

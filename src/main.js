@@ -1409,7 +1409,18 @@ const showGraphics = () => {
 $('optGraphics').innerHTML = Object.entries(SETTINGS)
   .map(([k, v]) => `<option value="${k}">${v}</option>`)
   .join('');
-shotView.onLevel = showGraphics;
+/** How much grass there is on the swing pad: by what the graphics chip can manage. */
+function padGrass() {
+  const few = { high: 1, medium: 1, low: 0.65 }[shotView.level] || 0.5;
+  if (pad.few === few) return;
+  pad.few = few;
+  pad.resize();
+}
+shotView.onLevel = () => {
+  showGraphics();
+  padGrass();
+};
+padGrass();
 shotView.setGraphics(G.graphics);
 const setGraphics = (v) => {
   G.graphics = v;
@@ -1510,7 +1521,7 @@ function setTilt(v) {
   $('optTilt').value = v;
   $('optTiltNote').textContent = v < 5 ? 'From Above' : v < 65 ? `Tilted ${v}°` : `Behind the Ball ${v}°`;
 }
-setTilt(+pref('pureSwing.tilt', '0', (v) => +v >= 0 && +v <= 90));
+setTilt(+pref('pureSwing.tilt', '50', (v) => v != null && +v >= 0 && +v <= 90));
 $('optTilt').addEventListener('input', (e) => {
   setTilt(+e.target.value);
   savePref('pureSwing.tilt', e.target.value);
@@ -2126,6 +2137,13 @@ function setClub(i) {
 
 /** How the ball's lying: on the swing pad, and in the shot's settings. */
 function tellLie() {
+  {
+    // (the grass on the pad leans with the wind out there, as it is from where you're facing)
+    const f = fwd(G.aim);
+    const [vx, vy] = [G.wind?.vx || 0, G.wind?.vy || 0];
+    const k = (0.05 + 0.011 * Math.min(18, Math.hypot(vx, vy))) / Math.max(1, Math.hypot(vx, vy));
+    pad.breeze = [(vx * -f.y + vy * f.x) * k, -(vx * f.x + vy * f.y) * k];
+  }
   pad.lie = { ...hud.setLie(G.lie, G.club, G.slope, shotRead()), key: G.lie, land: G.hole?.land || '' };
   pad.drawnAt = 0;
 }
