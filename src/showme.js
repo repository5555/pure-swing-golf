@@ -1,7 +1,7 @@
 // "Show Me": your last swing on a big swing pad, next to a better one, both moving, at half speed. The better one can be a
 // straight shot, a draw or a fade.
 import { TUNING, idealSwing } from './swing.js';
-import { softMap, lay } from './softpad.js';
+import { softMap, lay, callLine } from './softpad.js';
 import { drawGolfBall } from './ballart.js';
 import { handed } from './hand.js';
 
@@ -25,14 +25,14 @@ function at(samples, t) {
 }
 
 const HOW = {
-  '-1': 'To hit a draw: come down on the left, then swing straight through the ball and out to the right, along the arrow.',
+  '-1': 'To hit a draw: come down on the left, then swing through the ball and out to the right, along the dots.',
   0: '',
-  1: 'To hit a fade: come down on the right, then swing straight through the ball and out to the left, along the arrow.',
+  1: 'To hit a fade: come down on the right, then swing through the ball and out to the left, along the dots.',
 };
 
 /** r: the swing (with the stroke it was made with); said: coach()'s words on it; curve: how it bent (that's the one shown first). */
 export function showMe(r, said, { curve = 0 } = {}) {
-  let shape = r.putter || r.whiff || Math.abs(curve) < 1.5 || Math.abs(r.fingerAngle || 0) < 6 ? 0 : Math.sign(curve);
+  let shape = r.call && !r.putter ? -Math.sign(r.call) : r.putter || r.whiff || Math.abs(curve) < 1.5 || Math.abs(r.fingerAngle || 0) < 6 ? 0 : Math.sign(curve);
   const { samples: raw, geo } = r.stroke;
   const el = $('showMe');
   const t0 = raw[0].t;
@@ -89,9 +89,19 @@ export function showMe(r, said, { curve = 0 } = {}) {
     ctx.scale(k, k);
     ctx.lineCap = ctx.lineJoin = 'round';
     const fan = r.putter ? null : TUNING.fan;
-    const map = softMap(geo, geo.w, geo.h, { fan, reach: Math.min(geo.ballY - 6, geo.br * 3.5), end: geo.lmax * 1.12, warn: 0, red: 0, strain: 0, zone: false });
+    const map = softMap(geo, geo.w, geo.h, { fan, call: -shape * 0.5, room: (geo.half ?? geo.ballX) * 0.28, reach: Math.min(geo.ballY - 6, geo.br * 3.5), end: geo.lmax * 1.12, warn: 0, red: 0, strain: 0, zone: false });
     lay(ctx, map.base, geo.w, geo.h, 1);
-    if (fan) for (const sd of [1, -1]) lay(ctx, map[sd], geo.w, geo.h, sd === -shape ? 1 : 0.3);
+    if (fan) {
+      // (the same dots to follow as on the pad)
+      const path = callLine(geo, -shape * 0.5);
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      for (let y = geo.ballY + geo.lmax * 0.95; y > geo.ballY - geo.br * 2.8; y -= 9) {
+        if (Math.abs(y - geo.ballY) < geo.br * 1.25) continue;
+        ctx.beginPath();
+        ctx.arc(path.x(y), y, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     drawGolfBall(ctx, geo.ballX, geo.ballY, geo.br);
     // round and round, with a rest at the end of each
     const t = Math.min(total, (((now - start) / 1000) * SLOW) % (total + 0.7));

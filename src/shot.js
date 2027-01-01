@@ -86,7 +86,8 @@ export function expectedCarry(club, lie) {
 }
 
 export const powerToCarry = (club, p) => club.carry * reachOf(club) * Math.pow(Math.max(0, p), 1.08);
-export const powerToPutt = (p) => PUTT_MAX * Math.pow(Math.max(0, p), 1.4);
+/** most: how far a full stroke rolls it (the pad shows less of it for a short putt: see puttFull in main). */
+export const powerToPutt = (p, most = PUTT_MAX) => most * Math.pow(Math.max(0, p), 1.4);
 
 // Spin drops on part swings, and faster than the ball speed: a full wedge spins at 9–10,000 rpm, a 50
 // yard pitch at about 7,000, a 25 yard one at about 3,500 and a little chip at 2,000 (spin grows with how
@@ -275,6 +276,28 @@ export function fullLaunch({ club, lie, swing, spin = 0, loft = 0, slope = null,
   return { speed, launchDeg: launch, spinRpm, axisDeg, h0: lie === 'tee' ? 0.03 : 0, flyer };
 }
 
+/**
+ * A shot as it should fly, full out and well struck, on the level in still air: a called shape (+ a draw … 1, − a fade), with this
+ * spin, loft and stance. Gives { x, y, z: along its flight, in yards, hit straight up the page; carry; lead: how far to one side
+ * (radians) it has to start for the bend to bring it back to where it's aimed }.
+ */
+let flew = {};
+export function shapeFlight({ club, shape = 0, spin = 0, loft = 0, stance = 0 }) {
+  const key = [club.id, shape.toFixed(2), spin.toFixed(2), loft, stance].join();
+  if (flew.key === key) return flew;
+  const fly = (path, curve, start) => {
+    const L = fullLaunch({ club, lie: 'fairway', swing: { power: 1, paceMult: 1, contactMult: 1, contactLabel: 'Pure', curveDeg: curve }, spin, loft, curveDeg: curve, rand: () => 1 });
+    return simulateShot({ x: 0, y: 0, heading: rad(start), speed: L.speed, launchDeg: L.launchDeg, spinRpm: L.spinRpm, axisDeg: L.axisDeg, surface: () => 'fairway', pin: { x: 9999, y: 9999 } });
+  };
+  const path = shape ? Math.sign(shape) * (0.8 + 3.8 * Math.abs(shape)) : 0;
+  const plain = fly(path, -path, 0.2 * path);
+  const lead = shape ? -Math.atan2(plain.landX, -plain.landY) : 0;
+  const r = stance ? fly(path, -path - stance * 0.4, 0.2 * path + stance * 0.15) : plain;
+  let n = r.t.findIndex((t) => t >= r.landT);
+  if (n < 2) n = r.t.length - 1;
+  return (flew = { key, lead, carry: Math.hypot(r.landX, r.landY), x: r.x.slice(0, n + 1), y: r.y.slice(0, n + 1), z: r.z.slice(0, n + 1) });
+}
+
 /** How the ground slows a putt, yard by yard along its line (m/s²): the fringe holds it more than the green does. */
 const drag = (hole, x, y) => (SURF[surfaceAt(hole, x, y)] || SURF.rough).roll;
 const STEP = 0.25; // yd
@@ -377,7 +400,7 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft
   let sim;
   if (club.putter) {
     // Roll distance from the stroke, then the speed that rolls that far over what's in front of it.
-    const d = powerToPutt(swing.power) * swing.paceMult * (0.9 + 0.1 * swing.contact) * (swing.strikeMult ?? 1);
+    const d = powerToPutt(swing.power, swing.full) * swing.paceMult * (0.9 + 0.1 * swing.contact) * (swing.strikeMult ?? 1);
     sim = simulateShot({ ...common, speed: 0, launchDeg: 0, rollSpeed: puttSpeed(hole, ball, common.heading, d) });
   } else {
     const L = fullLaunch({ club, lie, swing, spin, loft, slope, curveDeg });

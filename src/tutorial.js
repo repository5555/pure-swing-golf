@@ -1,6 +1,6 @@
 import { drawGolfBall } from './ballart.js';
 import { strikeColor, METER, TUNING } from './swing.js';
-import { softMap, lay } from './softpad.js';
+import { softMap, lay, callLine } from './softpad.js';
 import { groundArt, headArt } from './closeup.js';
 import { CLUBS } from './shot.js';
 import { handed, putText } from './hand.js';
@@ -14,71 +14,68 @@ const TOUR = [
   {
     target: ['pad'],
     title: 'Swing Pad',
-    text: 'Take hold of the <b>ring</b>, pull down <b>slowly</b>, then swing <b>up through the ball</b>. Stop at the <b>yellow line</b>: past it, in the red, you’ll likely mishit it.',
+    text: 'Take hold of the <b>face of the club</b>, just behind the ball. Pull down <b>slowly</b>, then swing <b>up through the ball</b>. Stop at the <b>yellow line</b>: past it, in the red, you’ll likely mishit it.',
   },
   {
-    target: ['club'],
+    target: ['padFoot'],
     title: 'Club',
-    text: 'Tap <b>‹ ›</b> to change clubs. The yards shown are how far a full, pure swing carries.',
+    text: '<b>Tap the club</b>, or its name here, and pick another. Under the list you can drag the <b>club face</b> or the <b>feet</b> to change the loft or your stance. Putting, <b>− and +</b> here make the pad’s scale shorter or longer.',
   },
   {
     target: ['pad'],
-    title: 'Spin',
-    text: '<b>Tap the ball</b> and it comes up close. Drag <b>down for backspin</b> or <b>up for topspin</b>. You’ll see what each one does at the end.',
+    title: 'Call Your Shot',
+    text: '<b>Tap the ball</b> and it comes up close. Slide <b>left for a draw</b> or <b>right for a fade</b>, <b>down for backspin</b> or <b>up for topspin</b>. Then the grass shows you how to swing for it.',
   },
   {
-    target: ['shotBtn'],
-    title: 'Shots, Loft and Stance',
-    text: 'Tap the <b>little sliders</b> to pick a kind of shot, or make your own. Drag the <b>club face</b> up to add loft (high, soft shots, even a flop with a wedge) or down to take it off (low stingers that run). Drag the <b>feet</b> left to open your stance for a fade, right to close it for a draw. Double-tap either to reset.',
+    target: null,
+    title: 'Your Target',
+    text: 'The little <b>gold ring</b> out on the course is where you’re aiming. Tap it to see the hole and your shot from <b>high above</b>. Then <b>drag the ring</b> to where you want the ball to land.',
   },
   {
-    target: ['holeCard'],
-    alt: ['clubHead'],
-    title: 'Hole Card',
-    text: 'Which hole you’re on, its par, your shot number and the distance left to the pin.',
+    target: ['wind', 'tpPin', 'tpUp', 'tpLine'],
+    title: 'Wind and Pin',
+    text: 'Which way the <b>wind</b> blows and how hard, how far it is to the <b>pin</b>, and how far <b>up or down</b> that is. The little flag beside the pad shows how hard a swing gets you there.',
   },
   {
-    target: ['wind'],
-    title: 'Wind',
-    text: 'The arrow shows which way the wind blows, and the number how hard. It moves high, long shots the most.',
-  },
-  {
-    target: ['menuBtn', 'mapBtn'],
-    title: 'Menu and Map',
-    text: '<b>Menu</b> has practice swings, mulligans, pulling the pin, <b>tilting the swing view</b>, the gallery, sound and more. The <b>map</b> button flips between the 3D view and the whole hole.',
+    target: ['menuBtn'],
+    title: 'Menu',
+    text: '<b>Menu</b> has practice swings, mulligans, replays, the hole preview, pulling the pin, <b>tilting the swing view</b>, how muted the <b>colors</b> are, the gallery, sound and more.',
   },
   {
     target: null,
     title: 'Aim and Results',
-    text: '<b>Drag on the course</b> to aim before you swing. After each shot a card shows how it went: tap <b>✕</b> or <b>Next</b> to move on.',
+    text: 'You can also <b>drag on the course</b> to turn a little before you swing. While the ball’s in the air, <b>tap the screen</b> to speed it up, and again to skip to the end.',
   },
 ];
 
 const SWINGS = [
   {
     title: 'Flush It',
+    call: 0,
     tag: 'Pure',
     tagClass: 'good',
-    text: 'Pull down <b>slowly</b>, then swing back up in <b>one straight line through the ball</b>. Don’t stop at it: go on out the other side. Smooth rhythm: about three times longer going back than coming down.',
+    text: 'Pull down <b>slowly</b>, then <b>follow the dots</b> back up: through the <b>gate</b>, through the <b>ball</b>, and out by the <b>mark</b>. Don’t stop at the ball. Take about three times longer going back than coming down.',
     top: 0, // finger x offset at the top of the backswing (px, mini pad)
     strike: 0, // where the downswing crosses the ball (− toe, + heel)
     flight: { start: 0, curve: 0, len: 1 },
   },
   {
     title: 'Draw',
+    call: 0.5,
     tag: 'Curves left',
     tagClass: 'ok',
-    text: 'Come down on the <b>left</b>, then swing <b>straight through the ball</b> and out to the <b>right</b>, along the <b>Draw</b> arrow. The further out you go, the more it bends, and the harder it is to hit clean.',
-    top: -33,
+    text: 'Tap the ball and call a <b>draw</b>. Then <b>follow the dots</b>: down through the <b>gate</b> on the left, through the ball, and out by the <b>mark</b> on the right. Each one turns <b>green</b> when you get it.',
+    top: 0,
     strike: 0,
     flight: { start: 34, curve: -44, len: 1 },
   },
   {
     title: 'Fade',
+    call: -0.5,
     tag: 'Curves right',
     tagClass: 'ok',
-    text: 'Come down on the <b>right</b>, then swing <b>straight through the ball</b> and out to the <b>left</b>, along the <b>Fade</b> arrow. A little is easy. A lot is risky.',
-    top: 33,
+    text: 'Tap the ball and call a <b>fade</b>. It’s the other way round: down through the <b>gate</b> on the right, through the ball, and out by the <b>mark</b> on the left. The bigger the one you call, the further out you swing.',
+    top: 0,
     strike: 0,
     flight: { start: -34, curve: 44, len: 1 },
   },
@@ -146,7 +143,13 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const $ = (id) => document.getElementById(id);
 
 export class Tutorial {
-  constructor(onClose) {
+  /** tryIt(side): have a go at one on the range (+ a draw). */
+  constructor(onClose, tryIt) {
+    $('tutTry').addEventListener('click', () => {
+      const { call } = STEPS[this.i];
+      this.close();
+      tryIt(Math.sign(call));
+    });
     this.el = $('tutorial');
     this.canvas = $('tutCanvas');
     this.ctx = this.canvas.getContext('2d');
@@ -222,6 +225,7 @@ export class Tutorial {
     root.querySelector('.tut-next').textContent = this.i === STEPS.length - 1 ? 'Let’s play' : 'Next';
     root.querySelector('.tut-bar i').style.width = `${((this.i + 1) / STEPS.length) * 100}%`;
     if (!tour) {
+      $('tutTry').classList.toggle('hidden', !st.call);
       const tag = $('tutTag');
       tag.textContent = handed(st.tag);
       tag.className = `pill ${st.tagClass}`;
@@ -261,9 +265,15 @@ export class Tutorial {
     this.spot.classList.toggle('none', !st.target);
 
     const b = this.bubble;
+    const gap = 14;
+    b.style.width = '';
+    // (the pad's as tall as a phone: the note's made narrow enough to stand beside it, not over the ball)
+    const onLeft = (r.left + r.right) / 2 < vw / 2;
+    const beside = (onLeft ? vw - r.right : r.left) - gap - 10;
+    const tall = !!st.target && r.bottom - r.top > vh * 0.5;
+    if (tall && beside >= 170 && beside < b.offsetWidth) b.style.width = `${Math.floor(beside)}px`;
     const bw = b.offsetWidth;
     const bh = b.offsetHeight;
-    const gap = 14;
     let x;
     let y;
     if (!st.target) {
@@ -272,7 +282,7 @@ export class Tutorial {
     } else {
       const above = r.top - gap - bh;
       const below = r.bottom + gap;
-      const side = r.left - gap - bw;
+      const side = onLeft && tall ? r.right + gap : r.left - gap - bw;
       if (below + bh <= vh - 10) y = below;
       else if (above >= 10) y = above;
       else y = null;
@@ -343,17 +353,17 @@ export class Tutorial {
     // (the same ground and lanes as the real one)
     const g = { ballX: bx, ballY: by, lmax: L, arcX, br, half: Math.min(bx, w - bx) };
     ctx.drawImage(groundArt('tee', '', { w, h, br: 14, x: bx, y: by }, 1.5), 0, 0, w, h);
-    const map = softMap(g, w, h, { fan: TUNING.fan || [26, 72], reach: Math.min(by - 6, br * 3.5), end: L * 1.12, warn: L * 0.8, red: L, strain: 0, zone: false });
+    const path = callLine(g, ex.call || 0);
+    const map = softMap(g, w, h, { call: ex.call || 0, fan: [20, 46], room: g.half * 0.3, reach: Math.min(by - 6, br * 3.5), end: L * 1.12, warn: L * 0.8, red: L, strain: 0, zone: false });
     lay(ctx, map.base, w, h, 1);
-    for (const sd of [1, -1]) lay(ctx, map[sd], w, h, Math.abs(ex.top) < 20 ? 0.7 : sd === -Math.sign(ex.top) ? 1.1 : 0.3);
 
     // Finger path: back along the arc (slow), then down (fast). A draw comes down from inside the
     // arc and goes out past the ball; a fade comes from outside and cuts across to the inside.
     const topY = by + L;
-    const lean = (y) => ex.top * Math.tanh((y - by) / 34) + ex.strike;
+    const lean = (y) => path.x(y) - arcX(Math.max(by, y)) + ex.top * Math.tanh((y - by) / 34) + ex.strike;
     const backAt = (k) => {
       const y = by + L * ease(k);
-      return { x: arcX(y) + ex.top * ease(k) * 0.8, y };
+      return { x: path.x(y) + ex.top * ease(k) * 0.8, y };
     };
     const top = backAt(1);
     const yThr = by - 0.24 * L;
@@ -365,6 +375,37 @@ export class Tutorial {
       return { x: top.x + (x - top.x) * blend, y };
     };
     const hit = { x: bx + ex.strike, y: by };
+    if (ex.call != null) {
+      // the way to swing for it, as it is on the real one: dots, a gate on the way down and a mark past the ball
+      const green = 'rgb(70,240,130)';
+      const k = t < T.pause ? 0 : clamp((t - T.pause) / (T.through - T.pause), 0, 1);
+      const gy = by + L * 0.54;
+      const line = (y) => arcX(y) + lean(y);
+      const out = Math.atan2(line(by - br * 3) - bx, br * 3);
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.7)';
+      ctx.shadowBlur = 3;
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      for (let y = topY; y > by - br * 2.6; y -= 8) {
+        if (Math.abs(y - by) < br * 1.3) continue;
+        ctx.beginPath();
+        ctx.arc(line(y), y, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = k && downAt(k).y < gy ? green : '#fff';
+      ctx.beginPath();
+      for (const q of [-11, 11]) {
+        ctx.moveTo(line(gy) + q, gy - 6);
+        ctx.lineTo(line(gy) + q, gy + 6);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = k >= 1 ? green : '#fff';
+      ctx.beginPath();
+      ctx.arc(bx, by, br * 3, -Math.PI / 2 + out - 0.3, -Math.PI / 2 + out + 0.3);
+      ctx.stroke();
+      ctx.restore();
+    }
     const sc = strikeColor(ex.strikeOff ?? 0).join(',');
     let finger = { x: bx, y: by };
     let alpha = 1;

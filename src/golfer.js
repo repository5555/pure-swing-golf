@@ -347,6 +347,11 @@ function turnForearm(arm) {
   }
 }
 
+/** His shoes are shorter than the feet that were filmed: up on his toes, his ankle's not so high. */
+function lower(s, at, q) {
+  if (s) at.y += Math.min(0, _v[0].copy(s.short).applyQuaternion(q).y - s.level) * YD;
+}
+
 /** Bend a leg so the ankle goes to tPos (world), knee staying on its own side, the foot turned to tQuat. */
 function plant(leg, tPos, tQuat) {
   const pa = leg.up.getWorldPosition(_v[0]);
@@ -587,6 +592,7 @@ const atFrac = (tab, f) => {
 export class Golfer {
   constructor() {
     this.root = new THREE.Group();
+    this.turned = this.stance = 0; // (how his feet are set: see setStance)
     this.ballUp = 0; // how far the ball sits above (or below) the feet on a sloping lie (m)
     this.clock = 0;
     this.wind = new THREE.Vector3(); // world space, m/s: stirs his clothes
@@ -629,6 +635,24 @@ export class Golfer {
   /** Stance in degrees: + closed (lead foot nearer the line), − open (lead foot pulled back). */
   setStance(deg) {
     if (this.legs) this.legs.rotation.y = (-deg * Math.PI) / 180;
+    this.stance = deg;
+  }
+  /** …his feet go round about the middle of them (shown half as much again, so it can be seen), and his hips and shoulders follow some of the way. */
+  turnFeet() {
+    const [a, b] = this.m.legs;
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - (this.stanceT || now)) / 1000);
+    this.stanceT = now;
+    const to = (-1.6 * (this.stance || 0) * Math.PI) / 180;
+    this.turned += (to - this.turned) * (1 - Math.exp(-dt * 9));
+    if (Math.abs(to - this.turned) < 0.0005) this.turned = to;
+    const [c, s] = [Math.cos(this.turned), Math.sin(this.turned)];
+    const [x, z] = [(a.toe0.x + b.toe0.x) / 2, (a.toe0.z + b.toe0.z) / 2];
+    for (const l of [a, b]) {
+      const [u, v] = [l.toe0.x - x, l.toe0.z - z];
+      l.spot.set(x + u * c + v * s, l.toe0.y, z - u * s + v * c);
+    }
+    return this.turned;
   }
 
   setClub(club) {
@@ -1331,7 +1355,8 @@ export class Golfer {
     this.m.hips = bone('Hips');
     this.m.spine = ['Spine', 'Spine1', 'Spine2'].map(bone);
     this.m.neck = ['Neck', 'Head'].map(bone);
-    this.m.legs = ['Left', 'Right'].map((S) => ({ up: bone(S + 'UpLeg'), knee: bone(S + 'Leg'), foot: bone(S + 'Foot'), toe: bone(S + 'ToeBase'), at: new THREE.Vector3(), q: new THREE.Quaternion(), toe0: null }));
+    this.m.legs = ['Left', 'Right'].map((S) => ({ up: bone(S + 'UpLeg'), knee: bone(S + 'Leg'), foot: bone(S + 'Foot'), toe: bone(S + 'ToeBase'), at: new THREE.Vector3(), q: new THREE.Quaternion(), toe0: null, spot: new THREE.Vector3() }));
+    this.m.turnC = {};
     for (const a of Object.values(this.m.arms)) a.fold = foldOf(a, this.m.legs, scene);
     for (const b of [this.m.hips, ...this.m.legs.flatMap((l) => [l.up, l.knee, l.foot, l.toe])]) this.m.touched.push({ bone: b, base: null });
     this.m.cache = {}; // per club: what doesn't change with the ground (see tourSwing)
@@ -1466,6 +1491,11 @@ export class Golfer {
   steerBody(c) {
     const m = this.m;
     const g = m.ground;
+    const turned = m.legs[0].toe0 ? this.turnFeet() : 0;
+    if (turned) {
+      const k = m.legs[0].hold ?? 1;
+      c = Object.assign(m.turnC, c, { pelvis: (c.pelvis || 0) + turned * 0.45 * k, chest: (c.chest || 0) + turned * 0.3 * k });
+    }
     const moved = c.pelvis || c.chest || c.hip || c.head || c.out || c.look || c.breath || c.tall || g;
     if (!moved && !m.legs[0].toe0) return;
     m.hips.updateWorldMatrix(true, false);
@@ -1473,10 +1503,16 @@ export class Golfer {
       l.up.updateMatrixWorld(true);
       l.foot.getWorldPosition(l.at);
       l.foot.getWorldQuaternion(l.q);
+      lower(m.physique?.sides[m.legs.indexOf(l)], l.at, l.q);
       if (l.toe0) {
         // planted: the capture's feet creep about a little, so take that out (they may still lift and pivot)
         const toe = m.body.worldToLocal(l.toe.getWorldPosition(_v[0]));
-        const off = _v[1].set(l.toe0.x - toe.x, 0, l.toe0.z - toe.z).multiplyScalar(l.hold ?? 1);
+        const off = _v[1].set(l.spot.x - toe.x, 0, l.spot.z - toe.z).multiplyScalar(l.hold ?? 1);
+        if (turned) {
+          // (round he goes on his heel: the foot points that much further open or closed)
+          const k = turned * 0.7 * (l.hold ?? 1);
+          l.q.premultiply(_q[0].setFromAxisAngle(_v[2].set(0, 1, 0).transformDirection(m.body.matrixWorld), k));
+        }
         l.at.add(off.applyMatrix3(m.bodyM3.setFromMatrix4(m.body.matrixWorld)));
       }
     }
@@ -1486,7 +1522,7 @@ export class Golfer {
       const rq = this.root.getWorldQuaternion(_q[2]);
       m.legs.forEach((l, i) => {
         // (tilted about the ball of the foot, set down at the height of the ground there)
-        const foot = _v[0].copy(l.toe0).setY(0);
+        const foot = _v[0].copy(l.spot).setY(0);
         m.body.worldToLocal(l.at).sub(foot).applyQuaternion(g[i].q).add(foot);
         l.at.y += g[i].y;
         if (step) l.at.z += this.life.away; // (back from the ball with the rest of him)
@@ -1880,7 +1916,7 @@ export class Golfer {
     m.hipsY = inHips(0, 1, 0);
     m.hipsZ = inHips(0, 0, 1);
     m.spineLen = this.bodyPos(m.neck[1]).distanceTo(this.bodyPos(m.spine[0]));
-    for (const l of m.legs) l.toe0 = this.bodyPos(l.toe);
+    for (const l of m.legs) l.spot.copy((l.toe0 = this.bodyPos(l.toe)));
     this.handsPos = o.clone();
     this.ballPos = o.clone().addScaledVector(u, shaft);
     this.ballZ = this.ballPos.z;
@@ -2347,9 +2383,9 @@ export class Golfer {
         R.to.z -= tip.z;
         R.to.x += A.hand?.[0] || 0;
         R.to.z += A.hand?.[1] || 0;
-      } else if (A.live) R.to = lay(linear(A.time, A.ease[1]), 'LeftFoot', legs[0].toe0.clone().setZ(legs[0].toe0.z - 0.13));
+      } else if (A.live) R.to = lay(linear(A.time, A.ease[1]), 'LeftFoot', legs[0].spot.clone().setZ(legs[0].spot.z - 0.13));
       else R.to = lay(A.settle || linear(A.time, 0), 'Hips', first.hips);
-      R.from = A.over ? lay(linear(A.time, A.ease[0]), 'LeftFoot', legs[0].toe0.clone().setZ(legs[0].toe0.z - 0.13)) : R.to;
+      R.from = A.over ? lay(linear(A.time, A.ease[0]), 'LeftFoot', legs[0].spot.clone().setZ(legs[0].spot.z - 0.13)) : R.to;
     }
     if (R.t === t) return R;
     R.t = t;
@@ -2396,6 +2432,7 @@ export class Golfer {
       m.body.localToWorld(l.at);
       if (this.surface) l.at.y += this.surface(l.at.x, l.at.z) - y0;
       l.foot.getWorldQuaternion(l.q);
+      lower(m.physique?.sides[i], l.at, l.q);
       plant(l, l.at, l.q);
     });
     const d = this.bodyPos(m.legs[0].up).sub(this.bodyPos(m.legs[1].up));

@@ -395,8 +395,8 @@ export const FLORA = {
   links: {
     edge: 0x8a7e45,
     types: [
-      { as: 'fescue', kind: 'grass', sinks: 120, pale: 1.08, make: grass(['#a39c5c', '#8f9650', '#b3a566', '#7f8a48'], ['#cdb981', '#bda56c'], 43) },
-      { as: 'fescue2', kind: 'grass', sinks: 120, pale: 1.08, make: grass(['#8a9450', '#7b8845', '#a59d5c', '#98964f'], ['#c4ad74', '#b39a64'], 47) },
+      { as: 'fescue', kind: 'grass', sinks: 120, pale: 0.74, make: grass(['#a39c5c', '#8f9650', '#b3a566', '#7f8a48'], ['#cdb981', '#bda56c'], 43) },
+      { as: 'fescue2', kind: 'grass', sinks: 120, pale: 0.74, make: grass(['#8a9450', '#7b8845', '#a59d5c', '#98964f'], ['#c4ad74', '#b39a64'], 47) },
       // gorse: dark, dense and prickly, half covered in yellow flower
       { as: 'gorse', kind: 'bush', make: () => ({ ...stand(cards(7, 1.6, 0.14, 53, ['#ffffff', '#dfe6cf', '#f3f3df'])), mat: card(mound(['#3c5a2c', '#46642f', '#314c26', '#e3bb2a', '#3a562b', '#50703a'], 59)), sways: DULL }) },
     ],

@@ -26,8 +26,10 @@ function vnoise(x, y, seed) {
   const fy = y - j;
   const sx = fx * fx * (3 - 2 * fx);
   const sy = fy * fy * (3 - 2 * fy);
-  const a = hash(i, j, seed) + (hash(i + 1, j, seed) - hash(i, j, seed)) * sx;
-  const b = hash(i, j + 1, seed) + (hash(i + 1, j + 1, seed) - hash(i, j + 1, seed)) * sx;
+  const p = hash(i, j, seed);
+  const q = hash(i, j + 1, seed);
+  const a = p + (hash(i + 1, j, seed) - p) * sx;
+  const b = q + (hash(i + 1, j + 1, seed) - q) * sx;
   return a + (b - a) * sy;
 }
 /** Layered noise, 0–1. */
@@ -255,10 +257,17 @@ export function buildTerrain(hole) {
     });
   }, 4);
   // the tee's hill: a broad mound under the tee box, as high as the hole asks for
-  const teeHill = mask((c) => c.fill(hole.teePath), 16);
+  // (a tall one has a level shoulder behind it and to the sides, with room for people to stand and watch; in front it falls away, so you see over it)
+  const lift = hole.teeHeight || 0;
+  const broadTop = lift >= 3;
+  const teeHill = mask((c) => {
+    c.beginPath();
+    if (broadTop) c.ellipse(hole.tee.x, hole.tee.y + 10, 25, 15, 0, 0, Math.PI * 2);
+    else c.fill(hole.teePath);
+    if (broadTop) c.fill();
+  }, broadTop ? 13 : 16);
   let hillMax = 0;
   for (let i = 0; i < teeHill.length; i++) hillMax = Math.max(hillMax, teeHill[i]);
-  const lift = hole.teeHeight || 0;
   const teeM = mask((c) => {
     c.lineWidth = 6;
     c.fill(hole.teePath);
@@ -387,7 +396,7 @@ export function buildTerrain(hole) {
       const rollAmt = (0.22 + 0.78 * rough) * (1 - 0.6 * flat);
       const pz = pondAt(x, y);
       let z = (roll * rollAmt + mounds * (1 - flat)) * near + hills + (pz.pd ? broad + (pz.bank - broad) * pz.w : broad);
-      if (lift && hillMax > 0) z += lift * smooth(0, 1, teeHill[k] / hillMax);
+      if (lift && hillMax > 0) z += lift * smooth(0, broadTop ? 0.72 : 1, teeHill[k] / hillMax);
       // greens: tilt down the slope (downhill is along the slope vector)
       // greens and tees: first a broad bank up (or down) to their level, so a raised one has a
       // grassy slope round it rather than a sheer edge; then the surface itself, exactly

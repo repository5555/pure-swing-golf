@@ -179,6 +179,39 @@ function deepRough(hole) {
   return far;
 }
 
+/**
+ * Little things all over the ground: TILE yards square of them, painted once and laid side by side (painted one by one over a whole
+ * hole they took most of a second). each(rnd): one of them, as [x, y, r, [colour, sideways, down, how flat], …], in yards.
+ */
+const TILE = 60;
+function strew(g, S, key, n, turn, each, [ox, oy, wYd, hYd]) {
+  const px = Math.max(64, Math.round(TILE * S));
+  const c = document.createElement('canvas');
+  c.width = c.height = px;
+  const q = c.getContext('2d');
+  q.scale(px / TILE, px / TILE);
+  const rnd = mulberry32(key);
+  for (let i = 0; i < n; i++) {
+    const x = rnd() * TILE;
+    const y = rnd() * TILE;
+    const [r, ...parts] = each(rnd);
+    for (const [fill, dx, dy, flat] of parts) {
+      q.fillStyle = fill;
+      q.beginPath();
+      // (over the edge, and it comes in again on the other side)
+      for (const ax of x < 1 ? [0, TILE] : x > TILE - 1 ? [0, -TILE] : [0]) for (const ay of y < 1 ? [0, TILE] : y > TILE - 1 ? [0, -TILE] : [0]) {
+        q.moveTo(x + ax + r * dx + r, y + ay + r * dy);
+        q.ellipse(x + ax + r * dx, y + ay + r * dy, r, r * flat, turn ?? i * 1.7, 0, 6.3);
+      }
+      q.fill();
+    }
+  }
+  const p = g.createPattern(c, 'repeat');
+  p.setTransform(new DOMMatrix().scale(TILE / px));
+  g.fillStyle = p;
+  g.fillRect(ox, oy, wYd, hYd);
+}
+
 /** The desert floor: sand and grit in drifts of different reds and tans, small stones, and the watered grass in its midst. */
 function paintDesert(g, hole, S, [ox, oy, wYd, hYd], tones, noise) {
   const rnd = mulberry32(hole.seed * 23 + 5);
@@ -203,21 +236,11 @@ function paintDesert(g, hole, S, [ox, oy, wYd, hYd], tones, noise) {
     g.fillRect(x - r, y - r, r * 2, r * 2);
   }
   // stones (each with the dark side it throws), and dry stalks
-  for (let i = 0; i < (W * H) / 9; i++) {
-    const x = -M + rnd() * W;
-    const y = -M + rnd() * H;
-    const r = 0.03 + rnd() * rnd() * rnd() * 0.2;
-    const t = rnd();
-    if (x < ox - 1 || y < oy - 1 || x > ox + wYd + 1 || y > oy + hYd + 1) continue;
-    g.fillStyle = 'rgba(74,48,30,0.5)';
-    g.beginPath();
-    g.ellipse(x + r * 0.35, y + r * 0.3, r, r * 0.8, t * 3, 0, 6.3);
-    g.fill();
-    g.fillStyle = t < 0.4 ? '#8d6a4e' : t < 0.75 ? '#b3947a' : t < 0.9 ? '#7c8055' : '#d8c3a4';
-    g.beginPath();
-    g.ellipse(x, y, r, r * 0.8, t * 3, 0, 6.3);
-    g.fill();
-  }
+  strew(g, S, 41, (TILE * TILE) / 9, null, (q) => {
+    const r = 0.03 + q() * q() * q() * 0.2;
+    const t = q();
+    return [r, ['rgba(74,48,30,0.5)', 0.35, 0.3, 0.8], [t < 0.4 ? '#8d6a4e' : t < 0.75 ? '#b3947a' : t < 0.9 ? '#7c8055' : '#d8c3a4', 0, 0, 0.8]];
+  }, [ox, oy, wYd, hYd]);
   noiseFill(g, noise, S);
   // the watered grass
   g.lineJoin = 'round';
@@ -271,21 +294,11 @@ function paintLinks(g, hole, S, [ox, oy, wYd, hYd]) {
   }
   // tussocks: each a pale crown with its own shade beside it
   g.lineCap = 'round';
-  for (let i = 0; i < (W * H) / 2.6; i++) {
-    const x = -M + rnd() * W;
-    const y = -M + rnd() * H;
-    const r = 0.12 + rnd() * 0.34;
-    const t = rnd();
-    if (!seen(x, y, 1) || hole.coastDist(x, y) < 24) continue;
-    g.fillStyle = 'rgba(52,58,24,0.26)';
-    g.beginPath();
-    g.ellipse(x + r * 0.5, y + r * 0.4, r, r * 0.7, 0.6, 0, 6.3);
-    g.fill();
-    g.fillStyle = t < 0.4 ? 'rgba(206,188,122,0.42)' : t < 0.8 ? 'rgba(150,158,84,0.42)' : 'rgba(110,126,60,0.42)';
-    g.beginPath();
-    g.ellipse(x, y, r, r * 0.7, 0.6, 0, 6.3);
-    g.fill();
-  }
+  strew(g, S, 43, (TILE * TILE) / 2.6, 0.6, (q) => {
+    const r = 0.12 + q() * 0.34;
+    const t = q();
+    return [r, ['rgba(52,58,24,0.26)', 0.5, 0.4, 0.7], [t < 0.4 ? 'rgba(206,188,122,0.42)' : t < 0.8 ? 'rgba(150,158,84,0.42)' : 'rgba(110,126,60,0.42)', 0, 0, 0.7]];
+  }, [ox, oy, wYd, hYd]);
 }
 
 /** Paint the ground for a region of the hole at S device pixels per yard. */

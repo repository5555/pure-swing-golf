@@ -21,7 +21,7 @@ import { CLUBS, shotLanding } from './shot.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SKIES } from './skies.js';
 import { LANDS, boulders } from './lands.js';
-import { openGround } from './course.js';
+import { openGround, surfaceAt as courseAt } from './course.js';
 import { Gallery } from './crowd.js';
 import { loadTreeKit, plantForest, mapTrees, setTreeSun } from './trees.js';
 import { GrassField } from './grass.js';
@@ -362,6 +362,40 @@ const GLSL_NOISE = `
     return s;
   }`;
 
+/**
+ * The course ground's colours round its edge, as they look in the 3D view (its grass graded as the ground's own shader does it).
+ * Returns f(x, y, color): the colour nearest to (x, y), set on color.
+ */
+function rimColors(img, ground, grass) {
+  const cv = document.createElement('canvas');
+  const w = (cv.width = Math.max(8, Math.round(ground.w / 12)));
+  const h = (cv.height = Math.max(8, Math.round(ground.h / 12)));
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data;
+  const at = new Float32Array(w * h * 3);
+  const c = new THREE.Color();
+  const k = PHOTO.uGrade.value;
+  const sat = PHOTO.uSat.value.y;
+  for (let i = 0; i < w * h; i++) {
+    c.setRGB(px[i * 4] / 255, px[i * 4 + 1] / 255, px[i * 4 + 2] / 255, THREE.SRGBColorSpace);
+    if (grass) {
+      const up = 1 - PHOTO.uRoughDk.value;
+      c.setRGB(c.r ** k.w * k.x * up, c.g ** k.w * k.y * up, c.b ** k.w * k.z * up);
+      const l = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+      c.setRGB(l + (c.r - l) * sat, l + (c.g - l) * sat, l + (c.b - l) * sat);
+    }
+    at.set([c.r, c.g, c.b], i * 3);
+  }
+  const clamp = THREE.MathUtils.clamp;
+  return (x, y, out) => {
+    const i = clamp(Math.floor(((x - ground.x) / ground.w) * w), 1, w - 2);
+    const j = clamp(Math.floor(((y - ground.y) / ground.h) * h), 1, h - 2);
+    return out.fromArray(at, (j * w + i) * 3);
+  };
+}
+
 /** A sky dome: deep blue overhead to a pale hazy horizon, a soft sun and drifting cumulus. */
 function skyDome() {
   const mat = new THREE.ShaderMaterial({
@@ -490,6 +524,7 @@ const PHOTO = {
   uPh2: { value: new THREE.Vector4(1.1, 0.9, 3.5, 2.6) },
   // broad patches: lighter and darker (strength), (unused), yellower and bluer (strength); bumps (strength)
   uPh3: { value: new THREE.Vector4(0.3, 0, 0.12, 2.0) },
+  uPhDry: { value: 0 }, // 1: the links' rough, dry and pale (the photo's dark gaps, on that, were black specks)
   uPhDark: { value: 0.45 }, // how much the lawn photo's dark gaps show, against its bright tips
 };
 let photoAsked = false;
@@ -987,7 +1022,7 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
       // (moving vertices, not discarding pixels, keeps the GPU's early depth test working)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;\nif (vWPos.x > uCut.x && vWPos.x < uCut.z && vWPos.z > uCut.y && vWPos.z < uCut.w) transformed.y -= 0.6;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform sampler2D uDesertPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform vec2 uSat;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nuniform vec3 uContact;\nuniform sampler2D uLawn;\nuniform sampler2D uLawnN;\nuniform sampler2D uRough;\nuniform sampler2D uRoughN;\nuniform vec4 uPh2;\nuniform vec4 uPh3;\nuniform float uPhDark;\nuniform float uRockOn;\nvarying vec3 vWPos;\n' + ROCK_GLSL + '\nvec2 gPl;\nvec2 gPr;\nvec2 gPl1;\nvec2 gPr1;\nfloat gW0;\nfloat gW1;\nfloat gRoughW;\nfloat gBump;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform sampler2D uDesertPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform vec2 uSat;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec2 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nuniform vec3 uContact;\nuniform sampler2D uLawn;\nuniform sampler2D uLawnN;\nuniform sampler2D uRough;\nuniform sampler2D uRoughN;\nuniform vec4 uPh2;\nuniform vec4 uPh3;\nuniform float uPhDark;\nuniform float uPhDry;\nuniform float uRockOn;\nvarying vec3 vWPos;\n' + ROCK_GLSL + '\nvec2 gPl;\nvec2 gPr;\nvec2 gPl1;\nvec2 gPr1;\nfloat gW0;\nfloat gW1;\nfloat gRoughW;\nfloat gBump;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -1053,7 +1088,8 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
             // the photo's dark gaps between blades count for less than its bright tips on the short grass
             // (so no dark specks), a little less in the rough
             vec3 dev = ph - 1.0;
-            dev *= mix(vec3(mix(uPhDark, 0.85, gRoughW)), vec3(1.0), step(0.0, dev));
+            dev = mix(dev, vec3(dot(dev, vec3(0.3, 0.6, 0.1))), uPhDry * gRoughW * 0.7);
+            dev *= mix(vec3(mix(uPhDark, 0.78 - 0.4 * uPhDry, gRoughW)), vec3(1.0 - 0.25 * uPhDry * gRoughW), step(0.0, dev));
             vec3 k = max(1.0 + dev * amp, 0.05);
             // broad patches: lighter and darker, yellower and bluer, as real turf is
             k *= 1.0 + uPh3.x * (b - 0.5) * 2.0;
@@ -1834,6 +1870,32 @@ export class ShotView {
   }
 
   /** The ball's away (true): the swing pad goes, so the picture eases over to the middle of the screen. */
+  /** Up high to see down the hole and aim (see aim.js): { yaw: the way it's looking, d: how far off he's aiming, zoom }, or null. */
+  setPlan(p) {
+    this.plan = p;
+    this.gliding = !!this.offNow;
+    this.applyOffset();
+  }
+  /** The spot on the ground under a point on the screen, or null. */
+  pick(px, py) {
+    const c = this.camera;
+    const a = new THREE.Vector3((px / window.innerWidth) * 2 - 1, 1 - (py / window.innerHeight) * 2, 0.5).unproject(c).sub(c.position).normalize();
+    const p = c.position.clone();
+    if (a.y > -0.01) return null;
+    for (let i = 0; i < 400; i++) {
+      const h = p.y - this.groundAt(p.x, p.z);
+      if (h < 0.05) return { x: p.x, y: p.z };
+      p.addScaledVector(a, Math.max(0.05, h * 0.7));
+      if (Math.hypot(p.x - c.position.x, p.z - c.position.z) > 900) return null;
+    }
+    return { x: p.x, y: p.z };
+  }
+  /** The ground, or the water over it. */
+  groundAt(x, y) {
+    const w = this.terrain.waterLevelAt(x, y);
+    return Math.max(this.hAt(x, y), w ?? -1e9);
+  }
+
   setAway(v) {
     this.away = v;
     this.gliding = v && !!this.offNow; // (back again, it's a cut)
@@ -1879,7 +1941,7 @@ export class ShotView {
     // the other side as far as this goes)
     const m = HAND.left ? -1 : 1;
     const pad = document.getElementById('pad');
-    if (this.onGolfer && this.fixed.live && !this._title) this.camera.clearViewOffset();
+    if ((this.onGolfer && this.fixed.live && !this._title) || this.plan) this.camera.clearViewOffset();
     else if (this.onGolfer && !this._title) {
       // clear of the result card: to the left of it, or above it on an upright phone
       if (h > w) this.camera.setViewOffset(w, h, 0, h * 0.19, w, h);
@@ -1997,6 +2059,7 @@ export class ShotView {
 
   setHole(hole, ground, noise) {
     const land = LANDS[hole.land];
+    PHOTO.uPhDry.value = hole.land === 'links' ? 1 : 0;
     if (hole.land === 'desert') loadDesertFloor();
     ROCK_ON.value = hole.land === 'desert' ? 2 : hole.world && !land ? 1 : 0;
     ROCK_PH.uRockTint.value.set(...(land?.rock || [1, 1, 1]), land?.rock ? 1 : 0);
@@ -2044,7 +2107,7 @@ export class ShotView {
     gm.receiveShadow = true;
     this.groundMesh = gm;
     this.holeGroup.add(tiled(gm, 5));
-    this.buildHills(hole, ground);
+    this.buildHills(hole, ground, img);
     this.buildWater(hole);
     this.buildOcean(hole, ground);
     this.buildRocks(hole);
@@ -2139,7 +2202,7 @@ export class ShotView {
   }
 
   /** The land beyond the hole: rolling, wooded hills fading into the haze. */
-  buildHills(hole, ground) {
+  buildHills(hole, ground, img) {
     const H = this.hAt;
     const { w, h } = hole.bounds;
     const ext = 900;
@@ -2156,6 +2219,10 @@ export class ShotView {
     const a = new THREE.Color(desert ? '#a87a55' : '#284a28');
     const b = new THREE.Color(desert ? '#c49a70' : '#3e6a33');
     const c = new THREE.Color();
+    // (at the edge of the course's own ground the land beyond has that ground's colours, easing into its own over SEAM yards: no line between them)
+    const SEAM = 90;
+    const rim = rimColors(img, ground, !desert);
+    const cut = new THREE.Color();
     const s = hole.seed * 3 + 1;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
@@ -2183,6 +2250,8 @@ export class ShotView {
         else if (hole.land) c.copy(HILL.dune).lerp(HILL.hollow, THREE.MathUtils.smoothstep(fbm(x / 31, z / 31, s + 5, 2), 0.4, 0.62) * 0.75).multiplyScalar(0.85 + 0.3 * fbm(x / 12, z / 12, s + 9, 2));
         else c.lerp(HILL.grass, Math.min(1, wd.coastal * 1.2)).lerp(HILL.conifer, 0.35 * (1 - wd.coastal));
       } else if (desert && fbm(x / 13, z / 13, s + 5, 2) > 0.56) c.lerp(HILL.brush, 0.45); // (brush, too far off to draw)
+      const off = Math.hypot(Math.max(0, ground.x - x, x - ground.x - ground.w), Math.max(0, ground.y - z, z - ground.y - ground.h));
+      if (rim && off < SEAM && !(wd && (wd.sea || wd.h < 0.2 || wd.cliff > 0.35 || wd.beach > 0.25))) c.lerp(rim(x, z, cut), 1 - THREE.MathUtils.smoothstep(off, 0, SEAM));
       col[i * 3] = c.r;
       col[i * 3 + 1] = c.g;
       col[i * 3 + 2] = c.b;
@@ -2737,6 +2806,8 @@ export class ShotView {
     const fog = LANDS[hole.land]?.fog;
     this.scene.fog.near = fog ? fog[0] * (t.fog[0] / 150) : t.fog[0];
     this.scene.fog.far = fog ? fog[1] * (t.fog[1] / 950) : t.fog[1];
+    this.hazeAt = [this.scene.fog.near, this.scene.fog.far];
+    this.clearer = -1;
     this.seaColors = t.sea;
     if (this.ocean) {
       const u = this.ocean.material.uniforms;
@@ -4155,6 +4226,8 @@ export class ShotView {
     // the ground as drawn (not the smooth height field the physics reads): the ball always sits right
     // on the turf you see, never half sunk into it or floating over a hollow
     let groundY = this.surfaceAt(b.x, b.y);
+    // (what it leaves behind it, rolling through sand)
+    if (G.shot && !G.replay && (G.state === 'moving' || G.state === 'settle') && this.hole) this.fx.rolled(G.shot.sim, G.state === 'settle' ? 1e9 : G.shot.t, (x, y) => courseAt(this.hole, x, y) === 'bunker', (x, z) => this.surfaceAt(x, z));
     // In the air, measure the ball's height from a smooth line between the ground it was struck
     // from and the ground it comes down on, not from every hill and hollow it passes over.
     const sh = G.shot;
@@ -4412,6 +4485,25 @@ export class ShotView {
       // (upright, looking further down: the ball's clear of the buttons, and the flag still well in the picture)
       if (tall) look = pos.clone().addScaledVector(back, -Math.min(5.1 * this.readUp, L + 1.5)).setY(pos.y - this.readUp);
       look.y = Math.min(look.y, pos.y - 0.02);
+    } else if (this.mode === 'address' && this.plan) {
+      // from high up behind him: him at the foot of the picture, where he's aiming two thirds of the way up it, and some of what's past that
+      const P = this.plan;
+      const toPin = Math.hypot(this.hole.pin.x - b.x, this.hole.pin.y - b.y);
+      const span = Math.max(putt ? 5 : 30, P.d * 1.12, Math.min(toPin * 1.05, P.d * 1.75)) * P.zoom;
+      const A = fwd3(P.yaw);
+      // (turned side on, the whole of its flight lies across the picture: from further off on a narrow one)
+      const turned = P.turn || 0;
+      const k = (tall ? 1 : 1.1) * (1 + (tall ? 0.8 : 0) * Math.sin(turned) ** 2);
+      // (low enough to see how high it flies; drawn further out, it goes up over the top of it)
+      const over = THREE.MathUtils.clamp(P.zoom - 0.9, 0, 0.8) * 0.6;
+      look = base.clone().addScaledVector(A, span * (tall ? 0.52 : 0.5));
+      // (and from off to one side, so its flight is a curve across the picture, not a line up it; straight down the line for a putt)
+      const from = A.clone().applyAxisAngle(UP, (putt ? 0 : (tall ? 0.25 : 0.46) * (1 - over)) + turned);
+      const [out, high] = [(0.9 - over * 0.4) * span * k, ((tall ? 0.46 : 0.36) + over) * span * k + 2];
+      const up = THREE.MathUtils.clamp(Math.atan2(high, out) + (P.tilt || 0), 0.2, 1.5);
+      const r = Math.hypot(out, high);
+      look.y += (this.hAt(look.x, look.z) - base.y) * 0.5;
+      pos = look.clone().addScaledVector(from, -Math.cos(up) * r).addScaledVector(UP, Math.sin(up) * r);
     } else if (this.mode === 'address') {
       this.puttDir = null;
       this.lastBall = null;
@@ -4465,7 +4557,14 @@ export class ShotView {
     // never let the camera end up inside a hill
     const lowCam = this.mode === 'pov' ? 0.12 : this.mode === 'read' ? 0.1 : this.mode === 'fixed' && this.fixed.name === 'cup' ? 0.05 : this.mode === 'fixed' && (this.fixed.name === 'hole' || this.fixed.frame) ? 0.3 : 0.5;
     pos.y = Math.max(pos.y, this.hAt(pos.x, pos.z) + lowCam);
-    const kRate = this.titleCam ? (this._dressing ? 3 : 1.5) : this.mode === 'land' ? 5 : this.mode === 'chase' ? 14 : this.mode === 'pov' ? 40 : this.mode === 'fixed' ? 10 : this.mode === 'read' ? 3 : this.mode === 'flight' ? (putt ? 3.2 : 9) : 6;
+    // (from up high there's a lot of air between you and the hole: so less haze, to see what's down there)
+    const clearer = this.plan ? 1 : 0;
+    if (this.hazeAt && this.clearer !== clearer) {
+      this.clearer = this.clearer < 0 || Math.abs(clearer - this.clearer) < 0.01 ? clearer : this.clearer + (clearer - this.clearer) * Math.min(1, dt * 3.6);
+      this.scene.fog.near = this.hazeAt[0] * (1 + 0.8 * this.clearer);
+      this.scene.fog.far = this.hazeAt[1] * (1 + 0.35 * this.clearer);
+    }
+    const kRate = this.titleCam ? (this._dressing ? 3 : 1.5) : this.mode === 'land' ? 5 : this.mode === 'chase' ? 14 : this.mode === 'pov' ? 40 : this.mode === 'fixed' ? 10 : this.mode === 'read' ? 3 : this.mode === 'flight' ? (putt ? 3.2 : 9) : this.plan ? (this.plan.held ? 16 : 3.6) : 6;
     const k = this.snapCamera || fb ? 1 : 1 - Math.exp(-dt * kRate);
     this.snapped = this.snapCamera || (!!fb && !this._flew);
     this._flew = !!fb;

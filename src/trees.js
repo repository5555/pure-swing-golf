@@ -372,7 +372,12 @@ function farMaterial(atlas) {
         vec2 to = cameraPosition.xz - base.xz;
         if (aTint.w > 0.0) sy *= 1.0 - smoothstep(aTint.w * 0.45, aTint.w, length(to));
         vec3 right = normalize(vec3(to.y, 0.0, -to.x));
-        vec3 w = base + right * position.x * sx + vec3(0.0, position.y * sy, 0.0);
+        // seen from well above, it leans back to face you (upright, it'd be squashed to a shard), turning about a third of the way up
+        vec3 up = vec3(0.0, 1.0, 0.0);
+        vec3 eye = cameraPosition - base;
+        float high = eye.y / max(length(eye), 1.0);
+        if (high > 0.2) up = normalize(mix(up, normalize(up - normalize(eye) * high), 0.9 * smoothstep(0.2, 0.5, high)));
+        vec3 w = base + right * position.x * sx + vec3(0.0, 0.35 * sy, 0.0) + up * (position.y - 0.35) * sy;
         // (as the 3D trees do: leaning and rocking with the wind, more at the top)
         float top = clamp(position.y + 0.5, 0.0, 1.0);
         float tp = dot(base, vec3(0.071, 0.0, 0.053));

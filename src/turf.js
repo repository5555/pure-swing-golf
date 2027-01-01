@@ -22,6 +22,7 @@ const LIT = `
 uniform sampler2D lanes, shade;
 uniform vec3 glow;   // how brightly a draw's lane is lit, a fade's, and the red
 uniform vec3 plain;  // the middle lane's colour
+uniform vec2 red;    // where a full swing ends, and how far on from there the foot of the pad is
 uniform vec4 S;      // the club's shadow: where it is, how far it reaches, how dark
 uniform float ballS; // the ball's shadow: how dark
 uniform float pale;  // 1: sand
@@ -51,7 +52,10 @@ vec3 light(vec3 c, vec2 g, float sh) {
   l = mix(l, c * (0.86 + 0.5 * a) + a * plain * 0.2, pale);
   l *= 1.0 - 0.62 * sh;
   float v = dot(c, vec3(0.3, 0.6, 0.1));
-  return mix(l, vec3(1.0, 0.13, 0.08) * (0.44 + 1.15 * min(v, 0.5)) * (1.0 - 0.5 * sh), m.a * glow.z);
+  // (past a full swing: orange, then red, then deeper and darker the further back. See tooFar in softpad.js)
+  float far = clamp((g.y - red.x) / red.y, 0.0, 1.0);
+  vec3 hot = far < 0.45 ? mix(vec3(1.0, 0.5, 0.1), vec3(0.95, 0.15, 0.08), far / 0.45) : mix(vec3(0.95, 0.15, 0.08), vec3(0.42, 0.01, 0.05), (far - 0.45) / 0.55);
+  return mix(l, hot * (0.5 + 1.15 * min(v, 0.5)) * (1.0 - 0.5 * sh), m.a * glow.z);
 }
 `;
 const OVAL = `
@@ -343,6 +347,7 @@ export class Turf {
       gl.uniform1i(u.lanes, 1);
       gl.uniform1i(u.shade, 2);
       gl.uniform3f(u.glow, ...f.glow);
+      gl.uniform2f(u.red, ...(f.red || [1e6, 1]));
       gl.uniform3f(u.plain, ...f.plain);
       gl.uniform4f(u.S, f.shade?.x || 0, f.shade?.y || 0, f.shade?.r || 1, shade ? f.shade.a : 0);
       gl.uniform1f(u.ballS, f.ballS);

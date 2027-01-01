@@ -7,6 +7,7 @@ const GRAV = 10.7; // yd/s²
 const MAXP = 900; // particles: droplets, sand grains, grass clippings, dirt, dust, mist
 const MAXC = 16; // tumbling pieces of turf (they stay where they land for a while)
 const MAXR = 12; // ripple rings on the water
+const GROOVE = 500; // points along the line a ball leaves in the sand
 const MAXD = 40; // marks left on the ground
 
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -182,6 +183,26 @@ function markTexture(kind) {
   return t;
 }
 
+/** Across the line a ball leaves in sand: sand pushed up, the near side of the groove in shadow, its floor, the far side lit, sand pushed up. */
+function grooveTexture() {
+  const c = document.createElement('canvas');
+  [c.width, c.height] = [64, 64];
+  const g = c.getContext('2d');
+  const l = g.createLinearGradient(0, 0, 64, 0);
+  for (const [at, col] of [[0, '250,236,196,0'], [0.14, '255,244,212,0.6'], [0.26, '235,214,168,0.45'], [0.34, '112,88,50,0.72'], [0.5, '140,114,70,0.6'], [0.64, '168,142,94,0.5'], [0.74, '240,222,178,0.5'], [0.86, '255,244,212,0.55'], [1, '250,236,196,0']]) l.addColorStop(at, `rgba(${col})`);
+  g.fillStyle = l;
+  g.fillRect(0, 0, 64, 64);
+  for (let i = 0; i < 150; i++) {
+    g.fillStyle = pick(['rgba(255,246,215,0.35)', 'rgba(105,84,50,0.3)']);
+    g.fillRect(rnd(8, 55), rnd(0, 63), 1.5, 1.5);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
 /**
  * A piece of turf the club has cut out (unit size: 1 wide, 1 thick, 1 long; scaled per divot): an oval
  * slab with round ends and ragged sides, thick in the middle and thin at its edges, curled up at the ends
@@ -284,7 +305,7 @@ export class Effects {
     }
 
     // marks on the ground
-    this.markTex = { scar: markTexture('scar'), scrape: markTexture('scrape'), crater: markTexture('crater') };
+    this.markTex = { scar: markTexture('scar'), scrape: markTexture('scrape'), crater: markTexture('crater'), groove: grooveTexture() };
     this.marks = [];
     this.group = null;
     this.hAt = () => 0;
@@ -411,6 +432,68 @@ export class Effects {
       old.geometry.dispose();
       old.material.dispose();
     }
+  }
+
+  /**
+   * The line a ball leaves as it rolls through sand: a shallow groove with the sand pushed up either side of it, drawn as far as it's
+   * got. sim: the whole shot; t: how far into it we are; inSand(x, y): is that in a bunker? high(x, y): the ground there.
+   */
+  rolled(sim, t, inSand, high) {
+    let T = this.trail;
+    if (T?.sim !== sim) T = this.trail = { sim, i: 0, n: 0, quads: 0, at: null, going: false, mesh: null };
+    const s = sim;
+    let added = false;
+    for (; T.i < s.t.length && s.t[T.i] <= t; T.i++) {
+      const [x, y] = [s.x[T.i], s.y[T.i]];
+      if (T.at && T.going && Math.hypot(x - T.at[0], y - T.at[1]) < 0.05 && T.i < s.t.length - 1) continue;
+      const on = s.z[T.i] < 0.012 && T.n < GROOVE && inSand(x, y);
+      if (on && T.at && Math.hypot(x - T.at[0], y - T.at[1]) > 1e-4) {
+        // (a point at a time, each with its two sides; the first of a run has nothing behind it to join to)
+        T.mesh ||= this.groove();
+        const g = T.mesh.geometry;
+        const [dx, dz] = [x - T.at[0], y - T.at[1]];
+        const k = 0.058 / Math.hypot(dx, dz);
+        // (where it turns back the way it came there's an end to one line and the start of another)
+        if (T.going && T.dir && dx * T.dir[0] + dz * T.dir[1] < 0) T.going = null;
+        T.dir = [dx, dz];
+        const { position: P, uv, color } = g.attributes;
+        for (const q of [-1, 1]) {
+          const [px, pz] = [x - dz * k * q, y + dx * k * q];
+          const j = T.n * 2 + (q > 0 ? 1 : 0);
+          P.setXYZ(j, px, high(px, pz) + 0.011, pz);
+          uv.setXY(j, q > 0 ? 1 : 0, T.n * 0.35);
+          color.setXYZW(j, 1, 1, 1, T.going === false ? 0 : 1);
+        }
+        if (T.going) {
+          const a = T.n * 2;
+          g.index.array.set([a - 2, a - 1, a, a, a - 1, a + 1], T.quads * 6);
+          T.quads++;
+        }
+        T.n++;
+        T.going = added = true;
+      } else if (!on) T.going = false;
+      T.at = [x, y];
+    }
+    if (!added) return;
+    const g = T.mesh.geometry;
+    for (const a of [g.attributes.position, g.attributes.uv, g.attributes.color, g.index]) a.needsUpdate = true;
+    g.setDrawRange(0, T.quads * 6);
+  }
+
+  groove() {
+    const g = new THREE.BufferGeometry();
+    for (const [name, n] of [['position', 3], ['uv', 2], ['color', 4]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(GROOVE * 2 * n), n));
+    const up = new Float32Array(GROOVE * 6);
+    for (let i = 1; i < up.length; i += 3) up[i] = 1;
+    g.setAttribute('normal', new THREE.BufferAttribute(up, 3));
+    g.setIndex(new THREE.BufferAttribute(new Uint16Array(GROOVE * 6), 1));
+    const mat = new THREE.MeshLambertMaterial({ map: this.markTex.groove, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const m = new THREE.Mesh(g, mat);
+    m.frustumCulled = false;
+    m.renderOrder = 1;
+    this.group.add(m);
+    this.marks.push(m);
+    return m;
   }
 
   // ── the effects ──

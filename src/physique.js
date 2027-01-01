@@ -27,6 +27,12 @@ const BUILDS3 = {
 // …and his back: modelled hollow at the waist and round at the shoulder blades, which made a hump of it as soon as he bent over a
 // ball. Height (m) and how far it's brought in (+) or let out (−) there (m), so it runs straight from his belt to his collar.
 const BACK4 = [[1.0, 0], [1.04, 0], [1.08, -0.012], [1.12, -0.02], [1.16, -0.019], [1.2, -0.003], [1.24, 0.003], [1.28, 0.022], [1.32, 0.022], [1.36, 0.02], [1.4, 0.013], [1.44, 0.01], [1.48, 0.005], [1.53, 0]];
+// His trousers were cut too close behind: they hang from the seat now. Height (m) and how far they're let out at the back (m), all over and
+// down the middle.
+const SEAT = [[0.62, 0], [0.68, 0.005], [0.73, 0.011], [0.78, 0.019], [0.805, 0.026], [0.83, 0.028], [0.855, 0.02], [0.88, 0.011], [0.905, 0.006], [0.945, 0.002], [0.97, 0]];
+const SEAM = [[0.75, 0], [0.78, 0.008], [0.805, 0.016], [0.83, 0.018], [0.855, 0.014], [0.88, 0.006], [0.91, 0.002], [0.95, 0]];
+/** …and his shoes were modelled a few sizes too big: across, up and along, against as they come. */
+const SHOE = new THREE.Vector3(0.8, 0.92, 0.72);
 /** Whose body it is: his builds; tall: his height against Version 2's (what the heights here are for); tPose: modelled with his arms straight out. */
 export const BODIES = { real: { builds: BUILDS, tall: 1, tPose: false }, brian: { builds: BUILDS3, tall: 0.951, tPose: true, back: BACK4 } };
 export const USUAL = 'Athletic';
@@ -73,13 +79,25 @@ export class Physique {
       skeleton.bones[index(n)].traverse((b) => out.push(skeleton.bones.indexOf(b)));
       return out.filter((i) => i >= 0);
     };
+    let floor = Infinity; // (the undersides of his shoes)
+    for (const { o, p0 } of this.meshes) if (o.material.name === 'bits' || o.material.name === 'shoes' || o.material.name === 'soles') for (let i = 1; i < p0.length; i += 3) floor = Math.min(floor, p0[i]);
     this.sides = ['Left', 'Right'].map((S) => {
       const [clav, up, fore, hand] = ['Shoulder', 'Arm', 'ForeArm', 'Hand'].map((n) => rest(S + n));
       const bone = skeleton.bones[index(S + 'Arm')];
+      // (the shoe's made smaller about a spot on the ground under his ankle; the joint his toes bend at moves with it)
+      const heel = rest(S + 'Foot').setY(floor);
+      const iToe = index(S + 'ToeBase');
+      const toe = skeleton.bones[iToe];
+      const by = rest(S + 'ToeBase').sub(heel).multiply(SHOE).add(heel).sub(rest(S + 'ToeBase'));
+      const inFoot = by.clone().applyMatrix3(new THREE.Matrix3().setFromMatrix4(this.inv0[index(S + 'Foot')]));
+      toe.position.add(inFoot);
+      for (const c of clips) for (const t of c.tracks) if (t.name === `${toe.name}.position`) for (let i = 0; i < t.values.length; i++) t.values[i] += inFoot.getComponent(i % 3);
+      skeleton.boneInverses[iToe].multiply(_m.makeTranslation(-by.x, -by.y, -by.z));
       const toClav = new THREE.Matrix3().setFromMatrix4(this.inv0[index(S + 'Shoulder')]); // body → the collarbone's own axes
       return {
         arm: new Set(under(S + 'Arm')), leg: new Set([index(S + 'UpLeg'), index(S + 'Leg')]), still: new Set(under(S + 'Foot')),
         up, fore, hand, hip: rest(S + 'UpLeg'), knee: rest(S + 'Leg'), foot: rest(S + 'Foot'),
+        heel, short: inFoot.negate(), level: -by.y, // (short: from where his toes bend now to where they did, in the foot's own axes)
         toClav, away: up.clone().sub(clav).normalize(), move: new THREE.Vector3(), bone, at0: bone.position.clone(),
         tracks: clips.flatMap((c) => c.tracks.filter((t) => t.name === `${bone.name}.position`)).map((t) => ({ t, v0: t.values.slice() })),
       };
@@ -116,7 +134,10 @@ export class Physique {
       out.z = z + (out.z - z) * f;
     }
     out.multiplyScalar(w.trunk);
-    if (w.still > 0) out.addScaledVector(p, w.still);
+    if (w.still > 0) {
+      if (w.shoe) out.addScaledVector(_p.copy(p).sub(this.sides[x > 0 ? 0 : 1].heel).multiply(SHOE).add(this.sides[x > 0 ? 0 : 1].heel), w.still);
+      else out.addScaledVector(p, w.still);
+    }
     this.sides.forEach((s, i) => {
       if (w.arm[i] > 0) {
         const q = _p.copy(p);
@@ -139,6 +160,12 @@ export class Physique {
         out.addScaledVector(q, w.leg[i]);
       }
     });
+    if (w.slacks) out.y -= 0.014 * (1 - smooth((p.y - 0.07) / 0.2)); // (his cuffs come down to meet them)
+    if (w.slacks && z < mid) {
+      const h = y * 0.951;
+      const back = smooth((mid - z) / 0.05) * (1 - smooth((Math.abs(x) - 0.1) / 0.075));
+      out.z -= (table(SEAT, h) + table(SEAM, h) * Math.exp(-((x / 0.04) ** 2))) * back;
+    }
     return out;
   }
 
@@ -152,11 +179,13 @@ export class Physique {
       const back = _m.makeTranslation(-s.move.x, -s.move.y, -s.move.z);
       for (const i of s.arm) this.skeleton.boneInverses[i].copy(this.inv0[i]).multiply(back);
     }
-    const w = { skin: false, trunk: 1, still: 0, arm: [0, 0], leg: [0, 0] };
+    const w = { skin: false, slacks: false, shoe: false, trunk: 1, still: 0, arm: [0, 0], leg: [0, 0] };
     const [p, n, a, x, y, z] = Array.from({ length: 6 }, () => new THREE.Vector3());
     const E = 0.002;
     for (const { o, p0, n0 } of this.meshes) {
       w.skin = o.material.name === 'skin';
+      w.slacks = o.material.name === 'slacks';
+      w.shoe = !w.slacks && !w.skin;
       const { position: P, normal: N, skinIndex: I, skinWeight: W } = o.geometry.attributes;
       for (let i = 0; i < P.count; i++) {
         w.trunk = w.still = w.arm[0] = w.arm[1] = w.leg[0] = w.leg[1] = 0;

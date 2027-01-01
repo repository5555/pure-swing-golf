@@ -1,5 +1,5 @@
 // The gallery: people along the ropes, watching. Each is one flat picture that always faces the camera (as the far trees are), taken from
-// models/crowd.webp: 24 people, each in five poses, seen from seven ways round (four with their arms up, or a phone). All of them together are one thing to draw, and the
+// models/crowd.webp: 24 people, each in five poses, seen from up to 24 ways round. All of them together are one thing to draw, and the
 // graphics chip does the work of turning them to watch the ball and of their clapping, so a few thousand cost next to nothing.
 import * as THREE from 'three';
 import { mulberry32, dist } from './util.js';
@@ -10,7 +10,8 @@ const SIZES = { small: 90, medium: 300, large: 750, huge: 1600 };
 const MOST = SIZES.huge;
 const FEW = 35; // whoever turns up for a beginner
 const ACROSS = 24;
-const DOWN = 29;
+// (the pictures run down it in two halves, side by side: thirteen of them stood, from the front round to the back, then seven of each of the other poses)
+const DOWN = 21;
 const FILE = new URL('../models/crowd.webp', import.meta.url).href;
 
 let pic = null;
@@ -82,9 +83,11 @@ function peopleMaterial() {
         } else if (k < up + clap) pose = fract(uTime * (2.6 + 1.2 * h1(s + 1.0)) + h1(s + 2.0)) < 0.5 ? 1.0 : 2.0;
         // (and those the ball's near have a phone up)
         else if (h1(s + 17.0) < uFilm * (1.0 - smoothstep(25.0, 60.0, distance(aAt.xz, uBall.xz) + 15.0 * h1(s + 18.0)))) pose = 4.0;
-        // (arms up: a taller picture, from fewer sides)
+        // (arms up: a taller picture)
         float arms = step(2.5, pose);
-        float row = min(pose, 3.0) * 7.0 + step(3.5, pose) * 4.0 + floor(turned / 3.14159265 * mix(6.0, 3.0, arms) + 0.5);
+        float row = (pose < 0.5 ? 0.0 : 6.0 + pose * 7.0) + floor(turned / 3.14159265 * (pose < 0.5 ? 12.0 : 6.0) + 0.5);
+        float half2 = step(${DOWN}.0 - 0.5, row);
+        row -= half2 * ${DOWN}.0;
         vec2 size = mix(vec2(0.95, 2.2), vec2(1.0936, 2.5), arms);
         vec2 q = position.xy;
         vec2 side = vec2(to.y, -to.x);
@@ -95,7 +98,7 @@ function peopleMaterial() {
         // (never one of them up against the lens)
         float seen = step(4.5, far);
         float flip = a < 0.0 ? -1.0 : 1.0;
-        vUv = vec2((aWho.x + 0.5 + q.x * flip * 0.98) / ${ACROSS}.0, 1.0 - (row + 1.0 - q.y * 0.995) / ${DOWN}.0);
+        vUv = vec2((aWho.x + half2 * ${ACROSS}.0 + 0.5 + q.x * flip * 0.98) / ${ACROSS * 2}.0, 1.0 - (row + 1.0 - q.y * 0.995) / ${DOWN}.0);
         vLit = aWho.w;
         vec4 mvPosition = viewMatrix * vec4(at, 1.0);
         gl_Position = projectionMatrix * mvPosition * seen + vec4(0.0, 0.0, -2.0, 0.0) * (1.0 - seen);
@@ -223,10 +226,31 @@ export function lineUp(hole, H, most) {
   const inside = (x, y) => x > -14 && y > -14 && x < w + 14 && y < h + 14;
 
   /**
+   * Can you see from here? to: [x, y, how far down it you can be] …, any one of them will do. null: no, there's a hill in the way, or it's all up above
+   * you. Otherwise how much better a place it is for looking down on it (0 to 1.5).
+   */
+  const view = (x, y, to) => {
+    const eye = H(x, y) + 1.75;
+    let best = null;
+    for (const [tx, ty, low] of to) {
+      const l = dist(x, y, tx, ty);
+      const at = H(tx, ty) + 0.35;
+      if (at - eye > low) continue;
+      const n = Math.min(24, Math.max(4, Math.round(l / 2.5)));
+      let ok = true;
+      for (let i = 1; ok && i < n; i++) {
+        const t = i / n;
+        ok = H(x + (tx - x) * t, y + (ty - y) * t) < eye + (at - eye) * t;
+      }
+      if (ok) best = Math.max(best ?? 0, Math.min(1.5, (eye - 1.75 - at) * 0.3));
+    }
+    return best;
+  };
+  /**
    * People in rows behind a rope: line = [[x, y, outward x, outward y]], step by step along it. rows: how deep; draw: how good a
    * place it is (0 the best), apart: how close together.
    */
-  const fill = (line, rows, draw, apart) => {
+  const fill = (line, rows, draw, apart, to) => {
     let knot = 0;
     for (let i = 0; i < line.length; i++) {
       // (in twos and threes and little knots of people, with gaps between, rather than evenly spread)
@@ -240,7 +264,9 @@ export function lineUp(hole, H, most) {
         const x = p[0] + p[2] * o - p[3] * j;
         const y = p[1] + p[3] * o + p[2] * j;
         if (!inside(x, y) || !clear(x, y) || !fits(x, y, 0.6) || steep(x, y) > 0.62) continue;
-        out.push({ x, z: y, rank: draw + r * 0.9 + knot + rnd() * 1.6 });
+        const v = to ? view(x, y, to) : 0;
+        if (v == null) continue;
+        out.push({ x, z: y, rank: draw + r * 0.9 + knot + rnd() * 1.6 - v });
       }
     }
     // the rope: straight runs from stake to stake
@@ -304,7 +330,7 @@ export function lineUp(hole, H, most) {
       line.push(o < 43 && inside(x, y) && dry(x, y) ? [x, y, Math.cos(b), Math.sin(b)] : null);
     }
   }
-  fill(line, 9, 0, 0.94);
+  fill(line, 9, 0, 0.94, [[g.x, g.y, 1.4], [hole.pin.x, hole.pin.y, 1.4]]);
 
   // round the tee: down both sides of it, a little way out in front, and behind
   const { tee } = hole;
@@ -312,23 +338,32 @@ export function lineUp(hole, H, most) {
   const l0 = dist(tee.x, tee.y, next[0], next[1]);
   const fx = (next[0] - tee.x) / l0;
   const fy = (next[1] - tee.y) / l0;
+  const onTee = [[tee.x, tee.y, -0.7]]; // (never from down the bank: from somewhere they can see his feet)
   for (const s of [-1, 1]) {
-    const ln = [];
-    for (let k = -11; k < 24; k += 0.72) {
-      const o = 11 + Math.max(0, k - 6) * 0.16;
-      const x = tee.x + fx * k - fy * s * o;
-      const y = tee.y + fy * k + fx * s * o;
-      ln.push(inside(x, y) && dry(x, y) ? [x, y, -fy * s, fx * s] : null);
+    // (as near as the ground lets them have a good view of it)
+    let most = null;
+    for (const out0 of [11, 9, 7.5, 14, 18]) {
+      const ln = [];
+      let good = 0;
+      for (let k = -11; k < 24; k += 0.72) {
+        const o = out0 + Math.max(0, k - 6) * 0.16;
+        const x = tee.x + fx * k - fy * s * o;
+        const y = tee.y + fy * k + fx * s * o;
+        const ok = inside(x, y) && dry(x, y) && view(x - fy * s * 1.5, y + fx * s * 1.5, onTee) != null;
+        good += ok;
+        ln.push(ok ? [x, y, -fy * s, fx * s] : null);
+      }
+      if (!most || good > most.good * 1.15) most = { good, ln };
     }
-    fill(ln, 5, 0.6, 0.9);
+    fill(most.ln, 5, 0.6, 0.9, onTee);
   }
   const bk = [];
   for (let o = -10.5; o < 10.5; o += 0.72) {
     const x = tee.x - fx * 12.5 - fy * o;
     const y = tee.y - fy * 12.5 + fx * o;
-    bk.push(inside(x, y) && dry(x, y) ? [x, y, -fx, -fy] : null);
+    bk.push(inside(x, y) && dry(x, y) && view(x - fx * 1.5, y - fy * 1.5, onTee) != null ? [x, y, -fx, -fy] : null);
   }
-  fill(bk, 4, 1.2, 0.9);
+  fill(bk, 4, 1.2, 0.9, onTee);
 
   // down both sides of the hole
   const close = ropes.length; // (the ropes so far: by the green and the tee)
@@ -369,7 +404,8 @@ export function lineUp(hole, H, most) {
         const py = y + ay * o;
         const near = dist(px, py, g.x, g.y);
         const last = line.length && near < 30; // (that's the green's own rope)
-        ln.push(o < 57 && !last && inside(px, py) && dry(px, py) ? [px, py, ax, ay] : null);
+        // (they want to see the hole in front of them, and either back to where it came from or on to where it's going)
+        ln.push(o < 57 && !last && inside(px, py) && dry(px, py) && view(px + ax * 1.5, py + ay * 1.5, [[x, y, 1]]) != null ? [px, py, ax, ay] : null);
       }
     // thickest where the drives come down and on up to the green
     const parts = [
@@ -592,7 +628,8 @@ export class Gallery {
       const to = (o < 0 ? -1 : 1) * (w + (w - Math.abs(o)) * 0.55 + p.seed * 1.2);
       const nx = x + fx * s - fz * to;
       const nz = z + fz * s + fx * to;
-      this.place(p, i, nx, openGround(this.hole, nx, nz, 0.4) ? this.H(nx, nz) : -60, nz);
+      const y = this.H(nx, nz);
+      this.place(p, i, nx, openGround(this.hole, nx, nz, 0.4) && this.H(x, z) - y < 1.3 + Math.max(0, s) * 0.05 ? y : -60, nz);
       this.moved.push(i);
     });
     this.at.needsUpdate = this.who.needsUpdate = true;

@@ -1,6 +1,6 @@
 // What a swing did and what to do about it, in plain words. It works from the numbers the swing pad gives (analyzeSwing in
 // swing.js), so what it says is what really made the ball do that.
-import { TUNING, METER } from './swing.js';
+import { TUNING, METER, callName } from './swing.js';
 import { HAND, handed } from './hand.js';
 
 const secs = (t) => `${t.toFixed(2)} s`;
@@ -81,6 +81,13 @@ const GATE = (side) => `Start your ${side > 0 ? 'draw' : 'fade'} earlier: come d
 const BENT = 'Your line bent at the ball instead of going straight through it';
 const COMMIT = 'Pick your line, then swing straight through the ball and out the other side.';
 
+/** What was missed, of a shot that was called (+ a draw). */
+export function missed(r) {
+  const side = (v) => (v > 0 ? 'right' : 'left');
+  if (Math.abs(r.gateOff) > 1) return `You came down to the ${side(r.gateOff)} of the gate.`;
+  return `You came down through the gate, but swung out to the ${side(r.exitOff)} of the mark.`;
+}
+
 function words(r, curve) {
   if (r.shank)
     return r.strikePx > 0
@@ -100,13 +107,21 @@ function words(r, curve) {
     if (worst === 'over') return { why: `You pulled back ${past(r)}, so ${does}.`, fix: `${STOP(r)} Past it, everything else has to be just right.` };
     if (r.zone === 'past') return { why: `You swung out past the ${r.fingerAngle > 0 ? 'draw' : 'fade'} side, so ${does}.`, fix: 'Swing out a little less to the side.' };
     if (worst === 'line') return { why: r.slowed ? `You slowed down at the ball, so ${does}.` : `${BENT}, so ${does}.`, fix: r.slowed ? 'Keep going: swing through the ball, not at it.' : COMMIT };
+    if (worst === 'gate') return { why: `${missed(r)} So ${does}.`, fix: 'Follow the dots: down through the gate, through the ball, and out by the mark.' };
     if (worst === 'wobble') return { why: `Your swing wobbled on the way up, so ${does}.`, fix: 'Make it one smooth line, following the middle.' };
     if (worst === 'pace') return r.paceLn > 0 ? { why: `Your downswing was too fast, so ${does}.`, fix: TARGET(r) } : { why: `Your downswing was too slow, so ${does}.`, fix: `Keep it moving through the ball. ${TARGET(r)}` };
     return r.tempo < r.idealTempo
       ? { why: `Your backswing was rushed, so ${does}.`, fix: 'Pull back slower: about three times as long going back as coming down.' }
       : { why: `Your backswing was very slow for how fast you came down, so ${does}.`, fix: 'Keep it flowing: about three times as long going back as coming down.' };
   }
-  // hit well enough: what bent it?
+  // hit well enough. A shot that was called: was that it?
+  if (r.call) {
+    const name = callName(r.call).toLowerCase();
+    if (r.did) return { why: `You called a ${name}, and you hit a ${name}. That’s it!`, fix: '' };
+    return { why: `You called a ${name}. ${missed(r)}`, fix: 'Follow the dots: down through the gate, through the ball, and out by the mark.' };
+  }
+  if (r.zone === 'in' && Math.abs(r.bend) > 0.1) return { why: `You swung the way you would for a ${r.bend > 0 ? 'draw' : 'fade'}, so that’s what you got.`, fix: 'To hit one on purpose, tap the ball first and call it. For a straight shot, follow the dots: through the gate, then out by the mark.' };
+  // what bent it?
   const c = curve;
   const way = c < 0 ? 'left' : 'right';
   const name = Math.abs(c) >= 5 ? (c < 0 ? 'hooked' : 'sliced') : c < 0 ? 'drew' : 'faded';
@@ -124,7 +139,7 @@ function words(r, curve) {
     const [cause] = Object.entries(from).sort((a, b) => b[1] - a[1])[0];
     if (cause === 'path') {
       if (r.zone === 'late') return { why: `You swung out through the ${r.fingerAngle > 0 ? 'draw' : 'fade'} side, but came down the middle, so it only bent a little.`, fix: GATE(r.fingerAngle) };
-      if (r.zone === 'in') return { why: `You swung through on the ${c < 0 ? 'draw' : 'fade'} side, so the ball ${name} ${way}.`, fix: c < 0 === r.fingerAngle > 0 ? 'That’s how to do it: further out for more, less for a gentle one. For a straight shot, stay in the middle lane.' : '' };
+      if (r.zone === 'in') return { why: `You swung through on the ${c < 0 ? 'draw' : 'fade'} side, so the ball ${name} ${way}.`, fix: c < 0 === r.fingerAngle > 0 ? 'That’s how to do it: further out for more, less for a gentle one. For a straight shot, follow the dots.' : '' };
       if (r.zone === 'past') return { why: `You swung out past the ${c < 0 ? 'draw' : 'fade'} side, so the ball ${name} hard ${way}.`, fix: 'Swing out a little less to the side.' };
       // (up to the ball in a straight line, cutting the corner of the curve: that comes out as a little to the right)
       if (!METER.straight && c < 0 && r.lineScore < 0.6 && Math.abs(r.fingerAngle) < 9) return { why: `You cut straight across to the ball instead of following the curve, so it ${name} ${way}.`, fix: 'Follow the line: the last part is almost straight up.' };
@@ -140,7 +155,7 @@ function words(r, curve) {
     };
   }
   if (r.zone === 'late') return { why: `You swung out through the ${r.fingerAngle > 0 ? 'draw' : 'fade'} side, but came down the middle, so it stayed about straight.`, fix: GATE(r.fingerAngle) };
-  if (r.zone === 'line' && r.came && Math.abs(r.cameAt) > 0.25) return { why: `You came down on the ${r.came > 0 ? 'draw' : 'fade'} side but swung out straight, so it hardly bent.`, fix: `For a ${r.came > 0 ? 'draw' : 'fade'}, keep going: out to the ${r.came > 0 ? 'right' : 'left'}, along the arrow.` };
+  if (r.zone === 'line' && !r.did && r.came && !r.went) return { why: `You came down on the ${r.came > 0 ? 'draw' : 'fade'} side but swung out straight, so it hardly bent.`, fix: `For a ${r.came > 0 ? 'draw' : 'fade'}, keep going: out to the ${r.came > 0 ? 'right' : 'left'} past the ball.` };
   if (r.paceLn < -0.2) return { why: `Your downswing was ${speedOf(r)[1] === 'bad' ? 'much too' : 'a little'} slow, so it came up about ${Math.max(1, Math.round((1 - r.paceMult) * 100))}% short.`, fix: TARGET(r) };
   if (r.startDeg < -2.5 || r.startDeg > 2.5) return { why: `It flew straight, but started ${r.startDeg < 0 ? 'left' : 'right'} of where you aimed.`, fix: r.faceSpeed < -1 || (r.pull < -1 && r.startDeg < 0) ? `${r.overswing > 0.02 && r.faceSpeed > -1 ? `You pulled back ${past(r)}, and that drags it left. ${STOP(r)}` : `Your downswing was too fast, and that drags it left. ${TARGET(r)}`}` : r.faceSpeed > 1 ? `Your downswing was too slow. ${TARGET(r)}` : 'Stay close to the middle, all the way up.' };
   if (r.strikeOff >= 0.15) return { why: `Good swing, but a little off the ${r.strikeSide.toLowerCase()} side of the sweet spot, so you lost about ${Math.max(1, Math.round((1 - r.strikeMult * r.contactMult) * 100))}% of your distance.`, fix: 'Come up through the middle of the ball.' };
@@ -148,7 +163,7 @@ function words(r, curve) {
   if (extra >= 3) return { why: `Fast, and right in the sweet spot: about ${extra}% extra distance!`, fix: '' };
   if (r.contactLabel === 'Pure' && speedOf(r)[1] === 'bad') return { why: 'You hit it cleanly, but that was too fast to add any distance.', fix: `A little quicker than ${secs(r.idealD)} is plenty.` };
   if (r.contactLabel === 'Pure') return { why: r.lineScore > 0.8 ? 'Right on the line, with great timing. That’s the swing!' : 'Pure. Great timing.', fix: r.lineScore < 0.45 ? 'Stay closer to the middle and your sweet spot gets bigger.' : '' };
-  const small = { over: [`You pulled back to ${Math.round(r.rawPower * 100)}%, and that cost you a perfectly clean strike.`, `${STOP(r)} You’ll have more control.`], wobble: ['Good swing, with a small wobble.', 'Make it one smooth line.'], pace: r.paceLn > 0 ? ['A good hit, but a bit too fast to be pure.', TARGET(r)] : ['A good hit, but a bit too slow to be pure.', TARGET(r)], line: ['A good hit, but your line bent a little at the ball.', COMMIT], tempo: r.tempo < r.idealTempo ? ['A good hit, but your backswing was a bit quick.', 'Pull back about three times as long as you come down.'] : ['A good hit, but your backswing was very slow.', 'Keep it flowing: three times as long back as down.'] }[worst];
+  const small = { gate: [`A good hit. ${missed(r)}`, 'Follow the dots and you’ll catch it pure.'], over: [`You pulled back to ${Math.round(r.rawPower * 100)}%, and that cost you a perfectly clean strike.`, `${STOP(r)} You’ll have more control.`], wobble: ['Good swing, with a small wobble.', 'Make it one smooth line.'], pace: r.paceLn > 0 ? ['A good hit, but a bit too fast to be pure.', TARGET(r)] : ['A good hit, but a bit too slow to be pure.', TARGET(r)], line: ['A good hit, but your line bent a little at the ball.', COMMIT], tempo: r.tempo < r.idealTempo ? ['A good hit, but your backswing was a bit quick.', 'Pull back about three times as long as you come down.'] : ['A good hit, but your backswing was very slow.', 'Keep it flowing: three times as long back as down.'] }[worst];
   return { why: small[0], fix: small[1] };
 }
 

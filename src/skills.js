@@ -55,7 +55,7 @@ export function padFor(S, conf, { putter = false, short = false, strain = 0, zon
     luck: scale(hold, 1.5, 1, 0.5) * scale(c, 1.35, 1, 0.75) * (1 + 0.7 * k),
     warnAt: 0.85 + push,
     redAt: 1 + push,
-    span: scale(S.shape, 28, 44, 58) * (zone ? 1.1 : 1), // how wide a draw's or a fade's zone is past the ball, in degrees: more room to pick how much
+    gate: scale(S.shape, 0.66, 1, 1.35), // how wide the gate to swing through is, and the mark past the ball
     strain: k,
   };
 }

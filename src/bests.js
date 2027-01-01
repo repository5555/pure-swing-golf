@@ -4,13 +4,21 @@
 
 const KEY = 'pureSwing.bests';
 const ROUNDS_KEPT = 5;
-const COURSE_NAMES = { demo: 'Seastack Shores, 3 Holes', coast: 'Seastack Shores Front Nine', back: 'Seastack Shores Back Nine', full: 'Seastack Shores, All 18', desert: 'Ember Mesa', links: 'Gannet Links' };
+const COURSE_NAMES = { demo: 'Seastack Shores, 3 Holes', coast: 'Seastack Shores Front Nine', back: 'Seastack Shores Back Nine', full: 'Seastack Shores, All 18', desert: 'Ember Mesa', links: 'Gannet Links', desert3: 'Ember Mesa, First 3 Holes', links3: 'Gannet Links, First 3 Holes' };
 
 const blank = () => ({ v: 1, rounds: { demo: [], coast: [], back: [], full: [] }, rec: {}, count: { ace: 0, eagle: 0, birdie: 0, rounds: 0 } });
 
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
+    // (rounds from when those two had only three holes: not to be set beside rounds of nine)
+    if (d?.v === 1 && d.rounds)
+      for (const k of ['desert', 'links']) {
+        const was = (d.rounds[k] || []).filter((r) => r.par < 20);
+        if (!was.length) continue;
+        d.rounds[k + '3'] = [...(d.rounds[k + '3'] || []), ...was];
+        d.rounds[k] = d.rounds[k].filter((r) => r.par >= 20);
+      }
     if (d && d.v === 1) return { ...blank(), ...d, rounds: { ...blank().rounds, ...d.rounds }, count: { ...blank().count, ...d.count } };
   } catch {
     /* none yet, or storage blocked */
@@ -77,6 +85,7 @@ const nice = (iso) => {
 /** The bests sheet's contents. */
 export function bestsHTML() {
   const rounds = Object.entries(COURSE_NAMES)
+    .filter(([k]) => !k.endsWith('3') || data.rounds[k]?.length)
     .map(([k, name]) => {
       const list = data.rounds[k] || [];
       const rows = list.length

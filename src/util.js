@@ -232,11 +232,27 @@ export function distToSegment(px, py, ax, ay, bx, by) {
 }
 
 export function distToPolyline(px, py, line) {
+  // (asked hundreds of thousands of times as a hole's laid out: so no square roots till the end)
   let best = Infinity;
-  for (let i = 0; i < line.length - 1; i++) {
-    best = Math.min(best, distToSegment(px, py, line[i][0], line[i][1], line[i + 1][0], line[i + 1][1]));
+  let [ax, ay] = line[0];
+  for (let i = 1; i < line.length; i++) {
+    const q = line[i];
+    const bx = q[0];
+    const by = q[1];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const ox = px - ax;
+    const oy = py - ay;
+    let t = (ox * dx + oy * dy) / (dx * dx + dy * dy || 1);
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const ex = ox - dx * t;
+    const ey = oy - dy * t;
+    const d = ex * ex + ey * ey;
+    if (d < best) best = d;
+    ax = bx;
+    ay = by;
   }
-  return best;
+  return Math.sqrt(best);
 }
 
 export function polylineLength(line) {

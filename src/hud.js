@@ -38,10 +38,22 @@ export function setHole(hole, holeCount) {
   document.body.classList.remove('on-range');
 }
 
+/** The one line of words up in the corner: where you are. */
+function setLine() {
+  const range = document.body.classList.contains('on-range');
+  const t = (id) => $(id).textContent;
+  const last = range ? [t('toPin') !== '—' && `Last ${t('toPin')}`, t('lie') !== '—' && `Best ${t('lie')}`] : [!$('statCWrap').classList.contains('hidden') && t('lie')];
+  $('tpLine').textContent = [...(range ? [] : [`Hole ${t('holeNum')}`]), t('holePar'), `${t('statA')} ${t('stroke')}`, ...last].filter(Boolean).join(' · ');
+  $('tpPin').classList.toggle('hidden', range);
+  $('tpUp').classList.toggle('hidden', range);
+  $('tpPinAt').textContent = t('toPin');
+}
+
 /** In the tournament: where you stand, beside the shot you're on. */
 export function setPlace(text) {
   setLabels('Shot', 'To Pin', text ? 'Place' : '');
   $('lie').textContent = text;
+  setLine();
 }
 
 /** Hole card for the driving range. */
@@ -49,7 +61,7 @@ export function setRange() {
   $('holeEyebrow').textContent = 'Range';
   $('holeNum').textContent = '∞';
   $('holeName').textContent = '';
-  $('holePar').textContent = 'Driving Range';
+  $('holePar').textContent = 'Range';
   $('holeYards').textContent = 'Flags Every 50 Yds';
   setLabels('Ball', 'Last', 'Best');
   $('chHole').textContent = 'Range';
@@ -69,13 +81,19 @@ export function setRangeStatus({ ball, last, best }) {
   $('toPin').textContent = last == null ? '—' : `${Math.round(last)} y`;
   $('chShot').textContent = `Ball ${ball}`;
   $('lie').textContent = best == null ? '—' : `${Math.round(best)} y`;
+  setLine();
 }
 
-export function setStatus({ strokes, toPin, onGreen, lie }) {
+/** up: how much higher the pin is than the ball, in feet (− lower). */
+export function setStatus({ strokes, toPin, onGreen, lie, up = 0 }) {
   $('stroke').textContent = strokes + 1;
   $('toPin').textContent = onGreen ? `${Math.round(toPin * 3)} ft` : `${Math.round(toPin)} y`;
   $('chShot').textContent = `Shot ${strokes + 1}`;
   $('chPin').textContent = $('toPin').textContent;
+  const ft = onGreen ? Math.round(up * 12) : Math.round(up);
+  $('tpUp').innerHTML = ft ? `<i>${ft > 0 ? '▲' : '▼'}</i>${Math.abs(ft)}<small>${onGreen ? 'in' : 'ft'}</small>` : '<i>—</i><small>level</small>';
+  $('tpUp').title = ft ? `The pin is ${ft > 0 ? 'above' : 'below'} you` : 'The pin is level with you';
+  setLine();
 }
 
 // The wind arrow points where the wind blows as you see it: straight down is into your face. On the
@@ -103,6 +121,7 @@ export function setWindView(heading) {
 
 export function setClub(club, carry) {
   $('clubName').textContent = club.name;
+  $('pfName').textContent = club.name;
   $('clubCarry').textContent = club.putter ? `up to ${Math.round(30 * 3)} ft` : `${Math.round(carry)} y`;
 }
 
