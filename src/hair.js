@@ -5,6 +5,31 @@
 import * as THREE from 'three';
 import { lightShader } from './figure.js';
 import { LITE, lite } from './lite.js';
+import { logoSheet, logoAt } from './logos.js';
+
+/** His hats, taken in: the tall front of the crown brought back towards his head, its top a little lower, the peak shorter. */
+function takeIn(geo) {
+  const P = geo.attributes.position;
+  const soft = (v) => Math.max(0, Math.min(1, v)) ** 2 * (3 - 2 * Math.max(0, Math.min(1, v)));
+  const line = [[1.69, 0], [1.712, 0.0035], [1.73, 0.0065], [1.747, 0.0115], [1.76, 0.009], [1.8, 0.004]];
+  for (let i = 0; i < P.count; i++) {
+    let [x, y, z] = [P.getX(i), P.getY(i), P.getZ(i)];
+    const r = Math.hypot(x, z - 0.01) || 1;
+    const peak = soft((r - 0.119) / 0.006) * (y < 1.705 ? 1 : 0);
+    if (peak > 0) z = 0.125 + (z - 0.125) * (1 - 0.13 * peak * soft((z - 0.1) / 0.03));
+    else if (y > 1.69) {
+      const k = Math.max(0, line.findIndex(([h]) => h > y) - 1);
+      const [[h0, a], [h1, b]] = [line[k], line[k + 1]];
+      const ahead = Math.max(0, (z - 0.01) / r);
+      const by = Math.min(r * 0.3, (a + ((b - a) * (y - h0)) / (h1 - h0)) * (0.3 + 0.7 * ahead));
+      x *= 1 - by / r;
+      z = 0.01 + (z - 0.01) * (1 - by / r);
+      y -= 0.002 * soft((y - 1.732) / 0.03);
+    }
+    P.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+}
 
 // lengths (m): on top, at the sides, down his neck; lay: how flat it's combed (0 stands up); thick: how solid
 export const HAIR = {
@@ -179,7 +204,10 @@ export class Head {
     gltf.traverse((o) => o.isMesh && found.push(o));
     for (const o of found) {
       if (o.name === 'Hair') patch = o.geometry;
-      else this.hats[o.name] = follow(rigid(o.geometry), o.material, o.name);
+      else if (!o.name.endsWith('Badge')) {
+        takeIn(o.geometry);
+        this.hats[o.name] = follow(rigid(o.geometry), o.material, o.name);
+      }
     }
     const g = new THREE.InstancedBufferGeometry();
     g.setIndex(patch.index);
@@ -218,8 +246,7 @@ export class Head {
   }
 
   style({ hat, hair, beard }, color) {
-    for (const [n, o] of Object.entries(this.hats)) o.visible = !!HATS[hat] && n.replace('Badge', '') === HATS[hat];
-    this.badge = this.hats[HATS[hat] + 'Badge'] || null;
+    for (const [n, o] of Object.entries(this.hats)) o.visible = !!HATS[hat] && n === HATS[hat];
     const h = HAIR[hair];
     const b = BEARDS[beard];
     const { uLen, uLay, uBeard, uHat, uHow } = this.set;
@@ -234,6 +261,45 @@ export class Head {
     this.detail(100, true);
   }
 
+  /** His hats' cloth, which has the mark on it. (Called once, when they have the shader they're lit with.) */
+  marked(mat) {
+    const was = mat.onBeforeCompile;
+    this.mark ||= { uMark: { value: null }, uMarkAt: { value: new THREE.Vector4() }, uMarkOn: { value: new THREE.Vector3() }, uThread: { value: new THREE.Color() } };
+    mat.onBeforeCompile = (sh, r) => {
+      was?.call(mat, sh, r);
+      Object.assign(sh.uniforms, this.mark);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHat;').replace('#include <begin_vertex>', '#include <begin_vertex>\n  vHat = vec3( position.xy, normal.z * step( 0.05, position.z ) );');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vHat;\nuniform sampler2D uMark;\nuniform vec4 uMarkAt;\nuniform vec3 uMarkOn, uThread;\nfloat sewn = 0.0;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          vec2 spot = ( vHat.xy - vec2( 0.0, uMarkOn.x ) ) / uMarkOn.y + 0.5;
+          if ( uMarkOn.z > 0.5 && vHat.z > 0.1 && spot.x > 0.0 && spot.x < 1.0 && spot.y > 0.0 && spot.y < 1.0 ) {
+            vec2 ink = texture2D( uMark, uMarkAt.xy + spot * uMarkAt.z ).rg;
+            sewn = smoothstep( 0.35, 0.65, ink.r );
+            vec3 thread = mix( uThread, vec3( 0.86, 0.48, 0.05 ), smoothstep( 0.3, 0.7, ink.g ) );
+            thread *= 0.9 + 0.1 * sin( ( vHat.x + vHat.y * 0.6 ) * 4200.0 ); // (rows of stitches)
+            diffuseColor.rgb = mix( diffuseColor.rgb * ( 1.0 - 0.35 * smoothstep( 0.02, 0.3, ink.r ) ), thread, sewn );
+          }`);
+    };
+    const key = mat.customProgramCacheKey;
+    mat.customProgramCacheKey = () => `${key ? key.call(mat) : ''}-marked`;
+    mat.needsUpdate = true;
+  }
+
+  logo(hat, name, cap) {
+    if (!this.mark) return;
+    const at = logoAt(name);
+    const { uMark, uMarkAt, uMarkOn, uThread } = this.mark;
+    if (!uMark.value) {
+      uMark.value = Head.sheet ||= new THREE.CanvasTexture(logoSheet());
+      uMark.value.anisotropy = 4;
+    }
+    uMarkOn.value.set(hat === 'Visor' ? 1.7155 : 1.7245, hat === 'Visor' ? 0.03 : 0.047, at && hat !== 'None' ? 1 : 0);
+    if (at) uMarkAt.value.set(...at, 0);
+    const c = uThread.value.set(cap);
+    c.set(0.21 * c.r + 0.72 * c.g + 0.07 * c.b > 0.25 ? '#1f2a44' : '#f2f2f0');
+  }
+
   /** px: how many pixels a metre of him takes on screen; ahead: seen from in front. */
   detail(px, ahead) {
     this.base.visible = this.any && px > 25;
@@ -241,6 +307,5 @@ export class Head {
     this.hair.visible = this.long > 0 && px > 25;
     this.set.uLayers.value = n;
     this.hair.geometry.instanceCount = n;
-    if (this.badge) this.badge.visible = ahead && px > 60;
   }
 }

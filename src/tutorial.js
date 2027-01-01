@@ -19,7 +19,7 @@ const TOUR = [
   {
     target: ['padFoot'],
     title: 'Club',
-    text: '<b>Tap the club</b>, or its name here, and pick another. Under the list you can drag the <b>club face</b> or the <b>feet</b> to change the loft or your stance. Putting, <b>− and +</b> here make the pad’s scale shorter or longer.',
+    text: '<b>Tap the club’s name</b> and pick another. Under the list you can drag the <b>club face</b> or the <b>feet</b> to change the loft or your stance. Putting, <b>− and +</b> here make the pad’s scale shorter or longer.',
   },
   {
     target: ['pad'],

@@ -4,7 +4,7 @@
 // all stands on the same ground as the swing's judged on (see view() in swing.js, whose sums the shaders below repeat).
 import { groundArt, bladesOf } from './closeup.js';
 import { SUN } from './clubart.js';
-import { ballPhoto } from './ballart.js';
+import { ballPhoto, ballId } from './ballart.js';
 
 const HEAD = `#version 300 es
 precision highp float;
@@ -447,6 +447,6 @@ export class Turf {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   ball(x, y, r, o = {}) {
-    this.put(this.picture('ball', ballPhoto), x, y, { r, kind: 1, ...o });
+    this.put(this.picture('ball' + ballId(), ballPhoto), x, y, { r, kind: 1, ...o });
   }
 }

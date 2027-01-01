@@ -29,6 +29,8 @@ export const ORDER = ['basic', 'low', 'medium', 'high'];
 export const slower = (key) => (key === 'phone' ? null : key === 'low' && window.matchMedia?.('(pointer: coarse)').matches ? 'phone' : ORDER[ORDER.indexOf(key) - 1] || null);
 export const SETTINGS = { auto: 'Auto', high: 'High', medium: 'Medium', low: 'Low', phone: 'Phone (Fastest)' };
 /** Is this a phone (or a small tablet)? A finger for a pointer, and a small screen. */
+/** …or an iPad, or anything else that's held and touched and is that big. */
+export const onTablet = () => !!window.matchMedia?.('(pointer: coarse)').matches && Math.min(screen.width, screen.height) >= 700;
 export const onPhone = () => !!window.matchMedia?.('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 700;
 
 /** The graphics chip's name, tidied, and what kind it is: none (the processor's doing it all), basic, mobile or strong. */

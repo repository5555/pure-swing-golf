@@ -1,6 +1,8 @@
 // A real-looking golf ball for the 2D canvases (swing pad, spin ball, tutorial)
 // and a dimple bump map for the 3D ball.
 
+import { printMark } from './logos.js';
+
 /** Points spread evenly over a sphere (golden spiral). */
 function spherePoints(n) {
   const pts = [];
@@ -19,12 +21,70 @@ const cache = new Map();
 const BIG = 384;
 let big = null;
 /**
+ * Which ball it is: null for a plain white one, or { id, color, ink, mark, word, no, lines: 'side' | 'bands' | 'rail' | '', half: its other side's colour }
+ * (see career/shop.js): what's printed on it, as it looks from the front.
+ */
+let LOOK = null;
+const made = new Map();
+export const ballId = () => LOOK?.id || '';
+export const ballColor = () => LOOK?.color || '#ffffff';
+export function playBall(look) {
+  if ((look?.id || '') === ballId()) return false;
+  LOOK = look || null;
+  big = made.get(ballId()) || null;
+  cache.clear();
+  return true;
+}
+/** What's on the cover, seen square on. */
+function cover(n, L) {
+  const c = document.createElement('canvas');
+  c.width = c.height = n;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.fillStyle = L.color || '#ffffff';
+  x.fillRect(0, 0, n, n);
+  x.translate(n / 2, n / 2);
+  x.rotate(-0.2);
+  if (L.half) {
+    x.fillStyle = L.half;
+    x.fillRect(-n, n * 0.13, n * 2, n);
+  }
+  x.fillStyle = L.ink;
+  x.strokeStyle = L.ink;
+  const s = n * 0.15;
+  if (L.lines === 'bands') for (const y of [-0.2, 0.16]) x.fillRect(-n, n * y, n * 2, n * 0.035);
+  if (L.lines === 'rail') for (const [y, w] of [[0.212, 0.008], [0.233, 0.02], [0.266, 0.008]]) x.fillRect(-n * 0.22, n * y, n * 0.44, n * w);
+  if (L.lines === 'side') {
+    x.fillRect(-n * 0.2, n * 0.212, n * 0.4, n * 0.01);
+    for (const q of [-1, 1]) {
+      x.beginPath();
+      x.moveTo(q * n * 0.25, n * 0.217);
+      x.lineTo(q * n * 0.19, n * 0.193);
+      x.lineTo(q * n * 0.19, n * 0.241);
+      x.fill();
+    }
+  }
+  if (L.mark) printMark(x, L.mark, -s / 2, -s * 1.02, s, L.ink, L.color || '#fff');
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  if (L.word) {
+    x.font = `700 ${n * 0.058}px "Barlow Condensed", "Arial Narrow", sans-serif`;
+    x.fillText(L.word, 0, n * (L.mark ? 0.045 : -0.02), n * 0.5);
+  }
+  if (L.no) {
+    x.fillStyle = L.noInk || '#b3222c';
+    x.font = `700 ${n * 0.052}px "Barlow Condensed", "Arial Narrow", sans-serif`;
+    x.fillText(L.no, 0, n * 0.108);
+  }
+  return x.getImageData(0, 0, n, n).data;
+}
+/**
  * The ball, front-on, worked out dot by dot like a photo of one: every dimple a little hollow in the surface, lit by the sun from the
  * upper left, blue sky from above and light off the grass from below, with a gloss coat. Done once, at one size; the rest are scaled
  * from it, so it costs nothing to have on screen.
  */
 function photoBall() {
   if (big) return big;
+  const print = LOOK ? cover(BIG, LOOK) : null;
   const n = BIG;
   const R = n / 2 - 1.5;
   const c = document.createElement('canvas');
@@ -96,13 +156,29 @@ function photoBall() {
       const gloss = 0.85 * s ** 150 + 0.13 * s ** 18 + 0.05 * clamp01(1 - Math.abs(ny - 0.72) / 0.16) * (1 - Z);
       const rim = 0.16 * (1 - Z) ** 4 * up;
       const o = k * 4;
-      img.data[o] = tone(0.88 * (1.0 * key + shade * (0.15 * up + 0.035) + 0.085 * down) + gloss + rim * 0.85);
-      img.data[o + 1] = tone(0.88 * (0.965 * key + shade * (0.18 * up + 0.04) + 0.15 * down) + gloss + rim * 0.95);
-      img.data[o + 2] = tone(0.86 * (0.9 * key + shade * (0.24 * up + 0.04) + 0.045 * down) + gloss + rim);
+      // (the colour of it, and the print: bent round the side as it goes)
+      let [cr, cg, cb] = [1, 1, 1];
+      if (print) {
+        const w = q > 0.001 ? Math.asin(Math.min(1, q)) / (q * 1.45) : 1 / 1.45;
+        const u = Math.max(0, Math.min(n - 1, Math.round(n / 2 + X * w * (n / 2)))) + n * Math.max(0, Math.min(n - 1, Math.round(n / 2 - Y * w * (n / 2))));
+        [cr, cg, cb] = [0, 1, 2].map((c) => (print[u * 4 + c] / 255) ** 2.2);
+      }
+      img.data[o] = tone(cr * 0.88 * (1.0 * key + shade * (0.15 * up + 0.035) + 0.085 * down) + gloss + rim * 0.85);
+      img.data[o + 1] = tone(cg * 0.88 * (0.965 * key + shade * (0.18 * up + 0.04) + 0.15 * down) + gloss + rim * 0.95);
+      img.data[o + 2] = tone(cb * 0.86 * (0.9 * key + shade * (0.24 * up + 0.04) + 0.045 * down) + gloss + rim);
       img.data[o + 3] = 255 * edge;
     }
   ctx.putImageData(img, 0, 0);
+  made.set(ballId(), c);
   return (big = c);
+}
+/** …of another ball than the one in play. */
+export function photoOf(look) {
+  const was = LOOK;
+  playBall(look);
+  const c = photoBall();
+  playBall(was);
+  return c;
 }
 /** That picture itself. */
 export const ballPhoto = () => photoBall();

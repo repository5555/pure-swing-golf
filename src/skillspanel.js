@@ -33,6 +33,12 @@ export function skillsPanel(game, onChange) {
     changed('conf');
     syncPanel();
   });
+  // (to try: how tense it is, whatever's really going on. It's never kept)
+  $('sk-tense').addEventListener('input', (e) => {
+    G.tense = +e.target.value / 100;
+    changed('tense');
+    syncPanel();
+  });
   $('skOn').addEventListener('click', () => {
     G.skills.on = !G.skills.on;
     changed('on');
@@ -61,6 +67,7 @@ export function skillsPanel(game, onChange) {
   $('skClose').addEventListener('click', () => openPanel(false));
   window.addEventListener('keydown', (e) => e.key === 'Escape' && panelOpen() && openPanel(false));
 }
+export const tenseName = (t) => (!t ? 'Off' : t < 0.35 ? 'A Few Butterflies' : t < 0.6 ? 'Nervous' : t < 0.85 ? 'Heart Pounding' : 'To Win It All');
 /** (Moving anything means you want to see what it does.) */
 function turnOn() {
   if (G.skills.on) return;
@@ -99,6 +106,9 @@ export function syncPanel() {
   $('sk-conf').value = G.conf;
   $('sk-conf').style.setProperty('--at', G.conf + '%');
   $('skv-conf').textContent = G.hot ? 'In the Zone' : Math.round(G.conf);
+  $('sk-tense').value = Math.round((G.tense || 0) * 100);
+  $('sk-tense').style.setProperty('--at', (G.tense || 0) * 100 + '%');
+  $('skv-tense').textContent = tenseName(G.tense);
   $('skAll').textContent = Math.round(SKILLS.reduce((a, { id }) => a + v[id], 0) / SKILLS.length);
   for (const b of $('skPresets').children) b.classList.toggle('on', on && SKILLS.every(({ id }) => PRESETS[b.dataset.p][1][id] === v[id]));
   $('skOn').setAttribute('aria-checked', String(on));

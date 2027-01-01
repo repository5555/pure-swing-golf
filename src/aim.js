@@ -15,7 +15,36 @@ export class Aimer {
     this.looked = api.hasLooked;
     $('aimTip').classList.toggle('hidden', this.looked);
     this.art = $('aimArt').getContext('2d');
-    $('aimRing').addEventListener('click', () => this.open(!this.on));
+    // (a tap on it goes up high; a drag moves it from where you stand)
+    const ring = $('aimRing');
+    let hold = null;
+    ring.addEventListener('pointerdown', (e) => {
+      hold = { id: e.pointerId, x: acrossOf(e), x0: e.clientX, y0: e.clientY, moved: false };
+      try {
+        ring.setPointerCapture(e.pointerId);
+      } catch {
+        /* (let go already) */
+      }
+    });
+    ring.addEventListener('pointermove', (e) => {
+      if (hold?.id !== e.pointerId) return;
+      if (!hold.moved && Math.hypot(e.clientX - hold.x0, e.clientY - hold.y0) < 6) return;
+      if (hold.moved) this.api.turn(acrossOf(e) - hold.x, e.timeStamp);
+      hold.moved = true;
+      hold.x = acrossOf(e);
+    });
+    const drop = (e) => {
+      if (hold?.id !== e.pointerId) return;
+      if (hold.moved) this.api.turned();
+      this.dragged = hold.moved;
+      hold = null;
+    };
+    ring.addEventListener('pointerup', drop);
+    ring.addEventListener('pointercancel', drop);
+    ring.addEventListener('click', () => {
+      if (this.dragged) return void (this.dragged = false);
+      this.open(!this.on);
+    });
     $('aimDone').addEventListener('click', () => this.open(false));
     for (const [id, by] of [['aimDraw', 0.5], ['aimFade', -0.5]])
       $(id).addEventListener('click', () => {
@@ -79,7 +108,7 @@ export class Aimer {
     // (take hold of the ring and it keeps its place under your finger; anywhere else you're turning the picture, or, with just a tap, sending it there)
     const p = this.at;
     const near = p && Math.hypot(p.x - acrossOf(e), p.y - e.clientY) < 52;
-    if (near) this.drag = { id: e.pointerId, dx: p.x - acrossOf(e), dy: p.y - e.clientY };
+    if (near) this.drag = { id: e.pointerId, x: p.x, y: p.y, fx: acrossOf(e), fy: e.clientY };
     else this.swing = { id: e.pointerId, x: acrossOf(e), y: e.clientY, far: 0 };
   }
   spread() {
@@ -107,7 +136,10 @@ export class Aimer {
       return;
     }
     if (this.drag?.id !== e.pointerId) return;
-    this.put(acrossOf(e) + this.drag.dx, e.clientY + this.drag.dy);
+    // (it goes slower than your finger, so you can put it just where you want it)
+    const D = this.drag;
+    const k = this.G.club?.putter ? 0.3 : 0.5;
+    this.put(D.x + (acrossOf(e) - D.fx) * k, D.y + (e.clientY - D.fy) * k);
   }
   /** The ring to a point on the screen. */
   put(x, y) {
@@ -172,7 +204,7 @@ export class Aimer {
     const { G, view } = this;
     if (this.on && !show) this.open(false);
     const putt = !!G.club?.putter;
-    if (!show || (putt && !this.on)) return this.clear();
+    if (!show) return this.clear();
     const c = view.camera;
     const e = c.matrixWorld.elements;
     const [w, h] = [window.innerWidth, window.innerHeight];
@@ -212,14 +244,14 @@ export class Aimer {
     ctx.lineCap = ctx.lineJoin = 'round';
     if (this.on && this.told !== [G.shape, G.clubIdx, Math.round(G.aimDist)].join()) this.say();
     if (this.on) this.drawPlan(ctx, T, p, putt, now);
-    else if (ok) this.drawMark(ctx, T, p);
+    else if (ok) this.drawMark(ctx, T, p, putt);
   }
 
   /** From behind the ball: a small gold ring lying where it should land, and how far that is standing over it. */
-  drawMark(ctx, T, p) {
+  drawMark(ctx, T, p, putt) {
     // (far off it'd be too small to see: never less than so many dots across)
     const px = window.innerHeight / (2 * Math.tan((this.view.camera.fov * Math.PI) / 360)) / p.far;
-    const r = Math.max(Math.min(3, this.G.aimDist * 0.025), 9 / px);
+    const r = putt ? Math.max(0.05, 7 / px) : Math.max(Math.min(3, this.G.aimDist * 0.025), 9 / px);
     const pts = this.hoop(T.x, T.y, r);
     if (pts) {
       ctx.save();
@@ -243,7 +275,20 @@ export class Aimer {
     ctx.moveTo(p.x, top);
     ctx.lineTo(p.x, p.y);
     ctx.stroke();
-    say(ctx, `${Math.round(this.G.aimDist)}`, p.x, top - 9, 17, '#fff');
+    say(ctx, putt ? this.beside() : `${Math.round(this.G.aimDist)}`, p.x, top - 9, putt ? 15 : 17, '#fff');
+  }
+
+  /** A putt: how far to one side of the hole you're sending it. */
+  beside() {
+    const { G } = this;
+    const { pin } = G.hole;
+    const off = Math.sin(G.aim - headingTo(G.ball.x, G.ball.y, pin.x, pin.y)) * G.aimDist * 36; // (inches, + to the right)
+    const n = Math.abs(off);
+    const way = off > 0 !== HAND.left ? 'Right' : 'Left';
+    if (n < 0.6) return 'Center';
+    if (n < 2.2) return `Inside ${way}`;
+    if (n < 3.2) return `${way} Edge`;
+    return n < 24 ? `${Math.round(n)} in ${way}` : `${(n / 12).toFixed(1)} ft ${way}`;
   }
 
   /** From up high: the whole shot. Its flight through the air with the light under it, where it comes down, and where it runs on to. */
@@ -378,7 +423,7 @@ export class Aimer {
       const pin = G.hole?.pin;
       const left = pin && G.mode !== 'range' ? dist(T.x, T.y, pin.x, pin.y) : 0;
       const up = Math.min(...(wide || [p]).map((q) => q.y)) - 20;
-      say(ctx, putt ? `${Math.round(d * 3)} ft` : `${Math.round(d)}`, p.x, up, 32, '#fff');
+      say(ctx, putt ? this.beside() : `${Math.round(d)}`, p.x, up, putt ? 24 : 32, '#fff');
       if (!putt && left > 12) say(ctx, `${Math.round(left)} left`, p.x, up - 25, 15, '#ffe08a');
     }
     for (const s of this.spots) {

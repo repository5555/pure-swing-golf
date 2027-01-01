@@ -2642,7 +2642,8 @@ export class ShotView {
 
   /**
    * What he makes of the green. read: { ball, skill (0–100), best (how to hole it: see bestPutt), aim (the heading he'd send it on) } or
-   * null. The worse at it, the fewer dots, and only where it's steep; the better, the more of the line it'll roll along.
+   * null. The worse at it, the fewer dots, and only where it's steep. They show which way the ground runs: where the ball will go on it, and
+   * so where to aim, is for you to work out. (read.line: it's drawn for you as well; nothing in the game asks for that now.)
    */
   setRead(read) {
     const sl = this.slope;
@@ -2656,8 +2657,8 @@ export class ShotView {
     const D = Math.hypot(pin.x - ball.x, pin.y - ball.y) || 1;
     const ux = (pin.x - ball.x) / D;
     const uy = (pin.y - ball.y) / D;
-    const many = s < 50 ? 0.1 + 0.3 * (s / 50) : 0.4 + 0.6 * ((s - 50) / 50);
-    const least = Math.max(0, 2.3 - s * 0.028); // (% slope: gentler than that and he doesn't notice)
+    const many = 0.07 + 0.5 * (s / 100) ** 1.4;
+    const least = Math.max(0.15, 2.5 - s * 0.026); // (% slope: gentler than that and he doesn't notice)
     const wide = 1.3 + 0.24 * D;
     for (const c of sl.cells) {
       const t = (c.x - ball.x) * ux + (c.y - ball.y) * uy;
@@ -2666,7 +2667,7 @@ export class ShotView {
       const near = (1 - Math.max(0, o / wide - 0.5) * 2) * (t < 0 ? 1 + t : t > D + 1 ? 1 - (t - D - 1) / 1.5 : 1);
       if (near > 0 && c.pct > least && c.rank < many * Math.min(1, near * 1.6)) sl.seen.push(c);
     }
-    if (best) {
+    if (best && read.line) {
       const share = clamp01((s - 42) / 48);
       const gap = Math.max(0.32, D / 40);
       let run = 0;
@@ -2684,7 +2685,7 @@ export class ShotView {
         run += l;
       }
     }
-    sl.spot = read.aim == null ? null : { x: ball.x + Math.sin(read.aim) * D, y: ball.y - Math.cos(read.aim) * D };
+    sl.spot = read.aim == null || !read.line ? null : { x: ball.x + Math.sin(read.aim) * D, y: ball.y - Math.cos(read.aim) * D };
     const at = sl.mesh.geometry.attributes;
     sl.seen.forEach((c, i) => {
       at.color.array.set(c.col, i * 3);
@@ -3906,6 +3907,101 @@ export class ShotView {
     pic.depthTexture.dispose();
     pic.dispose();
     for (const o of shady) o.castShadow = true;
+    if (lids) lids.visible = shut;
+    go.root.visible = seen;
+    neck.forEach((b, i) => b.quaternion.copy(kept[i]));
+    go.root.rotation.y = turn;
+    go.root.updateWorldMatrix(true, true);
+    r.shadowMap.needsUpdate = true;
+    return out;
+  }
+
+  /**
+   * A picture of him by himself against a plain wall, w × h pixels: all of him, or some part of what he's wearing (see VIEWS below).
+   * It's drawn over this frame, like the one above: the next goes on top.
+   */
+  studio(what = 'full', w = 300, h = 460, wall = 0x55675d) {
+    const go = this.golfer;
+    const r = this.renderer;
+    const el = r.domElement;
+    const k = Math.min(2, el.width / w, el.height / h);
+    const [W, H] = [Math.round(w * k), Math.round(h * k)];
+    const pic = this.stage.picture(W, H, 4);
+    const neck = go.m?.neck || [];
+    const kept = neck.map((b) => b.quaternion.clone());
+    const turn = go.root.rotation.y;
+    // where to look (up from his feet, or 'hat', 'hand', 'feet'), from which way round, how high above it, how far off, how wide
+    const V = { full: [0.93, 0.42, 0.25, 7, 17], top: [1.32, 0.42, 0.1, 3.6, 12.6], hat: ['head', 0.62, 0.1, 2.3, 9], slacks: [0.62, 0.5, 0.15, 4.4, 15], shoes: ['feet', 0.95, 0.62, 2.2, 13], glove: ['hand', -0.75, 0.12, 1.7, 10] }[what] || [0.93, 0.42, 0.25, 7, 17];
+    go.root.updateWorldMatrix(true, true);
+    if (neck[1]) {
+      // (his head up, if it's down at the ball)
+      const up = -0.06 - Math.asin(new THREE.Vector3(0, 0, 1).transformDirection(neck[1].matrixWorld).y);
+      neck.forEach((b) => (b.rotation.x -= up / 2));
+      go.root.updateWorldMatrix(true, true);
+    }
+    const way = new THREE.Vector3(0, 0, 1).transformDirection(neck[0] ? neck[0].matrixWorld : go.root.matrixWorld);
+    go.root.rotation.y += Math.atan2(SUN_DIR.x, SUN_DIR.z) - Math.atan2(way.x, way.z) + 0.45;
+    go.root.updateWorldMatrix(true, true);
+    const facing = Math.atan2(SUN_DIR.x, SUN_DIR.z) + 0.45;
+    const at = new THREE.Vector3();
+    const spot = (b) => b && at.setFromMatrixPosition(b.matrixWorld);
+    const base = go.root.position;
+    if (V[0] === 'head' && spot(neck[1])) at.y += 0.115;
+    else if (V[0] === 'feet' && go.m?.legs) {
+      spot(go.m.legs[0].foot);
+      const a = at.clone();
+      spot(go.m.legs[1].foot);
+      at.lerp(a, 0.5).addScaledVector(new THREE.Vector3(Math.sin(facing), 0, Math.cos(facing)), 0.06);
+      at.y -= 0.03;
+    } else if (V[0] === 'hand' && go.m?.arms) spot(go.m.arms.L.hand);
+    else {
+      const n = neck[0] ? new THREE.Vector3().setFromMatrixPosition(neck[0].matrixWorld) : base;
+      at.set((base.x + n.x) / 2, base.y + (+V[0] || 0.93), (base.z + n.z) / 2);
+    }
+    const cam = new THREE.PerspectiveCamera(V[4], w / h, 0.1, 4000);
+    const a = facing - V[1];
+    cam.position.set(at.x + Math.sin(a) * V[3] * Math.cos(V[2]), at.y + V[3] * Math.sin(V[2]), at.z + Math.cos(a) * V[3] * Math.cos(V[2]));
+    cam.lookAt(at);
+    cam.updateMatrixWorld(true);
+    // everything else out of the way
+    const hid = [];
+    const keep = new Set();
+    for (let o = go.root; o; o = o.parent) keep.add(o);
+    for (const o of this.scene.children) if (!keep.has(o) && o.visible && !o.isLight && !o.isDirectionalLightTarget) {
+      let lit = false;
+      o.traverse((q) => (lit ||= q.isLight));
+      if (!lit) hid.push(o), (o.visible = false);
+    }
+    const back = this.scene.background;
+    this.scene.background = new THREE.Color(wall);
+    const seen = go.root.visible;
+    go.root.visible = true;
+    const { lids } = go.m || {};
+    const shut = lids?.visible;
+    if (lids) lids.visible = false;
+    go.m?.head?.detail(2600, true);
+    r.shadowMap.needsUpdate = true;
+    const vp = r.getViewport(new THREE.Vector4());
+    r.setRenderTarget(pic);
+    r.render(this.scene, cam);
+    const S = this.stage;
+    const pr = r.getPixelRatio();
+    r.setRenderTarget(null);
+    r.setViewport(0, 0, W / pr, H / pr);
+    S.plain.uniforms.tMap.value = pic.texture;
+    S.plain.uniforms.uPart.value.set(0, 0, 1, 1);
+    S.over(S.plain, null);
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const c = out.getContext('2d');
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(el, 0, el.height - H, W, H, 0, 0, w, h);
+    r.setViewport(vp);
+    pic.depthTexture.dispose();
+    pic.dispose();
+    this.scene.background = back;
+    for (const o of hid) o.visible = true;
     if (lids) lids.visible = shut;
     go.root.visible = seen;
     neck.forEach((b, i) => b.quaternion.copy(kept[i]));

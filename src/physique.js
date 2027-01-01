@@ -37,6 +37,33 @@ const SHOE = new THREE.Vector3(0.8, 0.92, 0.72);
 export const BODIES = { real: { builds: BUILDS, tall: 1, tPose: false }, brian: { builds: BUILDS3, tall: 0.951, tPose: true, back: BACK4 } };
 export const USUAL = 'Athletic';
 
+const near = (v, at, by) => Math.exp(-(((v - at) / by) ** 2));
+/** A point of his head moved to where it is on that face. (Heights and depths as Version 4's is modelled: eyes at 1.648, chin 1.53, nose 0.15 out.) */
+function featured(F, p, out) {
+  const { x, y, z } = p;
+  const head = smooth((y - 1.515) / 0.035);
+  const front = smooth((z - 0.03) / 0.06);
+  const ax = Math.abs(x);
+  const s = Math.sign(x);
+  let k = 1 + (F.wide || 0) * head;
+  k += (F.jaw || 0) * near(y, 1.56, 0.034) * head + (F.cheek || 0) * near(y, 1.612, 0.026) * smooth((z + 0.02) / 0.05);
+  const nose = near(y, 1.62, 0.022) * smooth((z - 0.112) / 0.02) * (1 - smooth((ax - 0.012) / 0.014));
+  k += (F.noseWide || 0) * nose + (F.mouth || 0) * near(y, 1.575, 0.013) * front * (1 - smooth((ax - 0.03) / 0.02));
+  out.x += x * (k - 1);
+  out.x += s * ((F.eyes || 0) * near(y, 1.65, 0.012) * front * smooth(ax / 0.02) + (F.ears || 0) * near(y, 1.645, 0.035) * smooth((ax - 0.07) / 0.014) * (1 - smooth((z - 0.03) / 0.03)));
+  // (up from the collar to the eyes it's stretched, or shortened; above them it stays put, or his hat wouldn't fit)
+  const low = Math.min(0, y - 1.64);
+  out.y += low * (F.long || 0) * smooth((y - 1.49) / 0.045) * smooth((z + 0.07) / 0.08);
+  const chin = near(y, 1.54, 0.02) * front * (1 - smooth((ax - 0.018) / 0.03));
+  out.z += (F.chin || 0) * chin;
+  out.y -= Math.max(0, F.chin || 0) * 0.5 * chin;
+  out.z += (F.nose || 0) * (near(y, 1.62, 0.02) + 0.45 * near(y, 1.648, 0.016)) * smooth((z - 0.11) / 0.028) * (1 - smooth((ax - 0.006) / 0.016));
+  out.y -= (F.noseLow || 0) * nose;
+  out.z += (F.brow || 0) * near(y, 1.677, 0.011) * front * (1 - smooth((ax - 0.045) / 0.025));
+  out.z += (F.lips || 0) * near(y, 1.575, 0.01) * front * (1 - smooth((ax - 0.02) / 0.018));
+  return out;
+}
+
 /** Part of the way (k) from one build to another. */
 export function mix(a, b, k) {
   const m = (x, y) => (Array.isArray(x) ? x.map((v, i) => m(v, y[i])) : x + (y - x) * k);
@@ -133,6 +160,7 @@ export class Physique {
       out.x = (x + (out.x - x) * f) * j;
       out.z = z + (out.z - z) * f;
     }
+    if (this.face && p.y > 1.49) featured(this.face, p, out);
     out.multiplyScalar(w.trunk);
     if (w.still > 0) {
       if (w.shoe) out.addScaledVector(_p.copy(p).sub(this.sides[x > 0 ? 0 : 1].heel).multiply(SHOE).add(this.sides[x > 0 ? 0 : 1].heel), w.still);
@@ -170,7 +198,8 @@ export class Physique {
   }
 
   /** Give him this build. The swing has to be fitted to him again afterwards. */
-  apply(B) {
+  apply(B, face = null) {
+    this.face = this.body.back ? face : null; // (only Version 4's head is laid out as those are)
     for (const s of this.sides) {
       s.move.copy(s.away).multiplyScalar(B.out).y += B.rise;
       const d = _c.copy(s.move).applyMatrix3(s.toClav).toArray();

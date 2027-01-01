@@ -75,8 +75,34 @@ export const LEVELS = {
   medium: { ball: 23, tol: 1.6, sweet: 1.55, exit: 16, gate: 0.3, reach: 1.23, aim: 0.62, luck: 0.55, shank: 0.8, miss: 0.7, over: 0.75, risk: 0.75 },
   hard: { ball: 20.5, tol: 1.3, sweet: 1.3, exit: 12.5, gate: 0.24, reach: 1.12, aim: 0.8, luck: 0.77, shank: 0.7, miss: 0.85, over: 0.88, risk: 0.88 },
   expert: { ball: 18, tol: 1, sweet: 1.05, exit: 10, gate: 0.19, reach: 1, aim: 1, luck: 1, shank: 0.6, miss: 1, over: 1, risk: 1 },
+  // (a career's own: harder than Expert at 18, and about Medium for the best there is. See realism)
+  realism: { ball: 17, tol: 0.95, sweet: 1, exit: 9, gate: 0.17, reach: 1, aim: 1, luck: 1.1, shank: 0.6, miss: 1.05, over: 1.05, risk: 1.05 },
 };
+const REAL = { ...LEVELS.realism };
+/** How Realism is for somebody this good (0–99, all told). Gives true if that's changed. */
+export function realism(ovr) {
+  const k = Math.round(clamp((ovr - 44) / 46, 0, 1) * 50) / 50;
+  if (LEVELS.realism.at === k) return false;
+  const to = LEVELS.medium;
+  for (const id of Object.keys(REAL)) LEVELS.realism[id] = REAL[id] + (to[id] - REAL[id]) * k;
+  LEVELS.realism.at = k;
+  return true;
+}
 const BASE = { ...TUNING };
+/**
+ * How touchy the swing is. kind: 'auto', or what they've picked: 'gentle', 'sharp'. A tablet's swing is a whole arm's, not a thumb's: the
+ * finger goes twice as far in the same moment, so there it gets longer to do it in, and more room either side.
+ */
+export const TOUCH = { kind: 'auto', tablet: false };
+const TOUCHES = { gentle: [1.35, 1.12], auto: [1, 1], sharp: [0.85, 0.95] };
+const touchNow = () => {
+  const [k, t] = TOUCHES[TOUCH.kind] || TOUCHES.auto;
+  return TOUCH.tablet ? [k * 1.3, t * 1.2] : [k, t];
+};
+export function setTouch(kind, tablet = TOUCH.tablet) {
+  Object.assign(TOUCH, { kind: TOUCHES[kind] ? kind : 'auto', tablet });
+  setDifficulty(...lastSet);
+}
 /** The pad's own size: the ball and everything measured from it grow with it. */
 const PAD = { k: 1, w: 156 };
 let lastSet = ['medium'];
@@ -97,7 +123,9 @@ export function setDifficulty(level, zone = false, K = null) {
   const full = L.ball * (zone ? 1.4 : 1) * (K?.ball ?? 1);
   const ball = Math.min((full < 21 ? Math.max(9, full) : Math.min(24, 21 + (full - 21) * 0.15)) * PAD.k, PAD.w * 0.175);
   const hitR = ball + 0.55 * (Math.min(full, 40) * PAD.k - ball);
-  const tol = L.tol * (K?.tol ?? 1);
+  const [give, longer] = touchNow();
+  const tol = L.tol * (K?.tol ?? 1) * give;
+  const wide = 1 + (give - 1) * 0.6;
   const size = hitR / BASE.ballR;
   Object.assign(TUNING, BASE, {
     level: LEVELS[level] ? level : 'medium',
@@ -111,8 +139,9 @@ export function setDifficulty(level, zone = false, K = null) {
     paceTolerance: BASE.paceTolerance * tol,
     straightTolerance: BASE.straightTolerance * tol,
     spanScale: tol,
-    sweetSpot: BASE.sweetSpot * L.sweet * size,
-    strikeRadius: BASE.strikeRadius * L.reach * size,
+    sweetSpot: BASE.sweetSpot * L.sweet * size * wide,
+    strikeRadius: BASE.strikeRadius * L.reach * size * wide,
+    idealDownswing: (p) => BASE.idealDownswing(p) * longer,
     aim: L.aim,
     luck: L.luck * (zone ? 0.5 : 1) * (K?.luck ?? 1),
     shankAt: L.shank,
@@ -121,8 +150,8 @@ export function setDifficulty(level, zone = false, K = null) {
     bendFrom: BASE.bendFrom * tol,
     risk: L.risk * (zone ? 0.5 : 1),
     // (the harder the level, the narrower the gate and the mark; the better the golfer, the wider)
-    fan: [clamp(L.exit * (K?.gate ?? 1) * (zone ? 1.2 : 1), 7, 26), 46],
-    gate: clamp(L.gate * (K?.gate ?? 1) * (zone ? 1.25 : 1), 0.13, 0.52),
+    fan: [clamp(L.exit * (K?.gate ?? 1) * (zone ? 1.2 : 1) * wide, 7, 28), 46],
+    gate: clamp(L.gate * (K?.gate ?? 1) * (zone ? 1.25 : 1) * wide, 0.13, 0.55),
     tight: (K?.tight ?? BASE.tight) * (zone ? 0.9 : 1),
     ...(K && { warnAt: K.warnAt, redAt: K.redAt, strain: K.strain }),
   });
@@ -471,6 +500,16 @@ export function idealSwing(geo, power, putter, shape = 0) {
   return { samples, tB, tD };
 }
 
+/** How well that was struck, in one of three: 'good' (pure, solid), 'ok' (a bit off it) or 'bad'. r: a swing's result, or null for a miss. */
+export function toneOf(r) {
+  if (!r) return 'bad';
+  if (/Pure|Solid/.test(r.contactLabel)) return 'good';
+  if (/Topped|Chunked|Shank/.test(r.contactLabel) || (r.putter && r.contact < 0.45)) return 'bad';
+  return 'ok';
+}
+/** …and its colour: on the pad, and the ball's path through the air. */
+export const TONES = { good: [46, 226, 104], ok: [255, 212, 48], bad: [255, 62, 48] };
+
 /** A line through the points a stroke was made of, rounded off between them. */
 function through(ctx, pts, from = 0) {
   ctx.beginPath();
@@ -622,6 +661,7 @@ export class SwingPad {
       }
       return this.setSpinAt(p);
     }
+    this.byItself = false;
     // take hold of the face of the club (or anywhere near it): it comes to your finger as you draw it back, and the line with it
     const b = this.view(g).at(g.ballX, g.ballY);
     const grip = this.gripAt(g);
@@ -807,12 +847,11 @@ export class SwingPad {
       this.cancel(big && !cancelled ? 'Swing up through the ball to hit it' : '');
     } else if (this.phase === 'address') {
       this.phase = 'idle';
-      // (just a tap: on the ball, what to do with it; on the club, which one)
+      // (just a tap on the ball: what to do with it. The club's picked by its name, under the pad)
       const [a] = this.samples;
       const b = this.samples[this.samples.length - 1];
       if (!cancelled && e.timeStamp / 1000 - a.t < 0.45 && Math.hypot(b.x - a.x, b.y - a.y) < 8) {
-        if (!this.onBall) this.handlers.onClub?.();
-        else if (!this.isPutter && this.handlers.onSpin) this.openSpin(true);
+        if (this.onBall && !this.isPutter && this.handlers.onSpin) this.openSpin(true);
       }
     } else if (this.phase === 'through') {
       this.phase = 'idle';
@@ -835,13 +874,9 @@ export class SwingPad {
     return 0;
   }
 
-  /** The colour of how well that was hit: green off the middle, through yellow, to red for a bad one. */
+  /** The colour of how well that was hit: green, yellow or red. */
   strikeRGB() {
-    const r = this.trace?.result;
-    let bad = this.trace?.whiff ? 1.2 : this.strikeOff();
-    // (out of the middle, but fat or thin: that's not a green one)
-    if (r && !this.isPutter) bad = Math.max(bad, r.contact >= 0.9 ? 0 : r.contact >= 0.72 ? 0.22 : r.contact >= 0.5 ? 0.5 : 1);
-    return strikeColor(bad).join(',');
+    return TONES[toneOf(this.trace?.whiff ? null : this.trace?.result)].join(',');
   }
 
   /** Impact: a flash and a ring in the strike's colour, sparks off a pure one, and what you did, in words. b: the ball, on screen. */
@@ -1532,6 +1567,62 @@ export class SwingPad {
     putText(ctx, 'Done', w / 2, y + 0.5);
   }
 
+  /**
+   * Swings by itself, for a shot that's simulated: as hard as `power`, and about as well as somebody would. wild: how far from a perfect
+   * one, 0 … 1 and more. It goes through just as if a finger had drawn it. Gives false if it can't just now.
+   */
+  auto(power, wild = 0.5) {
+    if (!this.enabled || this.phase !== 'idle' || this.ghost) return false;
+    if (this.spinOpen) this.openSpin(false);
+    const g = this.geo;
+    const T = TUNING;
+    const bell = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(6.2832 * Math.random()) * wild;
+    const { samples } = idealSwing(g, power, this.isPutter, 0);
+    const line = this.isPutter ? null : this.callPath(g);
+    let top = 0;
+    samples.forEach((s, i) => s.y > samples[top].y && (top = i));
+    const t1 = samples[top].t;
+    const pace = Math.exp(bell() * 0.13);
+    const miss = clamp(bell() * 0.34, -1.1, 1.1) * T.strikeRadius;
+    const lean = bell() * 0.045;
+    const curl = bell() * 3.5;
+    for (const [i, s] of samples.entries()) {
+      const d = s.y - g.ballY;
+      if (line && this.shape) s.x = line.x(s.y);
+      if (i > top) s.t = t1 + (s.t - t1) * pace;
+      s.x += miss * (i > top ? 1 : i / top) + lean * d * (i > top ? 1 : 0.5) + curl * Math.sin((clamp(d / (g.lmax * power), 0, 1)) * Math.PI);
+    }
+    this.pointerId = 'auto';
+    this.byItself = true;
+    this.onBall = false;
+    this.held = { x: 0, y: 0, from: 0, k: 0 };
+    this.phase = 'address';
+    this.samples = [{ ...samples[0] }];
+    this.follow = [];
+    this.lastHead = this.trace = this.divot = null;
+    this.maxY = samples[0].y;
+    this.tilt = 0;
+    this.hint = false;
+    this.handlers.onAddress?.();
+    this.ghost = { samples, i: 1, at: performance.now() + 250 };
+    return true;
+  }
+  autoTick(now) {
+    const G = this.ghost;
+    if (!G) return;
+    const t = (now - G.at) / 1000;
+    while (this.ghost && G.i < G.samples.length && G.samples[G.i].t <= t) {
+      if (this.phase === 'idle' || this.pointerId !== 'auto') break; // (called off)
+      this.add({ ...G.samples[G.i++] });
+    }
+    if (G.i < G.samples.length && this.phase !== 'idle' && this.pointerId === 'auto') return;
+    this.ghost = null;
+    if (this.pointerId !== 'auto') return;
+    this.waiting?.();
+    this.phase = 'idle';
+    this.pointerId = null;
+  }
+
   /** How the ball's lying and what that costs, at the foot of the ground it's on: if there's anything to say about it. */
   drawLieName(ctx) {
     const l = this.lie;
@@ -1552,6 +1643,7 @@ export class SwingPad {
   }
 
   draw(now) {
+    this.autoTick(now);
     const { ctx, dpr, w, h } = this;
     const active = this.phase !== 'idle' && this.phase !== 'through';
     // (with no finger on it there's little going on: a few times a second is plenty, but for the burst at impact)

@@ -1,5 +1,5 @@
 // The gallery: people along the ropes, watching. Each is one flat picture that always faces the camera (as the far trees are), taken from
-// models/crowd.webp: 24 people, each in five poses, seen from up to 24 ways round. Their clothes are plain grey in it, and dyed here, so
+// models/crowd.webp: 36 people, each in five poses, seen from up to 24 ways round. Their clothes are plain grey in it, and dyed here, so
 // hardly any two are dressed the same. All of them together are one thing to draw, and the graphics chip does the work of turning them to
 // watch the ball and of their clapping, so a few thousand cost next to nothing.
 import * as THREE from 'three';
@@ -10,13 +10,13 @@ export const GALLERY = { grow: 'Fits the Moment', small: 'Small', medium: 'Mediu
 const SIZES = { small: 90, medium: 300, large: 750, huge: 1600 };
 const MOST = SIZES.huge;
 const FEW = 35; // whoever turns up for a beginner
-const ACROSS = 24;
+const ACROSS = 36;
 // (who's who in the picture: see devtest/crowd.js, which makes it)
-const WHO = { man: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 22], woman: [10, 11, 12, 13, 14, 15, 16], child: [17, 18], sat: [19, 20, 21], marshal: [23] };
+const WHO = { man: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 22, 27, 28, 29, 30, 32], woman: [10, 11, 12, 13, 14, 15, 16, 31, 33, 34], child: [17, 18], sat: [19, 20, 21], grass: [24, 25, 26, 24, 25], marshal: [23], press: [35] };
 const DRESS = new Set([11, 16]);
 // What they wear: [colour, how common]. Plenty of white and navy, as there is, then everything else, none of it loud.
-const TOPS = { man: [['#e6e3da', 15], ['#26324d', 9], ['#a9c4dc', 7], ['#3f6ea5', 6], ['#8d2f34', 4], ['#2f5a45', 5], ['#33353a', 7], ['#9aa1a6', 6], ['#c9b48d', 4], ['#c77f5a', 2], ['#7fa08a', 4], ['#d8a7a0', 2], ['#5b4a6b', 1.5], ['#d9b65c', 1.5], ['#4f7f8c', 4]], woman: [['#e8e4db', 14], ['#26324d', 6], ['#e3b3b0', 5], ['#a8cbd8', 5], ['#b5414a', 4], ['#33353a', 6], ['#8fb29a', 4], ['#d7cbe0', 3], ['#3f7f86', 4], ['#e6cf94', 3], ['#c46a52', 2.5], ['#567bb0', 4]], marshal: [['#1f4a6e', 1]] };
-const LOWS = { man: [['#c2ae88', 12], ['#2a3347', 9], ['#8b8f93', 7], ['#e6e2d8', 5], ['#3a3b3e', 7], ['#5f6a78', 5], ['#7d7656', 4], ['#a98f68', 4]], woman: [['#f0ede6', 9], ['#2a3347', 7], ['#c9b795', 6], ['#47566e', 6], ['#36373b', 6], ['#b98f92', 2], ['#8fa3b5', 3], ['#7a8a6c', 2]], marshal: [['#cbb994', 1]] };
+const TOPS = { man: [['#e6e3da', 15], ['#26324d', 9], ['#a9c4dc', 7], ['#3f6ea5', 6], ['#8d2f34', 4], ['#2f5a45', 5], ['#33353a', 7], ['#9aa1a6', 6], ['#c9b48d', 4], ['#c77f5a', 2], ['#7fa08a', 4], ['#d8a7a0', 2], ['#5b4a6b', 1.5], ['#d9b65c', 1.5], ['#4f7f8c', 4]], woman: [['#e8e4db', 14], ['#26324d', 6], ['#e3b3b0', 5], ['#a8cbd8', 5], ['#b5414a', 4], ['#33353a', 6], ['#8fb29a', 4], ['#d7cbe0', 3], ['#3f7f86', 4], ['#e6cf94', 3], ['#c46a52', 2.5], ['#567bb0', 4]], marshal: [['#1f4a6e', 1]], press: [['#d9a93c', 1]] };
+const LOWS = { man: [['#c2ae88', 12], ['#2a3347', 9], ['#8b8f93', 7], ['#e6e2d8', 5], ['#3a3b3e', 7], ['#5f6a78', 5], ['#7d7656', 4], ['#a98f68', 4]], woman: [['#f0ede6', 9], ['#2a3347', 7], ['#c9b795', 6], ['#47566e', 6], ['#36373b', 6], ['#b98f92', 2], ['#8fa3b5', 3], ['#7a8a6c', 2]], marshal: [['#cbb994', 1]], press: [['#2b2d31', 1]] };
 const line = (c) => new THREE.Color(c);
 const DYES = {};
 for (const [k, T] of [['tops', TOPS], ['lows', LOWS]]) DYES[k] = Object.fromEntries(Object.entries(T).map(([who, list]) => [who, list.map(([c, n]) => [line(c), n])]));
@@ -58,27 +58,12 @@ const PERSON = `
   attribute vec4 aWho; // which picture, how tall, how far down the ground is at the tip of their shadow, how much sun they're in
   attribute vec2 aDye; // what colour they've on, top and bottom`;
 
-function peopleMaterial() {
-  return new THREE.ShaderMaterial({
-    fog: true,
-    alphaToCoverage: true,
-    uniforms: THREE.UniformsUtils.merge([
-      THREE.UniformsLib.fog,
-      { uPic: { value: null }, uBall: { value: new THREE.Vector3() }, uSlow: { value: new THREE.Vector3() }, uIdle: { value: 1 }, uTime: { value: 0 }, uClap: { value: 0 }, uUp: { value: 0 }, uFilm: { value: 0 }, uFrom: { value: new THREE.Vector4(0, 0, 0, 1e4) }, uLight: { value: new THREE.Vector3(1, 1, 1) }, uSun: { value: new THREE.Vector2(0, 1) } },
-    ]),
-    vertexShader: `${PERSON}
-      uniform vec2 uSun; varying vec3 vTop; varying vec3 vLow; varying float vY; varying float vBelt;
-      vec3 unpack(float n) { vec3 c = vec3(floor(n / 65536.0), mod(floor(n / 256.0), 256.0), mod(n, 256.0)) / 255.0; return c * c; }
+/** What they're doing, and which picture of it, seen from the direction `to`. Used for the person, and again from the sun for the shadow. */
+const ACTS = `
       uniform vec3 uBall; uniform vec3 uSlow; uniform float uIdle; uniform float uTime; uniform float uClap; uniform float uUp; uniform float uFilm; uniform vec4 uFrom;
-      varying vec2 vUv; varying float vLit;
-      #include <fog_pars_vertex>
       float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
-      void main() {
-        float s = aAt.w;
-        vec3 cam = cameraPosition - aAt.xyz;
-        float far = length(cam.xz);
-        vec2 to = cam.xz / max(far, 1e-3);
-        // which way they face: towards the ball, more or less
+`;
+const DOING = `        // which way they face: towards the ball, more or less
         // (some are quicker to turn than others)
         vec2 b = mix(uBall.xz, uSlow.xz, h1(s + 13.0)) - aAt.xz;
         float face = atan(b.x, b.y) + (h1(s + 3.0) - 0.5) * 0.7;
@@ -110,6 +95,27 @@ function peopleMaterial() {
         float half2 = step(${DOWN}.0 - 0.5, row);
         row -= half2 * ${DOWN}.0;
         vec2 size = mix(vec2(0.95, 2.2), vec2(1.0936, 2.5), arms);
+        float flip = a < 0.0 ? -1.0 : 1.0;`;
+
+function peopleMaterial() {
+  return new THREE.ShaderMaterial({
+    fog: true,
+    alphaToCoverage: true,
+    uniforms: THREE.UniformsUtils.merge([
+      THREE.UniformsLib.fog,
+      { uPic: { value: null }, uBall: { value: new THREE.Vector3() }, uSlow: { value: new THREE.Vector3() }, uIdle: { value: 1 }, uTime: { value: 0 }, uClap: { value: 0 }, uUp: { value: 0 }, uFilm: { value: 0 }, uFrom: { value: new THREE.Vector4(0, 0, 0, 1e4) }, uLight: { value: new THREE.Vector3(1, 1, 1) }, uSun: { value: new THREE.Vector2(0, 1) } },
+    ]),
+    vertexShader: `${PERSON}${ACTS}
+      uniform vec2 uSun; varying vec3 vTop; varying vec3 vLow; varying float vY;
+      vec3 unpack(float n) { vec3 c = vec3(floor(n / 65536.0), mod(floor(n / 256.0), 256.0), mod(n, 256.0)) / 255.0; return c * c; }
+      varying vec2 vUv; varying float vLit;
+      #include <fog_pars_vertex>
+      void main() {
+        float s = aAt.w;
+        vec3 cam = cameraPosition - aAt.xyz;
+        float far = length(cam.xz);
+        vec2 to = cam.xz / max(far, 1e-3);
+        ${DOING}
         vec2 q = position.xy;
         vec2 side = vec2(to.y, -to.x);
         vec3 at = aAt.xyz;
@@ -118,7 +124,6 @@ function peopleMaterial() {
         at.y += (q.y * size.y - 0.03) * aWho.y + hop;
         // (never one of them up against the lens)
         float seen = step(4.5, far);
-        float flip = a < 0.0 ? -1.0 : 1.0;
         vUv = vec2((aWho.x + half2 * ${ACROSS}.0 + 0.5 + q.x * flip * 0.98) / ${ACROSS * 2}.0, 1.0 - (row + 1.0 - q.y * 0.995) / ${DOWN}.0);
         // (what sun there is, is on the side of them that's towards it)
         float front = dot(to, uSun);
@@ -126,14 +131,13 @@ function peopleMaterial() {
         vTop = unpack(aDye.x);
         vLow = unpack(aDye.y);
         vY = q.y * size.y;
-        vBelt = aWho.x > 18.5 && aWho.x < 21.5 && arms < 0.5 || aWho.x > 18.5 && aWho.x < 21.5 && pose > 3.5 ? 0.62 : 1.1;
         vec4 mvPosition = viewMatrix * vec4(at, 1.0);
         gl_Position = projectionMatrix * mvPosition * seen + vec4(0.0, 0.0, -2.0, 0.0) * (1.0 - seen);
         #include <fog_vertex>
       }`,
     fragmentShader: `
       uniform sampler2D uPic; uniform vec3 uLight;
-      varying vec2 vUv; varying float vLit; varying vec3 vTop; varying vec3 vLow; varying float vY; varying float vBelt;
+      varying vec2 vUv; varying float vLit; varying vec3 vTop; varying vec3 vLow; varying float vY;
       #include <common>
       #include <fog_pars_fragment>
       void main() {
@@ -143,8 +147,9 @@ function peopleMaterial() {
         vec3 c = t.rgb / pow(max(t.a, 0.2), 2.2);
         // (only what they're wearing is a plain grey)
         float hi = max(c.r, max(c.g, c.b));
-        float cloth = 1.0 - smoothstep(0.1, 0.24, (hi - min(c.r, min(c.g, c.b))) / max(hi, 0.004));
-        c *= mix(vec3(1.0), (vY > vBelt ? vTop : vLow) * 1.02, cloth);
+        float cloth = (1.0 - smoothstep(0.07, 0.15, abs(c.r - c.b) / max(hi, 0.004))) * (1.0 - smoothstep(0.2, 0.32, (hi - min(c.r, min(c.g, c.b))) / max(hi, 0.004)));
+        // (a touch of green in it's a top, of pink what's below the belt)
+        c *= mix(vec3(1.0), mix(vLow, vTop, smoothstep(-0.05, 0.05, (2.0 * c.g - c.r - c.b) / max(hi, 0.004))) * 0.95, cloth);
         // (and it's darker low down, in among the others' legs)
         c *= 0.72 + 0.28 * smoothstep(0.0, 1.0, vY);
         // (out of the sun it's the blue of the sky that lights them)
@@ -157,8 +162,8 @@ function peopleMaterial() {
   });
 }
 
-/** Their shadows: a soft shape on the ground, lying away from the sun. */
-function shadeMaterial(sun) {
+/** Their shadows: the picture of them as the sun sees them, laid down on the grass, softer the farther from their feet; and the dark under their shoes. */
+function shadeMaterial(sun, people) {
   const l = Math.hypot(sun.x, sun.z);
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -166,26 +171,35 @@ function shadeMaterial(sun) {
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -6,
-    uniforms: { uAway: { value: new THREE.Vector3(-sun.x / l, -sun.z / l, l / sun.y) } },
-    vertexShader: `${PERSON}
-      uniform vec3 uAway; varying vec2 vQ; varying float vFade;
+    uniforms: { ...people.uniforms, uAway: { value: new THREE.Vector3(-sun.x / l, -sun.z / l, l / sun.y) } }, // (the same ones, so they move together)
+    vertexShader: `${PERSON}${ACTS}
+      uniform vec3 uAway; varying vec2 vUv; varying vec2 vAt; varying float vUp; varying float vFade; varying float vSun;
       void main() {
-        vQ = vec2(position.x * 2.0, position.y);
-        float len = 1.95 * uAway.z * aWho.y;
-        float along = position.y * (len + 0.3) - 0.15;
+        float s = aAt.w;
+        vec2 to = -uAway.xy;
+        ${DOING}
+        float tall = size.y * uAway.z * aWho.y;
+        // (it starts a little behind them, for the dark round their feet)
+        float along = mix(-0.5, tall, position.y);
+        float wide = size.x * 1.05 * aWho.y;
         vec3 at = aAt.xyz;
-        at.xz += uAway.xy * along + vec2(-uAway.y, uAway.x) * position.x * 0.62;
-        at.y += aWho.z * clamp(along / len, 0.0, 1.0) + 0.02;
+        at.xz += uAway.xy * along + vec2(to.y, -to.x) * position.x * wide;
+        at.y += aWho.z * clamp(along / max(tall, 0.1), 0.0, 1.0) + 0.02;
+        vUp = along / tall;
+        vAt = vec2(position.x * wide, along);
+        vUv = vec2((aWho.x + half2 * ${ACROSS}.0 + 0.5 + position.x * flip * 0.98) / ${ACROSS * 2}.0, 1.0 - (row + 1.0 - vUp * 0.995) / ${DOWN}.0);
+        vSun = smoothstep(0.55, 0.9, aWho.w);
         float far = distance(cameraPosition.xz, aAt.xz);
         vFade = 1.0 - smoothstep(130.0, 200.0, far);
         gl_Position = far > 200.0 || far < 4.5 ? vec4(0.0, 0.0, -2.0, 0.0) : projectionMatrix * viewMatrix * vec4(at, 1.0);
       }`,
     fragmentShader: `
-      varying vec2 vQ; varying float vFade;
+      uniform sampler2D uPic; varying vec2 vUv; varying vec2 vAt; varying float vUp; varying float vFade; varying float vSun;
       void main() {
-        float w = mix(0.55, 0.95, smoothstep(0.0, 0.5, vQ.y)) * (1.0 - 0.55 * smoothstep(0.78, 0.9, vQ.y));
-        float a = (1.0 - smoothstep(w * 0.55, w, abs(vQ.x))) * smoothstep(0.0, 0.05, vQ.y) * (1.0 - smoothstep(0.9, 1.0, vQ.y));
-        gl_FragColor = vec4(0.02, 0.03, 0.05, a * 0.42 * vFade);
+        float a = vUp > 0.004 ? texture2D(uPic, vUv, 0.6 + 2.2 * vUp).a * (0.6 - 0.14 * vUp) * vSun : 0.0;
+        vec2 d = vAt / vec2(0.34, 0.3);
+        a = max(a, 0.52 * exp(-dot(d, d) * 1.6));
+        gl_FragColor = vec4(0.015, 0.025, 0.045, a * vFade);
       }`,
   });
 }
@@ -376,14 +390,14 @@ export function lineUp(hole, H, most, sun = { x: -18, y: 30, z: -12 }) {
       if (!p) continue;
       for (let r = 0; r < rows; r++) {
         if (rnd() > apart) continue;
-        const o = 1.1 + r * 0.95 + rnd() * 0.45;
+        const o = 1.1 + r * 0.8 + rnd() * 0.4;
         const j = (rnd() - 0.5) * 0.7;
         const x = p[0] + p[2] * o - p[3] * j;
         const y = p[1] + p[3] * o + p[2] * j;
         if (!inside(x, y) || !clear(x, y) || !fits(x, y, 0.6) || steep(x, y) > 0.62) continue;
         const v = to ? view(x, y, to) : 0;
         if (v == null) continue;
-        out.push({ x, z: y, r, rank: draw + r * 0.5 + knot + rnd() * 1.1 - v });
+        out.push({ x, z: y, r, rank: draw + r * 0.34 + knot + rnd() * 1.1 - v });
       }
     }
     // the rope: straight runs from stake to stake
@@ -543,17 +557,19 @@ export function lineUp(hole, H, most, sun = { x: -18, y: 30, z: -12 }) {
     return false;
   };
   let marshals = 0;
+  let press = 0;
   out.forEach((p, i) => {
     p.y = H(p.x, p.z);
     p.seed = rnd();
     // (children and chairs at the front where there's something to see; the rest as they come)
     const k = rnd();
-    const kind = p.r === 0 && i > 12 && marshals < 4 && k < 0.03 ? 'marshal' : p.r < 2 && k < (p.r ? 0.16 : 0.3) ? (k < 0.1 ? 'child' : 'sat') : rnd() < 0.56 ? 'man' : 'woman';
+    const kind = p.r === 0 && i > 12 && marshals < 4 && k < 0.03 ? 'marshal' : p.r === 0 && i > 60 && press < 5 && k > 0.96 ? 'press' : p.r < 2 && k < (p.r ? 0.16 : 0.44) ? (k < 0.1 ? 'child' : p.r === 0 && k > 0.22 ? 'grass' : 'sat') : rnd() < 0.56 ? 'man' : 'woman';
     marshals += kind === 'marshal';
+    press += kind === 'press';
     p.who = WHO[kind][Math.floor(rnd() * WHO[kind].length)];
-    const she = kind === 'woman' || p.who === 18 || p.who === 20;
-    p.tall = kind === 'child' ? 0.6 + rnd() * 0.22 : (she ? 0.88 : 0.95) + rnd() * 0.1;
-    const of = kind === 'marshal' ? 'marshal' : she ? 'woman' : 'man';
+    const she = kind === 'woman' || p.who === 18 || p.who === 20 || p.who === 25;
+    p.tall = p.who === 26 ? 0.72 + rnd() * 0.1 : kind === 'child' ? 0.6 + rnd() * 0.22 : (she ? 0.88 : 0.95) + rnd() * 0.1;
+    const of = kind === 'marshal' || kind === 'press' ? kind : she ? 'woman' : 'man';
     p.top = dye(DYES.tops[of], rnd(), rnd());
     p.low = DRESS.has(p.who) ? p.top : dye(DYES.lows[of], rnd(), rnd());
     p.lit = shaded(p.x, p.z) ? 0.5 + rnd() * 0.08 : 0.94 + rnd() * 0.12;
@@ -640,7 +656,7 @@ export class Gallery {
     this.mesh.material.uniforms.uPic.value = tex;
     const l = Math.hypot(this.sun.x, this.sun.z);
     this.mesh.material.uniforms.uSun.value.set(this.sun.x / l, this.sun.z / l);
-    this.shade = new THREE.Mesh(geo(), shadeMaterial(this.sun));
+    this.shade = new THREE.Mesh(geo(), shadeMaterial(this.sun, this.mesh.material));
     this.rope = new THREE.Mesh(new THREE.BufferGeometry(), ropeMaterial());
     const bg = brolly();
     for (const k of ['aAt', 'aTint']) bg.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(BROLLIES * 4), 4));

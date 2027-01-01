@@ -1,6 +1,6 @@
 // What's under the swing: the ground the ball's really lying on, close up and from above, drawn blade by blade (or grain by
 // grain), and the head of the club in his hands. Each is drawn once and kept, so a frame only has to lay them down.
-import { clubBehind, STYLE, BALL_R } from './clubart.js';
+import { clubBehind, STYLE, styleOf, BALL_R } from './clubart.js';
 
 const canvas = (w, h) => {
   const c = document.createElement('canvas');
@@ -260,7 +260,7 @@ const sizeOf = (club) => (club.wood ? 0.84 : club.putter ? 0.86 : 0.95);
 export function headPic(club, loft, tip, lift, br) {
   const t = Math.round(tip / 5) * 5;
   const l = Math.round(loft);
-  const key = [club.id, club.putter ? STYLE.putter : '', l, t, Math.round(lift * 10), Math.round(br / 4)].join();
+  const key = [club.id, club.putter ? STYLE.putter : '', styleOf(club), l, t, Math.round(lift * 10), Math.round(br / 4)].join();
   if (heads.has(key)) return heads.get(key);
   if (heads.size > 12) heads.delete(heads.keys().next().value);
   const scale = sizeOf(club);

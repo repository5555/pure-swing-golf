@@ -18,6 +18,21 @@ const HANGS = [
   { bone: 'LeftLeg', at: 0.3, k: 170, c: 11 },
   { bone: 'RightLeg', at: 0.3, k: 170, c: 11 },
 ];
+/** Creases in a long sleeve: round the crook of his elbow, and a few down to the cuff. */
+const CREASED = (at, much) => `
+          #ifndef LITE
+          if ( ${much} > 0.0 && vAlongArm < -0.02 ) {
+            float up = -vAlongArm;
+            float bend = exp( - pow( ( up - 0.215 ) / 0.07, 2.0 ) ) + 0.5 * exp( - pow( ( up - 0.05 ) / 0.045, 2.0 ) ) + 0.16;
+            float w1 = up * 210.0 + sin( ${at}.y * 95.0 + ${at}.z * 40.0 ) * 1.5 + sin( up * 47.0 ) * 1.2;
+            float w2 = up * 128.0 - sin( ${at}.z * 80.0 - ${at}.y * 55.0 ) * 1.9;
+            vec2 lean = vec2( cos( w1 ) * 0.6 + cos( w2 ) * 0.5, sin( w2 * 0.7 ) * 0.3 ) * bend * 0.34 * ( 1.0 - smoothstep( 0.3, 0.36, up ) );
+            vec3 along = normalize( dFdx( vAlongArm ) * dFdx( vViewPosition ) + dFdy( vAlongArm ) * dFdy( vViewPosition ) + vec3( 1e-6 ) );
+            normal = normalize( normal + ${much} * ( along * lean.x + cross( normal, along ) * lean.y ) );
+          }
+          #endif`;
+const SEAM = [1.484, -0.62, 2.7, 0.25]; // where a zip's collar is sewn on: this high up him, this much lower for each metre forward, higher out to the sides, and up again round the back
+const CUT = `( ${SEAM[0].toFixed(3)} + ( ${SEAM[1].toFixed(3)} ) * max( 0.0, vRest.z ) + ${SEAM[3].toFixed(3)} * max( 0.0, - vRest.z ) + ${SEAM[2].toFixed(3)} * vRest.x * vRest.x - vRest.y )`; // (how far below it)
 const LIMIT = 0.02; // the furthest anything trails (m)
 // How each fabric looks close up: threads per texture repeat's width, how deep they are, how soft its edges.
 const CLOTH = {
@@ -242,6 +257,15 @@ export class Fabric {
     this.uFold = { value: new THREE.Vector2() };
     this.uStripe = { value: new THREE.Vector4() };
     this.uStripeColor = { value: new THREE.Color() };
+    this.uTop = { value: new THREE.Vector3() }; // (a zip, a vest, long sleeves: each 0 or 1)
+    this.uSleeve = { value: new THREE.Color() };
+    this.uTrim = { value: new THREE.Color() };
+    this.uWrist = { value: 0.68 };
+    this.uUnder = { value: new THREE.Color() }; // (the polo in the neck of an open zip)
+    this.neck = null; // (the mesh of his head and neck, for a collar to stand round)
+    this.arms = null;
+    this.stand = this.joinL = this.joinR = null;
+    this.due = { collar: true, joins: true };
     this.uHang = { value: HANGS.map(() => new THREE.Vector3()) };
     this.hangs = HANGS.map((h, i) => ({ ...h, bone: bone(h.bone), out: this.uHang.value[i], x: new THREE.Vector3(), v: new THREE.Vector3(), p: new THREE.Vector3(), pv: new THREE.Vector3(), seen: false }));
     this.textures = [];
@@ -253,6 +277,460 @@ export class Fabric {
   /** The cloth has its final shape (his build has been settled): find which way its threads run. */
   fitted() {
     for (const mesh of this.meshes) directions(mesh.geometry);
+    if (!this.arms) return;
+    this.tuck();
+    this.due = { collar: true, joins: true };
+    this.tailor();
+  }
+
+  /**
+   * For long sleeves: the ends of the polo's are brought in close round his arms, so the cloth runs on down them with no edge.
+   * aTuck: how far in (y, z), and how much of that applies here; less than 0 for what's his polo's collar.
+   */
+  tuck() {
+    const mesh = this.meshes.find((m) => m.material.name === 'shirt');
+    const P = mesh.geometry.attributes.position;
+    const Q = this.arms.geometry.attributes.position;
+    const out = new Float32Array(P.count * 3);
+    const A = 12;
+    // (and there they bend with his arm's own skin: both ways of it are kept, and changed over in top)
+    const { skinIndex: SI, skinWeight: SW } = mesh.geometry.attributes;
+    this.skins ||= { on: false, own: [SI.array.slice(), SW.array.slice()] };
+    const arm = (this.skins.arm = [this.skins.own[0].slice(), this.skins.own[1].slice()]);
+    const names = this.arms.skeleton.bones.map((b) => mesh.skeleton.bones.indexOf(b));
+    const full = SW.array instanceof Float32Array ? 1 : SW.array instanceof Uint16Array ? 65535 : 255;
+    const { skinIndex: AI, skinWeight: AW } = this.arms.geometry.attributes;
+    for (const s of [-1, 1]) {
+      // his arm where it comes out of the sleeve: the middle of it, and how far to the skin all the way round
+      let edge = 0;
+      for (let i = 0; i < P.count; i++) edge = Math.max(edge, P.getX(i) * s);
+      const ring = [];
+      for (let i = 0; i < Q.count; i++) if (Q.getX(i) * s > 0 && Math.abs(Q.getX(i) * s - edge - 0.005) < 0.03) ring.push([Q.getY(i), Q.getZ(i)]);
+      if (ring.length < 8) continue;
+      const mid = [0, 1].map((k) => (Math.min(...ring.map((p) => p[k])) + Math.max(...ring.map((p) => p[k]))) / 2);
+      const far = Array.from({ length: A }, (_, k) => {
+        let [sum, n] = [0, 0];
+        for (const [y, z] of ring) {
+          const d = Math.cos(Math.atan2(z - mid[1], y - mid[0]) - (k / A) * Math.PI * 2);
+          const w = Math.exp((d - 1) * 9);
+          sum += w * Math.hypot(y - mid[0], z - mid[1]);
+          n += w;
+        }
+        return sum / n;
+      });
+      for (let i = 0; i < P.count; i++) {
+        const x = P.getX(i) * s;
+        if (x < edge - 0.13) continue;
+        const [y, z] = [P.getY(i) - mid[0], P.getZ(i) - mid[1]];
+        const r = Math.hypot(y, z) || 1;
+        const a = ((Math.atan2(z, y) / (Math.PI * 2) + 1) % 1) * A;
+        const skin = far[Math.floor(a) % A] * (1 - (a % 1)) + far[(Math.floor(a) + 1) % A] * (a % 1);
+        const t = Math.min(1, (x - edge + 0.13) / 0.12);
+        const w = t * t * (3 - 2 * t);
+        const by = (skin + 0.0035 - r) * w;
+        out.set([(y / r) * by, (z / r) * by, w], i * 3);
+        let [best, d0] = [0, 1e9];
+        for (let j = 0; j < Q.count; j++) {
+          const d = (Q.getX(j) - P.getX(i)) ** 2 + (Q.getY(j) - P.getY(i) - (y / r) * by) ** 2 + (Q.getZ(j) - P.getZ(i) - (z / r) * by) ** 2;
+          if (d < d0) [best, d0] = [j, d];
+        }
+        const on = {};
+        const [oi, ow] = this.skins.own;
+        for (let q = 0; q < 4; q++) {
+          on[oi[i * 4 + q]] = (on[oi[i * 4 + q]] || 0) + (ow[i * 4 + q] / full) * (1 - w);
+          const b = names[AI.getComponent(best, q)];
+          if (b >= 0) on[b] = (on[b] || 0) + AW.getComponent(best, q) * w;
+        }
+        const four = Object.entries(on).sort((a, b) => b[1] - a[1]).slice(0, 4);
+        const sum = four.reduce((t, b) => t + b[1], 0) || 1;
+        for (let q = 0; q < 4; q++) {
+          arm[0][i * 4 + q] = four[q] ? +four[q][0] : 0;
+          arm[1][i * 4 + q] = four[q] ? (four[q][1] / sum) * full : 0;
+        }
+      }
+    }
+    for (const i of this.polo(mesh)) out.set([0, 0, -1], i * 3);
+    mesh.geometry.setAttribute('aTuck', new THREE.BufferAttribute(out, 3));
+    this.skins.on = null;
+  }
+  bend() {
+    const on = this.uTop.value.z > 0.5;
+    if (!this.skins || this.skins.on === on) return;
+    this.skins.on = on;
+    const { skinIndex, skinWeight } = this.meshes.find((m) => m.material.name === 'shirt').geometry.attributes;
+    const [i, w] = this.skins[on ? 'arm' : 'own'];
+    skinIndex.array.set(i);
+    skinWeight.array.set(w);
+    skinIndex.needsUpdate = skinWeight.needsUpdate = true;
+  }
+
+  /** The points of his polo's collar: a piece of its own in the mesh. */
+  polo(mesh) {
+    if (this.poloIs) return this.poloIs;
+    const P = mesh.geometry.attributes.position;
+    const ix = mesh.geometry.index;
+    const up = Array.from({ length: P.count }, (_, i) => i);
+    const top = (i) => {
+      while (up[i] !== i) i = up[i] = up[up[i]];
+      return i;
+    };
+    const at = new Map();
+    for (let i = 0; i < P.count; i++) {
+      const k = [P.getX(i), P.getY(i), P.getZ(i)].map((v) => v.toFixed(4)).join();
+      if (at.has(k)) up[top(i)] = top(at.get(k));
+      else at.set(k, i);
+    }
+    for (let i = 0; i < ix.count; i += 3) {
+      up[top(ix.getX(i))] = top(ix.getX(i + 1));
+      up[top(ix.getX(i + 2))] = top(ix.getX(i + 1));
+    }
+    const low = {};
+    for (let i = 0; i < P.count; i++) low[top(i)] = Math.min(low[top(i)] ?? 9, P.getY(i));
+    return (this.poloIs = Array.from({ length: P.count }, (_, i) => i).filter((i) => low[top(i)] > 1.4));
+  }
+
+  /** A piece of cloth sewn on: rows of points, each row once round. from(i): the points of the shirt (or of his arm) it moves with, and how much of each. */
+  sew(name, pos, W, from, still = false) {
+    const shirt = this.meshes.find((m) => m.material.name === 'shirt');
+    const A = shirt.geometry.attributes;
+    const n = pos.length / 3;
+    const ix = [];
+    for (let j = 0; j < n / W - 1; j++) for (let k = 0; k < W - 1; k++) ix.push(j * W + k, j * W + k + 1, (j + 1) * W + k, j * W + k + 1, (j + 1) * W + k + 1, (j + 1) * W + k);
+    const g = new THREE.BufferGeometry();
+    g.setIndex(ix);
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.computeVertexNormals();
+    const N = g.attributes.normal;
+    for (let j = 0; j < n; j += W) {
+      // (one smooth way round where its two ends meet)
+      _a.fromBufferAttribute(N, j).add(_b.fromBufferAttribute(N, j + W - 1)).normalize();
+      N.setXYZ(j, _a.x, _a.y, _a.z);
+      N.setXYZ(j + W - 1, _a.x, _a.y, _a.z);
+    }
+    // (all of it one plain spot of the texture)
+    const spot = this.poloIs[this.poloIs.length >> 1];
+    const names = this.arms.skeleton.bones.map((q) => shirt.skeleton.bones.indexOf(q));
+    for (const k of ['skinIndex', 'skinWeight', 'foldTop', 'foldFin', 'tangent', 'stripeAt', 'uv']) if (A[k]) g.setAttribute(k, new THREE.BufferAttribute(new A[k].array.constructor(n * A[k].itemSize), A[k].itemSize, A[k].normalized));
+    for (let i = 0; i < n; i++) {
+      const all = from(i).sort((u, v) => v.w - u.w).slice(0, 12);
+      const sum = all.reduce((u, v) => u + v.w, 0) || 1;
+      const first = all[0];
+      for (const k of ['tangent', 'stripeAt', 'uv']) if (A[k]) for (let q = 0; q < A[k].itemSize; q++) g.attributes[k].setComponent(i, q, A[k].getComponent(k === 'uv' || first.arm ? spot : first.at, q));
+      // (a collar folds and stirs with the shirt; what's on his arms is held close to them)
+      if (still) g.attributes.foldFin?.setComponent(i, 3, 0);
+      else
+        for (const k of ['foldTop', 'foldFin']) {
+          if (!A[k]) continue;
+          for (let q = 0; q < 4; q++) g.attributes[k].setComponent(i, q, q === 3 && k === 'foldFin' ? A[k].getComponent(first.at, q) : all.reduce((u, v) => u + (A[k].getComponent(v.at, q) * v.w) / sum, 0));
+        }
+      const on = {};
+      for (const { at, arm, w } of all) {
+        const B = arm ? this.arms.geometry.attributes : A;
+        for (let q = 0; q < 4; q++) {
+          const bone = arm ? names[B.skinIndex.getComponent(at, q)] : B.skinIndex.getComponent(at, q);
+          if (bone >= 0) on[bone] = (on[bone] || 0) + (B.skinWeight.getComponent(at, q) * w) / sum;
+        }
+      }
+      const four = Object.entries(on).sort((u, v) => v[1] - u[1]).slice(0, 4);
+      const whole = four.reduce((u, v) => u + v[1], 0) || 1;
+      for (let q = 0; q < 4; q++) {
+        g.attributes.skinIndex.setComponent(i, q, four[q] ? +four[q][0] : 0);
+        g.attributes.skinWeight.setComponent(i, q, four[q] ? four[q][1] / whole : 0);
+      }
+    }
+    const t = new Float32Array(n * 3);
+    // (sewn on: see the shader. And where its own threads run, as if it were all laid out flat)
+    const T = g.attributes.tangent;
+    for (let j = 0; j < n; j += W) {
+      let round = 0;
+      for (let k = 0; k < W; k++) {
+        const i = j + k;
+        const [u, v] = [j + Math.min(W - 1, k + 1), j + Math.max(0, k - 1)];
+        if (k) round += Math.hypot(pos[i * 3] - pos[i * 3 - 3], pos[i * 3 + 1] - pos[i * 3 - 2], pos[i * 3 + 2] - pos[i * 3 - 1]);
+        const down = j ? t[(i - W) * 3 + 1] + Math.hypot(pos[i * 3] - pos[(i - W) * 3], pos[i * 3 + 1] - pos[(i - W) * 3 + 1], pos[i * 3 + 2] - pos[(i - W) * 3 + 2]) / 1.5 : 0;
+        t.set([round / 1.5, k ? t[j * 3 + 1] : down, -3], i * 3);
+        _a.set(pos[u * 3] - pos[v * 3], pos[u * 3 + 1] - pos[v * 3 + 1], pos[u * 3 + 2] - pos[v * 3 + 2]);
+        _b.fromBufferAttribute(N, i);
+        _a.addScaledVector(_b, -_a.dot(_b)).normalize().multiplyScalar(T.normalized ? 1 : 32767);
+        T.setXYZW(i, _a.x, _a.y, _a.z, T.normalized ? 1 : 32767);
+      }
+    }
+    g.setAttribute('aTuck', new THREE.BufferAttribute(t, 3));
+    let o = this[name];
+    if (o) {
+      o.geometry.dispose();
+      o.geometry = g;
+      return o;
+    }
+    o = this[name] = new THREE.SkinnedMesh(g, shirt.material);
+    o.name = name;
+    shirt.parent.add(o);
+    o.position.copy(shirt.position);
+    o.quaternion.copy(shirt.quaternion);
+    o.scale.copy(shirt.scale);
+    o.bind(shirt.skeleton, shirt.bindMatrix);
+    o.customDepthMaterial = shirt.customDepthMaterial;
+    o.castShadow = false;
+    o.receiveShadow = true;
+    o.frustumCulled = false;
+    return o;
+  }
+
+  /** Long sleeves: from over the ends of the polo's, down his arms to a cuff at each wrist. */
+  joins() {
+    const P = this.meshes.find((m) => m.material.name === 'shirt').geometry.attributes;
+    const Q = this.arms.geometry.attributes.position;
+    const AN = this.arms.geometry.attributes.normal;
+    const ROUND = 28;
+    for (const s of [-1, 1]) {
+      let edge = 0;
+      for (let i = 0; i < P.position.count; i++) edge = Math.max(edge, P.position.getX(i) * s);
+      // everything near there, as it's drawn: the sleeve as it's tucked in, his arm as it's let out
+      const pts = [];
+      for (let i = 0; i < P.position.count; i++) {
+        const x = P.position.getX(i) * s;
+        if (x > edge - 0.075) pts.push({ x, y: P.position.getY(i) + P.aTuck.getX(i), z: P.position.getZ(i) + P.aTuck.getY(i), at: i });
+      }
+      for (let i = 0; i < Q.count; i++) {
+        const x = Q.getX(i) * s;
+        if (x > 0 && x < this.wrist + 0.05) pts.push({ x, y: Q.getY(i) + AN.getY(i) * 0.006, z: Q.getZ(i) + AN.getZ(i) * 0.006, at: i, arm: true });
+      }
+      // the line down the middle of it
+      const line = [];
+      for (let x = edge - 0.07; x < this.wrist + 0.03; x += 0.02) {
+        const near = pts.filter((p) => Math.abs(p.x - x) < 0.018);
+        if (near.length > 5) line.push([x, ...['y', 'z'].map((k) => (Math.min(...near.map((p) => p[k])) + Math.max(...near.map((p) => p[k]))) / 2)]);
+      }
+      const mid = (x) => {
+        let [y, z, n] = [0, 0, 1e-9];
+        for (const q of line) {
+          const w = Math.exp(-(((q[0] - x) / 0.03) ** 2));
+          y += w * q[1];
+          z += w * q[2];
+          n += w;
+        }
+        return [y / n, z / n];
+      };
+      for (const p of pts) {
+        const [y, z] = mid(p.x);
+        p.a = Math.atan2(p.z - z, p.y - y);
+        p.r = Math.hypot(p.y - y, p.z - z);
+      }
+      const reach = (a, x) => {
+        let [t, n] = [0, 1e-9];
+        for (const p of pts) {
+          if (Math.abs(p.x - x) > 0.05) continue;
+          const d = Math.atan2(Math.sin(p.a - a), Math.cos(p.a - a));
+          const w = Math.exp(-((d / 0.32) ** 2) - ((p.x - x) / 0.014) ** 2 + (p.r - 0.05) * 140);
+          t += w * p.r;
+          n += w;
+        }
+        return t / n;
+      };
+      const rows = [[edge - 0.068, -0.0022], [edge - 0.064, 0.0008]];
+      for (let x = edge - 0.048; x < this.wrist - 0.022; x += 0.0165) rows.push([x, 0.0012 + 0.0035 * Math.min(1, Math.max(0, (x - edge) / 0.08)) * Math.min(1, (this.wrist - x) / 0.06)]);
+      // (the cuff: drawn in, a band, and turned under)
+      rows.push([this.wrist - 0.018, 0.0006], [this.wrist - 0.015, 0.0016], [this.wrist - 0.002, 0.0016], [this.wrist, 0.0006], [this.wrist - 0.002, -0.0022]);
+      const pos = [];
+      rows.forEach(([x, out]) => {
+        const [y, z] = mid(x);
+        for (let k = 0; k <= ROUND; k++) {
+          const a = s * ((k % ROUND) / ROUND) * Math.PI * 2;
+          const r = reach(a, x) + out;
+          pos.push(s * x, y + Math.cos(a) * r, z + Math.sin(a) * r);
+        }
+      });
+      this.sew(s < 0 ? 'joinR' : 'joinL', pos, ROUND + 1, (i) => {
+        const [x, y, z] = [pos[i * 3] * s, pos[i * 3 + 1], pos[i * 3 + 2]];
+        return pts.map((p) => ({ at: p.at, arm: p.arm, w: Math.exp(-((p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2) / 2.2e-4) + 1e-9 }));
+      }, true);
+    }
+  }
+
+  /**
+   * A quarter zip's collar: it stands up round his neck, doubled over at the top. The polo's own neckline is cut away along a
+   * slanting seam (SEAM: how high, and how that drops towards the front), and this is sewn on there.
+   */
+  collar() {
+    const mesh = this.meshes.find((m) => m.material.name === 'shirt');
+    const P = mesh.geometry.attributes.position;
+    const F = this.neck.geometry.attributes.position;
+    const polo = new Set(this.polo(mesh));
+    const AROUND = 48;
+    const mid = (y) => 0.004 + (y - 1.48) * 0.12; // (his neck leans forward)
+    const soft = (v) => Math.max(0, Math.min(1, v)) ** 2 * (3 - 2 * Math.max(0, Math.min(1, v)));
+    const turn = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+    // how far out his neck comes, this way, at this height (not his jaw: that's above it)
+    const pts = [];
+    for (let i = 0; i < F.count; i++) {
+      const [x, y, z] = [F.getX(i), F.getY(i), F.getZ(i)];
+      if (y < 1.545 && Math.hypot(x, z - mid(y)) < 0.082) pts.push([Math.atan2(x, z - mid(y)), y, Math.hypot(x, z - mid(y))]);
+    }
+    const back = (a, y) => {
+      // (and how far out his back is, under the back of it)
+      let r = 0;
+      if (Math.cos(a) < -0.2)
+        for (let i = 0; i < F.count; i++) {
+          const [u, v] = [F.getX(i), F.getZ(i) - mid(y)];
+          if (v < 0.02 && Math.abs(F.getY(i) - y) < 0.006 && turn(Math.atan2(u, v), a) < 0.16) r = Math.max(r, Math.hypot(u, v));
+        }
+      return Math.min(r, 0.1);
+    };
+    const neck = (a, y) => {
+      let [s, n] = [0, 1e-9];
+      for (const q of pts) {
+        const w = Math.exp(-((turn(q[0], a) / 0.3) ** 2) - ((q[1] - y) / 0.014) ** 2);
+        s += w * q[2];
+        n += w;
+      }
+      return n > 1e-4 ? s / n : 0.064;
+    };
+    // where the seam runs: the outermost the shirt comes along it, each way
+    const ix = mesh.geometry.index;
+    const over = (i) => P.getY(i) - SEAM[0] - SEAM[1] * Math.max(0, P.getZ(i)) - SEAM[3] * Math.max(0, -P.getZ(i)) - SEAM[2] * P.getX(i) ** 2;
+    // (and the same again a little further down, for the part of it that's out of sight)
+    const [seam, under] = [0, -0.022].map((low) => {
+    const cuts = [];
+    for (let i = 0; i < ix.count; i++) {
+      const [u, v] = [ix.getX(i), ix.getX(i % 3 === 2 ? i - 2 : i + 1)];
+      const [p, q] = [over(u) - low, over(v) - low];
+      if (p * q > 0 || p === q || polo.has(u)) continue;
+      const t = p / (p - q);
+      const [x, y, z] = ['getX', 'getY', 'getZ'].map((f) => P[f](u) + (P[f](v) - P[f](u)) * t);
+      if (Math.abs(x) < 0.15) cuts.push([Math.atan2(x, z - 0.01), Math.hypot(x, z - 0.01), y]);
+    }
+    return Array.from({ length: AROUND }, (_, k) => {
+      const a = (k / AROUND) * Math.PI * 2;
+      let [s, n, h] = [0, 1e-12, 0];
+      for (const [b, r, y] of cuts) {
+        const w = Math.exp(-((turn(a, b) / 0.11) ** 2) + (r - 0.1) * 420);
+        s += w * r;
+        h += w * y;
+        n += w;
+      }
+      return [s / n, h / n];
+    }).map((_, k, all) => [0, 1].map((w) => [-1, 0, 1].reduce((t, d) => t + all[(k + d + AROUND) % AROUND][w] * [0.25, 0.5, 0.25][d + 1], 0)));
+    });
+    const open = this.uTop.value.x > 1.5;
+    const apart = (t) => 0.56 * Math.max(0, (t - 0.07) / 0.93) ** 0.85;
+    const pos = [];
+    const ROWS = [[0, 0, 0], [0.02, 0, 0], [0.04, 0, 0], [0.09, 0, 0], [0.16, 0, 0], [0.28, 0, 0], [0.45, 0, 0], [0.62, 0, 0], [0.78, 0, 0], [0.91, 0, 0], [0.98, 0.0006, 0], [1, 0.0022, 0], [0.985, 0.0042, 0], [0.9, 0.0048, 0], [0.7, 0.005, 0]];
+    for (const [t, inner, out] of ROWS)
+      for (let k = 0; k <= AROUND; k++) {
+        // (worn open, it parts from the seam up, and its edges lean out a little)
+        const part = open ? apart(t) : 0;
+        const kk = open ? (k === 1 ? 0.35 : k === AROUND - 1 ? AROUND - 0.35 : k) : k % AROUND;
+        const a = part + (kk / AROUND) * (Math.PI * 2 - part * 2);
+        const loose = open ? 0.0035 + 0.006 * t * Math.exp(-((turn(a, 0) / 0.8) ** 2)) : 0;
+        const top = 1.556 - 0.041 * soft((1 + Math.cos(a)) * 0.575 - 0.1);
+        const [s0, b0] = [seam[k % AROUND], under[k % AROUND]];
+        const deep = 1 - Math.min(1, t / 0.04);
+        const r0 = s0[0] + (b0[0] - s0[0]) * deep;
+        const y0 = s0[1] + (b0[1] - s0[1]) * deep;
+        // (from a little way down inside the cut edge, in to his neck, and up)
+        const y = y0 - 0.0022 * (1 - Math.min(1, Math.max(0, t - 0.04) * 9)) + (top - y0) * Math.max(0, (t - 0.04) / 0.96) ** 1.15;
+        const near = loose + Math.max(0.055, neck(a, Math.min(y, 1.535)) + 0.0065 + 0.0015 * soft((t - 0.5) * 2));
+        const k2 = soft(Math.max(0, t - 0.04) * 1.6);
+        const r = (r0 - 0.0016) * (1 - k2) + near * k2 - inner + out;
+        const r2 = Math.max(r, t > 0.03 && t < 0.9 ? back(a, y) + 0.009 * soft((-0.2 - Math.cos(a)) / 0.3) - inner : 0);
+        pos.push(Math.sin(a) * r2, y, mid(y) * k2 + 0.01 * (1 - k2) + Math.cos(a) * r2);
+      }
+    const list = [];
+    for (let i = 0; i < P.count; i++) if (P.getY(i) > 1.36 && Math.abs(P.getX(i)) < 0.16) list.push(i);
+    const W = AROUND + 1;
+    const shy = (i) => 1 - soft((ROWS[Math.floor(i / W)][0] - 0.06) / 0.16);
+    const held = (pos, ROWS) => (i) => {
+      // (at the seam it's the shirt's; by the top it goes as his polo's collar would)
+      const t = ROWS[Math.floor(i / W)][0];
+      const wide = 1.2e-4 + 4e-4 * t;
+      return list.map((j) => ({ at: j, w: (Math.exp(-((P.getX(j) - pos[i * 3]) ** 2 + (P.getY(j) - pos[i * 3 + 1]) ** 2 + (P.getZ(j) - pos[i * 3 + 2]) ** 2) / wide) + 1e-9) * (polo.has(j) ? 0.02 + t : 1.02 - t) }));
+    };
+    const made = this.sew('stand', pos, W, held(pos, ROWS));
+    // (the foot of it always gives way to the shirt: see aTuck in the shader)
+    const T = made.geometry.attributes.aTuck;
+    for (let i = 0; i < T.count; i++) T.setZ(i, -3 - shy(i) * (1 - 0.75 * soft((-pos[i * 3 + 2] / Math.hypot(pos[i * 3], pos[i * 3 + 2]) - 0.55) / 0.25)));
+    if (!open) return;
+    for (let j = 0; j < T.count; j += W) for (let k = 0, all = T.getX(j + W - 1); k < W; k++) T.setX(j + k, Math.min(T.getX(j + k), all - T.getX(j + k))); // (how far from its edge: that's where the zip is)
+    // the polo under it: its front, up to the notch at his throat, and its collar turned down
+    const low = [];
+    const behind = [];
+    const LAPS = [[0, 0, 0], [0.06, 0, 0], [0.2, 0, 0], [0.4, 0, 0], [0.6, 0, 0], [0.8, 0, 0], [0.93, 0, 0], [1, 0.0008, 0], [1, 0.0026, 0.12], [0.95, 0.0036, 0.45], [0.9, 0.004, 0.8], [0.88, 0.0038, 1], [0.88, 0.0016, 1]];
+    for (const [t, out, down] of LAPS)
+      for (let k = 0; k <= AROUND; k++) {
+        // (only its front half: the rest of it is out of sight)
+        const a = (k < AROUND / 2 ? k / (AROUND / 2 - 1) : (k - AROUND) / (AROUND / 2)) * 1.15;
+        const off = Math.abs(a);
+        const q = Math.round(((a / (Math.PI * 2)) * AROUND + AROUND) % AROUND) % AROUND;
+        const [s0, b0] = [seam[q], under[q]];
+        const deep = 1 - Math.min(1, t / 0.06);
+        const high = 1.549 - 0.041 * soft((1 + Math.cos(a)) * 0.575 - 0.1) - 0.046 * (1 - soft(off / 0.5));
+        const foot = s0[1] + (b0[1] - s0[1]) * deep - 0.004;
+        const leaf = (0.022 + 0.018 * Math.exp(-(((off - 0.36) / 0.18) ** 2))) * soft((off - 0.03) / 0.12);
+        const y = foot + (high - foot) * Math.max(0, (Math.min(1, t + down) - 0.06) / 0.94) - leaf * down;
+        const k2 = soft(((y - foot) / 0.07) * 1.15);
+        const r = (s0[0] + (b0[0] - s0[0]) * deep - 0.0035) * (1 - k2) + (Math.max(0.053, neck(a, Math.min(y, 1.535)) + 0.0035)) * k2 + out;
+        // (it's seen in the gap, and gives way to what's over it everywhere else: see aTuck in the shader)
+        const up = Math.max(0, (y - s0[1]) / (1.556 - 0.041 * soft((1 + Math.cos(a)) * 0.575 - 0.1) - s0[1]));
+        behind.push(Math.max(1 - soft((up + 0.02) / 0.06), soft((off - 0.05 - apart(0.04 + 0.96 * Math.min(1, up) ** 0.87)) / 0.12)));
+        low.push(Math.sin(a) * r, y, mid(y) * k2 + 0.01 * (1 - k2) + Math.cos(a) * r);
+      }
+    const U = this.sew('under', low, W, held(low, LAPS)).geometry.attributes.aTuck;
+    for (let i = 0; i < U.count; i++) U.setZ(i, (i < W * 7 ? -5 : -8) - behind[i]);
+  }
+
+  /** Whatever his clothes need sewn on, made when it's first wanted (and again when his shape's changed). */
+  tailor() {
+    if (!this.arms || !this.meshes[0].geometry.attributes.tangent) return;
+    const [zip, , long] = this.uTop.value.toArray();
+    this.bend();
+    if (zip && this.wasOpen !== zip) (this.due.collar = true), (this.wasOpen = zip);
+    if (zip && this.due.collar) this.collar(), (this.due.collar = false);
+    if (long && this.due.joins) this.joins(), (this.due.joins = false);
+    if (this.stand) this.stand.visible = !!zip;
+    if (this.under) this.under.visible = zip > 1;
+    for (const o of [this.joinL, this.joinR]) if (o) o.visible = !!long;
+  }
+
+  /** What he has on over it: 'Polo', 'Quarter Zip' (done up), 'Open Zip' (over a polo) or 'Vest', in this colour; and what's under it in that one. */
+  top(what, color, sleeve) {
+    if (!this.arms) what = 'Polo'; // (only Version 4's arms can have sleeves drawn on them)
+    this.uTop.value.set(what === 'Quarter Zip' ? 1 : what === 'Open Zip' ? 2 : 0, what === 'Vest' ? 1 : 0, what && what !== 'Polo' ? 1 : 0);
+    this.uSleeve.value.set(what === 'Vest' ? sleeve : color);
+    this.uUnder.value.set(sleeve);
+    const c = this.uTrim.value.set(color);
+    const l = 0.3 * c.r + 0.6 * c.g + 0.1 * c.b;
+    if (l > 0.12) c.multiplyScalar(0.35);
+    else c.lerp(new THREE.Color(1, 1, 1), 0.22);
+    this.tailor();
+  }
+
+  /** His arms, in long sleeves when there are any: they're drawn on, a little way out from the skin, down to the wrist. */
+  sleeves(mesh, neck) {
+    this.arms = mesh;
+    this.neck = neck;
+    const mat = mesh.material;
+    const was = mat.onBeforeCompile;
+    const wrist = Math.abs(new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[mesh.skeleton.bones.findIndex((b) => b.name === 'mixamorigLeftHand')].clone().invert()).x) - 0.012;
+    this.wrist = this.uWrist.value = wrist;
+    mat.onBeforeCompile = (sh, r) => {
+      was?.call(mat, sh, r);
+      Object.assign(sh.uniforms, { uTop: this.uTop, uSleeve: this.uSleeve });
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vAlongArm;\nvarying vec3 vArm;\nuniform vec3 uTop;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vArm = position;
+          vAlongArm = ( abs( position.x ) - ${wrist.toFixed(4)} ) * step( 1.0, position.y );
+          if ( uTop.z > 0.5 && vAlongArm < 0.0 && abs( position.x ) > 0.18 ) transformed += objectNormal * 0.006;`);
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vAlongArm;\nvarying vec3 vArm;\nuniform vec3 uTop;\nuniform vec3 uSleeve;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          float cloth = uTop.z * ( 1.0 - smoothstep( -0.002, 0.0, vAlongArm ) ) * step( -1.0, vAlongArm );
+          diffuseColor.rgb = mix( diffuseColor.rgb, uSleeve * ( 1.0 - 0.3 * smoothstep( -0.03, -0.026, vAlongArm ) * ( 1.0 - smoothstep( -0.026, -0.022, vAlongArm ) ) ), cloth );`)
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n          roughnessFactor = mix( roughnessFactor, 0.95, cloth );');
+    };
+    const key = mat.customProgramCacheKey;
+    mat.customProgramCacheKey = () => `${key ? key.call(mat) : ''}-sleeves`;
+    mat.needsUpdate = true;
   }
 
   /** Stripes round his shirt: a pattern from STRIPES, and a colour. */
@@ -278,13 +756,30 @@ export class Fabric {
       uniforms.uCrease = { value: tex };
     }
     const striped = mat.name === 'shirt';
+    if (striped && mat.normalMap) {
+      // (the lining under his collar: its points reached out through the shoulders, and showed as a dark nick on each)
+      const { position: P, uv: U } = mesh.geometry.attributes;
+      for (let i = 0; i < P.count; i++) if (U.getX(i) < 0.045 && U.getY(i) > 0.868 && U.getY(i) < 0.896 && P.getY(i) > 1.4) P.setXYZ(i, P.getX(i) * 0.88, P.getY(i) - 0.009, 0.004 + (P.getZ(i) - 0.004) * 0.88);
+    }
+    uniforms.uWrist = this.uWrist;
+    uniforms.uUnder = this.uUnder;
     if (striped) {
       heights(mesh);
       uniforms.uStripe = this.uStripe;
       uniforms.uStripeColor = this.uStripeColor;
+      uniforms.uTop = this.uTop;
+      uniforms.uSleeve = this.uSleeve;
+      uniforms.uTrim = this.uTrim;
     }
     const move = (sh) => {
       Object.assign(sh.uniforms, uniforms);
+      if (striped)
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nattribute vec3 aTuck;\nvarying float vTuck;' + (sh.vertexShader.includes('uniform vec3 uTop') ? '' : '\nuniform vec3 uTop;'))
+          .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vTuck = aTuck.z;
+          if ( aTuck.z > -0.5 ) transformed.yz += aTuck.xy * uTop.z;
+          if ( uTop.x > 0.5 && aTuck.z < 0.0 && aTuck.z > -2.0 ) transformed = vec3( 0.0, 1.25, 0.0 ); // (a zip has its own collar: see collar)`);
       if (!part) return;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', `#include <common>
@@ -292,16 +787,25 @@ export class Fabric {
           uniform vec2 uFold;
           uniform vec3 uHang[${HANGS.length}];`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-          transformed += ( foldTop.xyz * uFold.x + foldFin.xyz * uFold.y ) * ${MOVE.toFixed(3)};`)
+          transformed += ( foldTop.xyz * uFold.x + foldFin.xyz * uFold.y ) * ${MOVE.toFixed(3)}${striped ? ' * ( 1.0 - uTop.z * max( 0.0, aTuck.z ) )' : ''};`)
         .replace('#include <skinning_vertex>', `#include <skinning_vertex>
-          transformed += uHang[ int( foldFin.w * 127.0 + 0.5 ) ] * foldTop.w;`);
+          transformed += uHang[ int( foldFin.w * 127.0 + 0.5 ) ] * foldTop.w${striped ? ' * ( 1.0 - uTop.z * max( 0.0, aTuck.z ) )' : ''};`);
     };
     mat.onBeforeCompile = (sh) => {
       move(sh);
       lightShader(sh);
       if (striped) {
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float stripeAt;\nvarying float vStripe;').replace('#include <begin_vertex>', 'vStripe = stripeAt;\n#include <begin_vertex>');
-        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vStripe;\nuniform vec4 uStripe;\nuniform vec3 uStripeColor;').replace('#include <map_fragment>', `
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float stripeAt;\nvarying float vStripe;\nvarying vec3 vRest;\nvarying vec2 vSewn;').replace('#include <begin_vertex>', 'vStripe = stripeAt;\nvRest = position;\nvSewn = aTuck.xy;\n#include <begin_vertex>').replace('#include <logdepthbuf_vertex>', `#include <logdepthbuf_vertex>
+          float gives = aTuck.z < -7.5 ? -8.0 - aTuck.z : aTuck.z < -4.5 ? -5.0 - aTuck.z : -3.0 - aTuck.z;
+          if ( aTuck.z < -2.5 && gives > 0.001 ) {
+            vec4 back = projectionMatrix * vec4( mvPosition.xy, mvPosition.z - ( aTuck.z < -4.5 ? 0.03 : 0.02 ) * gives, 1.0 );
+            gl_Position.z = back.z / back.w * gl_Position.w;
+          }`).replace('#include <shadowmap_vertex>', `// (the foot of it lies just under the shirt, and isn't in its shade)
+          #if defined( USE_SHADOWMAP )
+          if ( aTuck.z < -2.5 || ( uTop.x > 0.5 && position.y > 1.4 && abs( position.x ) < 0.17 ) ) worldPosition.xyz += normalize( mat3( modelMatrix ) * objectNormal ) * 0.03;
+          #endif
+          #include <shadowmap_vertex>`);
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vStripe;\nvarying float vTuck;\nvarying vec2 vSewn;\nvarying vec3 vRest;\nuniform vec4 uStripe;\nuniform float uWrist;\nuniform vec3 uStripeColor, uUnder, uTop, uSleeve, uTrim;').replace('#include <map_fragment>', `
           if ( uStripe.x > 0.0 ) {
             // (smooth at the edges, and an even tint once they're too fine to see)
             float soft = max( fwidth( vStripe ) / uStripe.x * 1.4, 0.004 );
@@ -309,6 +813,32 @@ export class Fabric {
             band = mix( band, uStripe.y, smoothstep( 0.5, 1.4, soft ) );
             band *= smoothstep( uStripe.z - 0.001, uStripe.z + 0.001, vStripe ) * ( 1.0 - smoothstep( uStripe.w - 0.001, uStripe.w + 0.001, vStripe ) );
             diffuseColor.rgb = mix( diffuseColor.rgb, uStripeColor, band );
+          }
+          float cutAt = ${CUT};
+          if ( uTop.x > 0.5 && vTuck > -2.0 && ( vTuck < -0.5 || ( abs( vRest.x ) < 0.15 && cutAt < 0.0 ) ) ) discard;
+          if ( uTop.x > 0.5 && vTuck > -2.0 && abs( vRest.x ) < 0.15 ) diffuseColor.rgb *= 1.0 - 0.3 * ( 1.0 - smoothstep( 0.0004, 0.0016, abs( cutAt - 0.003 ) ) ); // (a row of stitching by the seam)
+          if ( uTop.x > 0.5 && vTuck > -2.0 && vRest.y > 1.475 && length( vRest.xz - vec2( 0.0, 0.004 ) ) < 0.08 ) discard;
+          if ( uTop.z > 0.5 ) {
+            float across = abs( vRest.x );
+            float fine = fwidth( vRest.x ) + 0.0006;
+            // a vest: the sleeves are another colour, with a band round the armhole
+            float hole = across - 0.167 - 1.1 * max( 0.0, 1.315 - vRest.y ) - 0.25 * max( 0.0, vRest.y - 1.42 );
+            float arm = smoothstep( - fine, fine, hole ) * uTop.y;
+            if ( vTuck < 0.0 && vTuck > -2.0 ) arm = uTop.y; // (the collar of the polo under it)
+            diffuseColor.rgb = mix( diffuseColor.rgb, uSleeve, arm );
+            diffuseColor.rgb = mix( diffuseColor.rgb, uTrim, uTop.y * step( -0.1, vTuck ) * ( 1.0 - smoothstep( 0.003, 0.003 + fine, abs( hole + 0.003 ) ) ) * 0.8 );
+            // a zip, from the collar a hand and a half down, and a stitched edge either side of it
+            float front = smoothstep( 0.02, 0.03, vRest.z ) * smoothstep( 1.325, 1.33, vRest.y );
+            if ( uTop.x > 1.5 && vTuck < -2.0 && across < 0.15 ) {
+              if ( vTuck < -4.5 ) {
+                diffuseColor.rgb = uUnder;
+                front = 0.0;
+                if ( vTuck > -6.5 ) diffuseColor.rgb *= 0.74; // (in the shade of its collar)
+                diffuseColor.rgb *= 1.0 - 0.22 * step( 0.03, vRest.z ) * ( 1.0 - smoothstep( 0.0006, 0.0006 + fine, abs( across - 0.013 ) ) );
+              } else across = vSewn.x * 1.5;
+            }
+            diffuseColor.rgb = mix( diffuseColor.rgb, uTrim, front * ( 1.0 - smoothstep( 0.0028, 0.0028 + fine, across ) ) );
+            diffuseColor.rgb *= 1.0 - 0.28 * front * ( 1.0 - smoothstep( 0.001, 0.001 + fine, abs( across - 0.012 ) ) );
           }
           #include <map_fragment>`);
       }
@@ -322,7 +852,7 @@ export class Fabric {
           #ifdef LITE
             const vec3 thread = vec3( 0.502, 0.502, 0.5 );
           #else
-            vec3 thread = texture2D( uWeave, vNormalMapUv * uCloth.x ).xyz;
+            vec3 thread = texture2D( uWeave, ${striped ? '( vTuck < -2.0 ? vSewn : vNormalMapUv )' : 'vNormalMapUv'} * uCloth.x ).xyz;
           #endif
           diffuseColor.rgb *= 1.0 + ( thread.z - 0.5 ) * 2.0 * uCloth.w;`)
         .replace('#include <normal_fragment_maps>', `
@@ -333,7 +863,12 @@ export class Fabric {
             mapN.z = sqrt( max( 0.05, 1.0 - dot( mapN.xy, mapN.xy ) ) );
           }` : ''}
           mapN.xy = ( mapN.xy + ( thread.xy - 0.502 ) * 2.0 * uCloth.y ) * normalScale;
-          normal = normalize( tbn * mapN );`)
+          normal = normalize( tbn * mapN );${striped ? `
+          float clothAt = step( vTuck, -2.0 ) * step( 0.2, abs( vRest.x ) );
+          if ( clothAt > 0.0 ) {
+            float vAlongArm = abs( vRest.x ) - uWrist;
+            ${CREASED('vRest', 'clothAt')}
+          }` : ''}`)
         // Cloth scatters light among its fibres: a soft glow where it turns away from you, and very little shine.
         .replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment
           .replace('reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );', `
@@ -347,8 +882,15 @@ export class Fabric {
     if (part) {
       // his shadow falls from the cloth where it really is, or it would lie in patches across his own shirt
       const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-      depth.onBeforeCompile = move;
-      depth.customProgramCacheKey = () => 'cloth-depth';
+      depth.onBeforeCompile = (sh) => {
+        move(sh);
+        // (and what's cut away for a zip's collar casts none on it)
+        if (!striped) return;
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest;\nvarying float vPoint;').replace('#include <begin_vertex>', 'vRest = position;\nvPoint = aTuck.z;\n#include <begin_vertex>');
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest;\nvarying float vPoint;\nuniform vec3 uTop;').replace('#include <map_fragment>', `if ( uTop.x > 0.5 && vPoint < -0.5 ) discard;
+          if ( uTop.x > 0.5 && abs( vRest.x ) < 0.15 && ( ${CUT} < 0.010 || ( vRest.y > 1.465 && length( vRest.xz - vec2( 0.0, 0.004 ) ) < 0.085 ) ) ) discard;`);
+      };
+      depth.customProgramCacheKey = () => `cloth-depth-${striped}`;
       mesh.customDepthMaterial = depth;
       this.textures.push(depth);
     }

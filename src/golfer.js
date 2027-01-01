@@ -14,6 +14,7 @@ import { Tour } from './tour.js';
 import { ACTS, keyed, linear } from './acts.js';
 import { Moves } from './moves.js';
 import { Fabric, loadFolds, STRIPES } from './fabric.js';
+import { LOGOS } from './logos.js';
 import { Head, HAIR, BEARDS, HATS } from './hair.js';
 import { Blocks, light, skin } from './figure.js';
 import { BODIES, BUILDS, Physique, USUAL } from './physique.js';
@@ -513,19 +514,26 @@ export const OUTFIT = [
   { id: 'beard', name: 'Beard', mats: [], choices: Object.keys(BEARDS) },
   { id: 'hairColor', name: 'Hair Color', mats: [], colors: { 'Dark Brown': '#3a281b', Black: '#29211b', Brown: '#5f4129', Blond: '#b08a55', Red: '#8a4522', Grey: '#8f8c88' } },
   { id: 'hat', name: 'Hat', mats: [], choices: Object.keys(HATS) },
-  { id: 'cap', name: 'Hat Color', mats: ['cap'], colors: { White: '#eeeeee', Navy: '#1d2740', Black: '#1b1b1d', Red: '#a81f25', Green: '#1d4a35', Sky: '#7fb0d6' } },
-  { id: 'shirt', name: 'Polo', mats: ['shirt'], colors: { 'Light Blue': '#86b9e4', Blue: '#2f7cc0', White: '#ececec', Navy: '#222f4f', Red: '#b3262b', Green: '#2c6a4b', Pink: '#dc9aa6', Black: '#222225' } },
-  { id: 'slacks', name: 'Slacks', mats: ['slacks'], colors: { Navy: '#222b40', Grey: '#74787e', Khaki: '#b8a585', White: '#dedcd6', Black: '#202022', Olive: '#565b45' } },
+  { id: 'cap', name: 'Hat Color', mats: ['cap'], colors: { White: '#eeeeee', Navy: '#1d2740', Black: '#1b1b1d', Red: '#a81f25', Green: '#1d4a35', Sky: '#7fb0d6', Grey: '#9aa0a5', Tan: '#b79a72', Maroon: '#5c1f2b', Orange: '#d9713a' } },
+  { id: 'logo', name: 'Hat Logo', mats: [], choices: [...Object.keys(LOGOS), 'None'] },
+  { id: 'shirt', name: 'Top Color', mats: ['shirt'], colors: { 'Light Blue': '#86b9e4', Blue: '#2f7cc0', White: '#ececec', Navy: '#222f4f', Red: '#b3262b', Green: '#2c6a4b', Pink: '#dc9aa6', Black: '#222225', Sand: '#cdb994', Plum: '#5b3050', Orange: '#d9713a', Teal: '#2d7f86', Heather: '#7d8a94', Cream: '#d9c7a6' } },
+  { id: 'slacks', name: 'Slacks', mats: ['slacks'], colors: { Navy: '#222b40', Grey: '#74787e', Khaki: '#b8a585', White: '#dedcd6', Black: '#202022', Olive: '#565b45', Stone: '#c9c3b4', Brown: '#5a4636', 'Steel Blue': '#51657c' } },
   { id: 'belt', name: 'Belt', mats: ['belt'], colors: { Black: '#1c1b1a', Brown: '#5a3824', White: '#e4e4e2', Navy: '#1f2a44' } },
-  { id: 'shoes', name: 'Shoes', mats: ['shoes', 'laces'], colors: { White: '#eeeeee', Black: '#222224', Grey: '#8c9096', Brown: '#6b4630', Navy: '#26324d' } },
-  { id: 'glove', name: 'Glove', mats: ['glove'], colors: { White: '#efefed', Black: '#232325', Grey: '#8f9296', Navy: '#26324d' } },
+  { id: 'shoes', name: 'Shoes', mats: ['shoes', 'laces'], colors: { White: '#eeeeee', Black: '#222224', Grey: '#8c9096', Brown: '#6b4630', Navy: '#26324d', Red: '#a3242c', Tan: '#7a4a2a' } },
+  { id: 'cut', name: 'Shoe Style', mats: [], choices: ['Plain', 'Saddle', 'Toe', 'Heel', 'Stripe'], only: 'brian' },
+  { id: 'shoe2', name: 'Shoe Accent', mats: [], only: 'brian', colors: { Black: '#1e1d1f', White: '#efefed', Navy: '#26324d', Sky: '#7fb0d6', Red: '#d5303a', Brown: '#3c2517', Gold: '#c9a24a' } },
+  { id: 'sole', name: 'Soles', mats: [], only: 'brian', colors: { White: '#ececec', Black: '#17181b', Tan: '#8a5a36', Brown: '#2b1c12' } },
+  { id: 'glove', name: 'Glove', mats: ['glove'], colors: { White: '#efefed', Black: '#232325', Grey: '#8f9296', Navy: '#26324d', Tan: '#b98352', Red: '#b3262b', Green: '#2c6a4b' } },
 ];
 // stripes on the polo: which, and their colour (drawn by the cloth's own shader, see fabric.js: no picture to load)
 const POLO = OUTFIT.findIndex((p) => p.id === 'shirt');
 OUTFIT.splice(POLO + 1, 0, { id: 'stripes', name: 'Stripes', mats: [], choices: Object.keys(STRIPES) }, { id: 'stripe', name: 'Stripe Color', mats: [], colors: { White: '#ececec', Navy: '#1d2947', Black: '#1b1b1d', Red: '#b3262b', Sky: '#8fbfe0', Green: '#2c6a4b', Yellow: '#e6c04a' } });
+// …or a quarter zip, done up or open over a polo, or a vest (Version 4's only, like his long sleeves: see fabric.js)
+OUTFIT.splice(POLO, 0, { id: 'top', name: 'Top', mats: [], choices: ['Polo', 'Quarter Zip', 'Open Zip', 'Vest'], only: 'brian' });
+OUTFIT.splice(POLO + 2, 0, { id: 'sleeve', name: 'Polo Underneath', mats: [], only: 'brian', colors: { White: '#ececec', Black: '#1d1d20', Navy: '#222f4f', Grey: '#8c9096', 'Light Blue': '#8fc0e6', Red: '#b3262b', Green: '#2c6a4b' } });
 const OUTFIT_KEY = 'pureSwing.wearing';
 // (till they pick something else: a dark blue hat, a plain blue polo, olive slacks and the rest black, with a white glove)
-const WEARING = { skin: 'Natural', hair: 'Short', beard: 'Stubble', hairColor: 'Blond', hat: 'Fitted', cap: 'Navy', shirt: 'Blue', stripes: 'Plain', stripe: 'White', slacks: 'Olive', belt: 'Black', shoes: 'Black', glove: 'White' };
+const WEARING = { skin: 'Natural', hair: 'Short', beard: 'Stubble', hairColor: 'Blond', hat: 'Fitted', cap: 'Navy', logo: 'Flag', top: 'Polo', shirt: 'Blue', sleeve: 'White', stripes: 'Plain', stripe: 'White', slacks: 'Olive', belt: 'Black', shoes: 'Black', cut: 'Plain', shoe2: 'White', sole: 'White', glove: 'White' };
 try {
   const saved = JSON.parse(localStorage.getItem(OUTFIT_KEY) || '{}');
   for (const p of OUTFIT) if (p.choices ? p.choices.includes(saved[p.id]) : Object.hasOwn(p.colors, saved[p.id])) WEARING[p.id] = saved[p.id];
@@ -533,6 +541,7 @@ try {
   /* nothing saved, or storage blocked: the usual outfit */
 }
 export const outfit = () => ({ ...WEARING });
+const colorOf = (p) => p.colors[WEARING[p.id]] || (WEARING[p.id]?.[0] === '#' ? WEARING[p.id] : Object.values(p.colors)[0]);
 // how he's built (see physique.js)
 const BUILD_KEY = 'pureSwing.build';
 let BUILD = USUAL;
@@ -577,6 +586,7 @@ const STEPS = [[1, 0, 0.38, 0, 0.55], [0, 0.3, 0.72, 0, 1], [1, 0.64, 1, 0.55, 1
 const STEPS_IN = [[0, 0, 0.38, 1, 0.45], [1, 0.3, 0.72, 1, 0], [0, 0.64, 1, 0.45, 0]];
 const TALL = 0.36; // how far he straightens up to walk (radians), half at the hips and half up his back
 const RAD = Math.PI / 180;
+const LID = 0xb5866c; // his eyelids
 const FIST = [82, 98, 62]; // how far each joint of a finger closes (degrees)
 const DRACO = 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/';
 const url = (f) => new URL(f + (VER ? `?v=${VER}` : ''), MODEL_DIR).href;
@@ -588,6 +598,31 @@ const atFrac = (tab, f) => {
   const k = clamp01((f - ls[i - 1]) / (ls[i] - ls[i - 1] || 1));
   return ts[i - 1] + (ts[i] - ts[i - 1]) * k;
 };
+
+/** Shoes in two colours: the second goes on by where it is on the shoe. (cut: 0 none, then as CUTS.) */
+const CUTS = ['', 'Saddle', 'Toe', 'Heel', 'Stripe'];
+function twoTone(mat, set) {
+  const was = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh, r) => {
+    was?.call(mat, sh, r);
+    Object.assign(sh.uniforms, set);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vShoe;').replace('#include <begin_vertex>', '#include <begin_vertex>\n  vShoe = position;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vShoe;\nuniform vec3 uShoe;\nuniform float uCut;').replace('#include <map_fragment>', `#include <map_fragment>
+      if ( uCut > 0.5 ) {
+        float e = fwidth( vShoe.z ) + 0.0008;
+        float z = vShoe.z + vShoe.y * 0.35;
+        float on = uCut < 1.5 ? smoothstep( -0.012 - e, -0.012 + e, z ) * ( 1.0 - smoothstep( 0.058 - e, 0.058 + e, z ) )
+          : uCut < 2.5 ? smoothstep( 0.108 - e, 0.108 + e, vShoe.z + vShoe.y * 0.5 )
+          : uCut < 3.5 ? 1.0 - smoothstep( -0.03 - e, -0.03 + e, vShoe.z - vShoe.y * 0.5 )
+          : smoothstep( 0.0, e, abs( fract( ( vShoe.z - vShoe.y * 0.9 + 0.006 ) / 0.021 ) - 0.5 ) - 0.27 ) * step( 0.0, z ) * step( z, 0.056 );
+        float had = dot( diffuseColor.rgb, vec3( 0.3, 0.6, 0.1 ) ) / max( 0.01, dot( diffuse, vec3( 0.3, 0.6, 0.1 ) ) );
+        diffuseColor.rgb = mix( diffuseColor.rgb, uShoe * had, on );
+      }`);
+  };
+  const key = mat.customProgramCacheKey;
+  mat.customProgramCacheKey = () => `${key ? key.call(mat) : ''}-shoes`;
+  mat.needsUpdate = true;
+}
 
 export class Golfer {
   constructor() {
@@ -953,6 +988,25 @@ export class Golfer {
     this.dress();
   }
 
+  /** Something else on for now (none of it remembered), or null for his own things again. */
+  lend(wear, body = null) {
+    this.own ||= wear ? { wear: { ...WEARING }, build: BUILD } : null;
+    if (!this.own) return;
+    const to = wear ? { ...this.own.wear, ...wear } : this.own.wear;
+    const b = (wear && body) || this.own.build;
+    if (!wear) this.own = null;
+    if (this.me) return void Object.assign(this.me, { wear: to, build: b }); // (somebody else is stood there just now)
+    Object.assign(WEARING, to);
+    if (!this.m) return void (BUILD = b);
+    this.dress();
+    if (b !== BUILD && BUILDS[b]) {
+      BUILD = b;
+      this.shapeUp();
+      this.m.cache = {};
+      if (this.clubDef) this.calibrateModel();
+    }
+  }
+
   /** Change how he's built: a name in BUILDS. Remembered for next time. */
   setBuild(name) {
     if (!BUILDS[name] || name === BUILD) return;
@@ -974,7 +1028,7 @@ export class Golfer {
     const { physique, blocks, fabric } = this.m;
     if (physique) {
       const B = physique.body.builds[BUILD];
-      physique.apply(B);
+      physique.apply(B, this.face || null);
       blocks.size((B.wide[4] + B.deep[4]) / 2, B.wide[0], B.arm[0], B.leg[0]);
     }
     fabric?.fitted();
@@ -1033,11 +1087,12 @@ export class Golfer {
       this.m = this.kept.m;
       this.isModel = true;
       KIND = 'brian';
+      this.face = look.face;
       Object.assign(WEARING, look.wear);
       BUILD = look.build;
     } else {
       const { me } = this;
-      this.me = null;
+      this.me = this.face = null;
       this.kept.m.body.visible = false;
       this.m = me.m;
       this.isModel = me.isModel;
@@ -1089,7 +1144,13 @@ export class Golfer {
   dress() {
     const mats = this.m?.mats;
     if (!mats) return;
-    for (const p of OUTFIT) for (const n of p.mats) mats[n]?.color.set(p.colors[WEARING[p.id]]);
+    for (const p of OUTFIT) for (const n of p.mats) mats[n]?.color.set(colorOf(p));
+    const two = mats.shoes?.userData?.two;
+    if (two) {
+      two.uCut.value = Math.max(0, CUTS.indexOf(WEARING.cut || ''));
+      two.uShoe.value.set(colorOf(OUTFIT.find((p) => p.id === 'shoe2')));
+    }
+    if (mats.soles) mats.soles.color.set((this.m.soleWas ||= '#' + mats.soles.color.getHexString()) && (WEARING.sole && KIND === 'brian' ? colorOf(OUTFIT.find((p) => p.id === 'sole')) : this.m.soleWas));
     const { head } = this.m;
     // his skin: the photographed one, turned to the colour picked
     if (head) {
@@ -1104,10 +1165,12 @@ export class Golfer {
         c.setRGB(c.r / own.r, c.g / own.g, c.b / own.b).lerp(new THREE.Color(k, k, k), 0.5).multiplyScalar(0.52);
       }
       for (const n of ['face', 'skin']) mats[n]?.color.copy(c);
-      mats.lids?.color.set(0x8a5a43).multiply(c);
+      mats.lids?.color.set(LID).multiply(c);
     }
+    head?.logo(WEARING.hat, WEARING.logo, colorOf(OUTFIT.find((p) => p.id === 'cap')));
     head?.style(WEARING, new THREE.Color(OUTFIT.find((p) => p.id === 'hairColor').colors[WEARING.hairColor]));
-    this.m.fabric?.stripe(WEARING.stripes, OUTFIT.find((p) => p.id === 'stripe').colors[WEARING.stripe]);
+    this.m.fabric?.top(WEARING.top, colorOf(OUTFIT.find((p) => p.id === 'shirt')), colorOf(OUTFIT.find((p) => p.id === 'sleeve')));
+    this.m.fabric?.stripe(WEARING.top === 'Polo' || !WEARING.top || KIND !== 'brian' ? WEARING.stripes : 'Plain', OUTFIT.find((p) => p.id === 'stripe').colors[WEARING.stripe]);
     if (mats.trim && mats.cap) {
       const { r, g, b } = mats.cap.color;
       mats.trim.color.set(0.21 * r + 0.72 * g + 0.07 * b > 0.25 ? '#1f2a44' : '#eeeeee');
@@ -1120,6 +1183,12 @@ export class Golfer {
       for (let i = from; i < to; i++) at.setXYZ(i, r, g, b);
     }
     at.needsUpdate = true;
+    // (a polo's buttons are gone under a zip)
+    const P = bits.geometry.attributes.position;
+    const B = (bits.userData.buttons ||= Array.from({ length: P.count }, (_, i) => i).filter((i) => P.getY(i) > 1.25 && P.getY(i) < 1.52 && P.getZ(i) > 0).map((i) => [i, P.getZ(i)]));
+    const zip = /Zip/.test(WEARING.top || '') && KIND === 'brian';
+    for (const [i, z] of B) P.setZ(i, zip ? z - 0.05 : z);
+    if (B.length) P.needsUpdate = true;
   }
 
   /** Join the small untextured pieces into one mesh, so they're one thing to draw instead of five. */
@@ -1155,6 +1224,12 @@ export class Golfer {
     return bits;
   }
 
+  meshOf(scene, name) {
+    let it = null;
+    scene.traverse((o) => o.isSkinnedMesh && o.material.name === name && (it = o));
+    return it;
+  }
+
   /** Eyelids: a skin-coloured shell over each eye, there only for the instant of a blink. */
   addLids(scene, mats) {
     let eyes = null;
@@ -1165,7 +1240,7 @@ export class Golfer {
     const p = eyes.geometry.attributes.position;
     const box = [new THREE.Box3(), new THREE.Box3()];
     for (let k = 0; k < p.count; k++) box[p.getX(k) > 0 ? 0 : 1].expandByPoint(_v[0].fromBufferAttribute(p, k));
-    const mat = new THREE.MeshStandardMaterial({ name: 'lids', color: 0x8a5a43, roughness: 0.7 });
+    const mat = new THREE.MeshStandardMaterial({ name: 'lids', color: LID, roughness: 0.6 });
     const lids = new THREE.Group();
     for (const b of box) {
       const r = (b.max.y - b.min.y) / 2;
@@ -1281,9 +1356,12 @@ export class Golfer {
     if (headwear) scene.traverse((o) => o.isSkinnedMesh && o.material.name === 'face' && (head = o));
     if (head) head = new Head(headwear, head, scene.getObjectByName('mixamorigHead'));
     const lids = this.addLids(scene, mats);
+    const lit = new Set(); // (several meshes share a material: its shader is made once)
     scene.traverse((o) => {
       if (!o.isMesh) return;
       mats[o.material.name] = o.material;
+      const once = !lit.has(o.material);
+      lit.add(o.material);
       const own = o.material.name === 'shirt' || o.material.name === 'slacks'; // (cloth has a shader of its own: see fabric.js)
       if (o.material.name === 'face' || o.material.name === 'skin') {
         o.material.roughness = 0.52;
@@ -1291,7 +1369,9 @@ export class Golfer {
         if (KIND === 'brian') skin(o.material, face ? 13 : 15, 0.3);
         else skin(o.material, face ? 12 : 37);
       }
-      else if (!(own && o.material.normalMap) && !o.material.name.startsWith('hair')) light(o.material, { alone: !o.isSkinnedMesh });
+      else if (!(own && o.material.normalMap) && !o.material.name.startsWith('hair') && once) light(o.material, { alone: !o.isSkinnedMesh, eyes: o.material.name === 'eyes' });
+      if (o.material.name === 'cap' && once) head?.marked(o.material);
+      if (o.material.name === 'shoes' && once) twoTone(o.material, (o.material.userData.two = { uShoe: { value: new THREE.Color() }, uCut: { value: 0 } }));
       o.receiveShadow = true;
       if (o.material.name === 'skin') o.material.side = THREE.DoubleSide; // (a pinhole in the crook of his elbow)
       o.castShadow = !NO_SHADOW.has(o.material.name);
@@ -1366,6 +1446,7 @@ export class Golfer {
     const cloth = [];
     scene.traverse((o) => o.isSkinnedMesh && (o.material.name === 'shirt' || o.material.name === 'slacks') && o.material.normalMap && cloth.push(o));
     this.m.fabric = cloth.length ? new Fabric(folds, cloth, bone) : null;
+    scene.traverse((o) => o.isSkinnedMesh && o.material.name === 'skin' && KIND === 'brian' && this.m.fabric?.sleeves(o, mats.face && this.meshOf(scene, 'face')));
     this.dress();
     this.m.scene = scene;
     this.m.blocks = new Blocks(scene);

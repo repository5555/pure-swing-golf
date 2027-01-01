@@ -24,7 +24,9 @@ const imports = {
   three: 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js',
   'three/addons/': 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/',
 };
-for (const f of files) imports[`./src/${f}`] = `./src/${f}?v=${v}`;
+// (the career's are only fetched when it's opened: fresh, but not asked for ahead)
+const later = fs.readdirSync(path.join(root, 'src', 'career')).filter((f) => f.endsWith('.js')).sort().map((f) => `career/${f}`);
+for (const f of [...files, ...later]) imports[`./src/${f}`] = `./src/${f}?v=${v}`;
 const map = JSON.stringify({ imports }, null, 2).replace(/\n/g, '\n    ');
 
 html = html.replace(/<script type="importmap">[\s\S]*?<\/script>/, `<script type="importmap">\n    ${map}\n  </script>`);

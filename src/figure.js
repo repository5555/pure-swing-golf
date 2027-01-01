@@ -61,7 +61,7 @@ const QUICK = 'sunAt( directionalShadowMap[ i ], directionalLightShadow.shadowMa
  * Light a material's shader. skin: shadow edges go warm (light seeps through); alone: a thing on its own (the
  * ball, his eyelids), not one of the meshes his bones move, so nothing of him blocks its sky.
  */
-export function lightShader(sh, { skin = false, alone = false } = {}) {
+export function lightShader(sh, { skin = false, alone = false, eyes = false } = {}) {
   Object.assign(sh.uniforms, LIGHT);
   sh.vertexShader = swap(swap(sh.vertexShader, '#include <common>', `#include <common>
     uniform vec4 uBlockA[${N}];
@@ -91,6 +91,7 @@ export function lightShader(sh, { skin = false, alone = false } = {}) {
       vec3 wp = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
       vec2 at = wp.xz - uSunDir.xz / uSunDir.y * max( 0.0, wp.y - uFeet );
       float shade = texture2D( uShade, ( at - uSurfBox.xy ) / uSurfBox.zw ).r;
+      ${eyes ? 'open = 0.55 + 0.45 * open; // (wet, and white: they catch more of the light than the skin round them)' : ''}
       vOpen = vec2( open * ( 1.0 - 0.3 * shade ), 1.0 - shade ); // (trees hide some of the sky as well as the sun)
     }
     #include <project_vertex>`);
@@ -103,7 +104,7 @@ export function lightShader(sh, { skin = false, alone = false } = {}) {
   begin = swap(begin, 'irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );', '');
   begin = swap(begin, 'vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );', `
     vec3 irradiance = max( vec3( 0.0 ), shGetIrradianceAt( inverseTransformDirection( geometryNormal, viewMatrix ), uSkyLight ) );
-    irradiance *= ${skin ? 'pow( vec3( vOpen.x ), vec3( 0.75, 1.0, 1.1 ) )' : 'vOpen.x'};`);
+    irradiance *= ${eyes ? '1.5 * vOpen.x' : skin ? 'pow( vec3( vOpen.x ), vec3( 0.75, 1.0, 1.1 ) )' : 'vOpen.x'};`);
   let maps = THREE.ShaderChunk.lights_fragment_maps;
   maps = swap(maps, 'iblIrradiance += getIBLIrradiance( geometryNormal );', '');
   maps = swap(maps, 'radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', `
@@ -192,7 +193,7 @@ export function skin(mat, repeat, uneven = 1) {
       #endif
       diffuseColor.rgb *= ( 1.0 + blotch * vec3( 0.2, 0.42, 0.42 ) * ${uneven.toFixed(2)} ) * ( 0.86 + 0.18 * pore.b );`);
     f = swap(f, '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp( roughnessFactor + blotch * 0.2 - ( pore.b - 0.6 ) * 0.12, 0.2, 1.0 );');
-    if (mat.normalMap) f = swap(f, '#include <normal_fragment_maps>', swap(THREE.ShaderChunk.normal_fragment_maps, 'mapN.xy *= normalScale;', 'mapN.xy = mapN.xy * normalScale + ( pore.xy - 0.502 ) * 0.95;'));
+    if (mat.normalMap) f = swap(f, '#include <normal_fragment_maps>', swap(THREE.ShaderChunk.normal_fragment_maps, 'mapN.xy *= normalScale;', 'mapN.xy = mapN.xy * normalScale + ( pore.xy - 0.502 ) * 0.5;'));
     sh.fragmentShader = swap(f, '#include <lights_physical_pars_fragment>', swap(THREE.ShaderChunk.lights_physical_pars_fragment, 'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );', `
       float skinNL = dot( geometryNormal, directLight.direction );
       float skinSoft = max( 0.0, ( skinNL + 0.4 ) / 1.4 );
@@ -206,7 +207,7 @@ export function skin(mat, repeat, uneven = 1) {
 /** For a material with no shader changes of its own. */
 export function light(mat, opts) {
   mat.onBeforeCompile = (sh) => lightShader(sh, opts);
-  mat.customProgramCacheKey = () => `lit-${!!opts?.alone}`;
+  mat.customProgramCacheKey = () => `lit-${!!opts?.alone}-${!!opts?.eyes}`;
   lite(mat);
 }
 

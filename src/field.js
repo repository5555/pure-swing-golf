@@ -2,6 +2,8 @@
 // after anybody real. Their scores for the whole round are drawn when it begins (from the one seed, so it's the same round
 // when it's picked up again) and come out as you play; how good they are goes by the difficulty.
 import { mulberry32 } from './util.js';
+import { faceOf } from './faces.js';
+import { LOGOS } from './logos.js';
 
 /** What's played at each place (see PLACES in course.js), and how big a day it is there (see moment.js). None of them after a real one. */
 export const CUPS = {
@@ -54,12 +56,12 @@ export const PLAYERS = [
   ['Grady Lockridge', 0.9, 'Light', 'Buzz', 'Goatee', 'Grey', 'Fitted', 'Green', 'White', 'Classic', 'Sky', 'Navy', 'Heavier'],
   ['Vance Merrivale', 1.1, 'Tan', 'Short', 'None', 'Grey', 'None', 'White', 'Black', 'Chest', 'Red', 'Grey', 'Heavier'],
 ].map(([name, skill, skin, hair, beard, hairColor, hat, cap, shirt, stripes, stripe, slacks, build], i) => ({
-  name, skill, build, short: name.split(' ').pop(),
-  wear: { skin, hair, beard, hairColor, hat, cap, shirt, stripes, stripe, slacks, belt: i % 3 ? 'Black' : 'Brown', shoes: ['White', 'Black', 'White', 'Grey', 'Brown'][i % 5], glove: 'White' },
+  name, skill, build, short: name.split(' ').pop(), face: faceOf(mulberry32(i * 7 + 11)),
+  wear: { skin, hair, beard, hairColor, hat, cap, shirt, stripes, stripe, slacks, belt: i % 3 ? 'Black' : 'Brown', shoes: ['White', 'Black', 'White', 'Grey', 'Brown'][i % 5], glove: 'White', top: ['Polo', 'Polo', 'Polo', 'Quarter Zip', 'Polo', 'Open Zip', 'Vest'][i % 7], sleeve: ['White', 'Navy', 'Black'][i % 3], logo: Object.keys(LOGOS)[(i * 5 + 1) % Object.keys(LOGOS).length], ...[{ cut: '', shoe2: '', sole: '' }, { cut: 'Saddle', shoe2: '#8a5a36', sole: '' }, { cut: 'Heel', shoe2: '#3a5a8c', sole: '' }, { cut: 'Stripe', shoe2: '#ececec', sole: '#ececec' }][i % 4] },
 }));
 
 /** How a round of nine comes out on average, over par: some have a good day, some a bad one. */
-export const USUAL = { beginner: 7, easy: 5, medium: 2.5, hard: 1.3, expert: 0.4 };
+export const USUAL = { beginner: 7, easy: 5, medium: 2.5, hard: 1.3, expert: 0.4, realism: 1.3 };
 
 /** Everybody's card, and how far ahead of you (or behind) each one is out on the course. */
 export function draw(seed, level, holes) {
@@ -84,19 +86,22 @@ export const toPar = (d) => (d === 0 ? 'E' : d > 0 ? `+${d}` : `−${-d}`);
  * Rows in order: { i (null: you), name, score (to par), thru, place, tied }; place is null before he has teed off.
  */
 export function standings(T, holes, you = 'You') {
-  T.field ||= draw(T.seed, T.level, holes);
+  // (in a career it's whoever's in it, with their rounds before this one: career/pages.js)
+  T.field ||= T.draw ? T.draw(holes) : draw(T.seed, T.level, holes);
+  const before = T.round > 1;
   const played = T.scores.length;
   const over = played >= holes.length;
   const sum = (card, n) => card.slice(0, n).reduce((a, s, k) => a + s - holes[k].par, 0);
   const rows = T.field.map((f, i) => {
     const thru = over ? holes.length : i === T.partner ? played : Math.min(holes.length, Math.max(0, Math.floor(played + f.ahead + 0.5)));
-    return { i, name: PLAYERS[i].name, thru, score: sum(f.card, thru) };
-  });
-  rows.push({ i: null, name: you, thru: played, score: sum(T.scores, played) });
+    return { i, name: (T.who || PLAYERS)[i].name, thru, score: (f.base || 0) + sum(f.card, thru), gone: f.gone };
+  }).filter((q) => !q.gone);
+  rows.push({ i: null, name: you, thru: played, score: (T.mine || []).reduce((a, b) => a + b, 0) + sum(T.scores, played) });
+  const on = (q) => before || q.thru > 0;
   // (those still to start come last, in the order they're listed)
-  rows.sort((a, b) => !a.thru - !b.thru || (a.thru ? a.score - b.score || b.thru - a.thru : 0) || (a.i === null ? -1 : b.i === null ? 1 : a.i - b.i));
+  rows.sort((a, b) => !on(a) - !on(b) || (on(a) ? a.score - b.score || b.thru - a.thru : 0) || (a.i === null ? -1 : b.i === null ? 1 : a.i - b.i));
   rows.forEach((q, k) => {
-    if (!q.thru) return void (q.place = null);
+    if (!on(q)) return void (q.place = null);
     const up = rows[k - 1];
     q.place = up && up.score === q.score ? up.place : k + 1;
     if (up && up.score === q.score) up.tied = q.tied = true;

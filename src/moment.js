@@ -27,18 +27,18 @@ export function momentOf({ event = 'casual', round = 1, rounds = 1, hole = 0, ho
 /** The best anyone else is doing, next to you: shots you're behind (less than 0: ahead). */
 function gap(rows) {
   const me = rows.find((q) => q.i === null);
-  const best = Math.min(...rows.filter((q) => q.i !== null && q.thru).map((q) => q.score));
+  const best = Math.min(...rows.filter((q) => q.i !== null && q.place != null).map((q) => q.score));
   return Number.isFinite(best) ? me.score - best : 0;
 }
 /** In the tournament, as it stands. won: how many you've won before (that's what makes a name). */
 export function cupMoment(T, holes, { won = 0, form = 0 } = {}) {
   const rows = standings(T, holes);
   const me = rows.find((q) => q.i === null);
-  const back = T.scores.length ? gap(rows) : 1;
+  const back = T.scores.length || T.round > 1 ? gap(rows) : 1;
   const mate = T.partner != null && rows.find((q) => q.i === T.partner);
   // (whoever you're out with, if the two of you are fighting it out)
-  const rival = mate && T.scores.length > 1 && Math.abs(mate.score - me.score) <= 2 && back <= 3 ? 0.6 - 0.15 * Math.abs(mate.score - me.score) : 0;
-  return momentOf({ event: cupAt(T).event, hole: T.scores.length, holes: holes.length, back, fame: clamp(0.12 * won, 0, 0.85), rival, form });
+  const rival = mate && T.scores.length > 1 && Math.abs(mate.score - me.score) <= 2 && back <= 3 ? Math.max(0.6, T.rival || 0) - 0.15 * Math.abs(mate.score - me.score) : 0;
+  return momentOf({ event: T.event || cupAt(T).event, round: T.round || 1, rounds: T.rounds || 1, hole: T.scores.length, holes: holes.length, back, fame: T.fame ?? clamp(0.12 * won, 0, 0.85), rival, form });
 }
 
 /**
@@ -50,9 +50,9 @@ export function stakes(T, holes, score, missed = false) {
   if (n >= holes.length) return {};
   const first = (s) => standings({ ...T, scores: [...T.scores, s] }, holes).find((q) => q.i === null).place === 1;
   const was = standings(T, holes).find((q) => q.i === null).place === 1; // (this makes the field up, if it's not been yet)
-  const last = n === holes.length - 1;
+  const last = n === holes.length - 1 && (T.round || 1) >= (T.rounds || 1);
   if (missed) return { gone: last && first(score) && !first(score + 1) };
-  return { win: last && first(score), lead: !last && n > 2 && !was && first(score) };
+  return { win: last && first(score), lead: !last && (n > 2 || T.round > 1) && !was && first(score) };
 }
 
 /** How good a hole that was, whoever's watching: 0 to 1 and a bit. */

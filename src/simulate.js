@@ -13,7 +13,7 @@ export const STYLES = {
 
 const pick = (r, a) => a[Math.floor(r() * a.length)];
 /** How it went, in a few words. */
-function told(r, par, d) {
+export function told(r, par, d) {
   const ft = (a, b) => Math.round(a + r() * (b - a));
   if (d <= -2 && par === 3) return 'Hole in one!';
   if (d <= -2) return par === 5 ? `On in two, ${ft(8, 30)} ft putt` : 'Holed it from the fairway!';

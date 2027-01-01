@@ -62,8 +62,8 @@ export function padFor(S, conf, { putter = false, short = false, strain = 0, zon
   };
 }
 /** How well he reads a green, and how steady his hands are when it's tense, for each level: when his skills don't count. */
-export const READS = { beginner: 92, easy: 78, medium: 62, hard: 42, expert: 24 };
-const SHAKY = { beginner: 0.3, easy: 0.5, medium: 0.75, hard: 0.95, expert: 1.15 };
+export const READS = { beginner: 92, easy: 78, medium: 62, hard: 42, expert: 24, realism: 24 };
+const SHAKY = { beginner: 0.3, easy: 0.5, medium: 0.75, hard: 0.95, expert: 1.15, realism: 1.15 };
 /**
  * How much his hands shake, 0 to 1. heat: how much this hole means (see moment.js); more: what this one shot adds to that (to win it, say);
  * S, conf: his skills and confidence, if they count. In the zone they don't shake at all.
