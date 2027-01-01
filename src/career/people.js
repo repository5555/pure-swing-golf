@@ -35,11 +35,13 @@ export function lookOf(i) {
   const hairColor = dark ? from(r, ['Black', 'Black', 'Dark Brown', 'Black', 'Grey']) : from(r, ['Brown', 'Dark Brown', 'Blond', 'Red', 'Brown', 'Dark Brown', 'Grey']);
   const top = from(r, ['Polo', 'Polo', 'Polo', 'Polo', 'Polo', 'Quarter Zip', 'Open Zip', 'Vest']);
   const [shoes, cut, shoe2, sole] = from(r, KICKS);
+  // (his eyes go by something else, or everybody's picture would have to be taken again)
+  const eyes = from(mulberry32(i * 31 + 9), dark ? ['Dark Brown', 'Dark Brown', 'Brown', 'Brown', 'Hazel'] : ['Blue', 'Blue', 'Brown', 'Brown', 'Green', 'Hazel', 'Grey', 'Light Blue', 'Slate']);
   return (looks[i] = {
     build: from(r, ['Slim', 'Athletic', 'Athletic', 'Muscular', 'Heavier']),
     face: faceOf(r),
     wear: {
-      skin, hairColor, top, hair: from(r, ['Short', 'Short', 'Medium', 'Buzz', 'Long', 'Bald', 'Short']), beard: from(r, ['None', 'None', 'None', 'Stubble', 'Short', 'Goatee', 'Full']),
+      skin, hairColor, eyes, top, hair: from(r, ['Short', 'Short', 'Medium', 'Buzz', 'Long', 'Bald', 'Short']), beard: from(r, ['None', 'None', 'None', 'Stubble', 'Short', 'Goatee', 'Full']),
       hat: from(r, ['Fitted', 'Fitted', 'Adjustable', 'Visor', 'None']), cap: from(r, ['White', 'White', 'Navy', 'Black', 'Red', 'Green', 'Sky', 'Grey']),
       shirt: from(r, SHIRTS), stripes: top === 'Polo' ? from(r, ['Plain', 'Plain', 'Plain', 'Pencil', 'Classic', 'Bold', 'Chest']) : 'Plain', stripe: from(r, ['White', 'Navy', 'Red', 'Sky', 'Green']), sleeve: from(r, ['White', 'Black', 'Navy', 'Grey']),
       slacks: from(r, ['Navy', 'Grey', 'Khaki', 'White', 'Black', 'Olive']), belt: from(r, ['Black', 'Brown', 'White']), shoes, cut, shoe2, sole, logo: from(r, Object.keys(LOGOS)), glove: 'White',

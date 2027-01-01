@@ -5,7 +5,7 @@ import * as THREE from 'three';
 
 const GRAV = 10.7; // yd/s²
 const MAXP = 900; // particles: droplets, sand grains, grass clippings, dirt, dust, mist
-const MAXC = 16; // tumbling pieces of turf (they stay where they land for a while)
+const MAXC = 20; // tumbling pieces of turf (they stay where they land for a while)
 const MAXR = 12; // ripple rings on the water
 const GROOVE = 500; // points along the line a ball leaves in the sand
 const MAXD = 40; // marks left on the ground
@@ -208,8 +208,11 @@ function grooveTexture() {
  * slab with round ends and ragged sides, thick in the middle and thin at its edges, curled up at the ends
  * (as a cut divot does); grass on top, a band of thatch and roots under it, then soil.
  */
-function divotGeometry() {
+function divotGeometry(shape = 0) {
+  // shape 0: a long strip, curled up at the ends; 1: a flap, curled over at its front; 2: a ragged clod; 3: thin and twisted
   const geo = new THREE.BoxGeometry(1, 1, 1, 6, 2, 12);
+  const at = shape * 5.3;
+  const rag = [1, 1.5, 2.6, 1.7][shape];
   const pos = geo.attributes.position;
   const nrm = geo.attributes.normal;
   const col = [];
@@ -222,18 +225,21 @@ function divotGeometry() {
     const top = nrm.getY(i) > 0.5, bottom = nrm.getY(i) < -0.5;
     const zz = Math.min(1, Math.abs(2 * z));
     const w = Math.pow(Math.max(0.02, 1 - zz ** 3), 1 / 3); // round ends
-    x *= w * (1 + 0.12 * wob(z, 1.7));
-    z *= 1 + 0.05 * wob(x, 4.1);
+    const z0 = z;
+    x *= w * (1 + 0.12 * rag * wob(z + at, 1.7 + at));
+    z *= 1 + 0.05 * rag * wob(x + at, 4.1);
     // thick in the middle, thin at the edges; the top a little uneven (tufts)
     const xx = Math.min(1, Math.abs(2 * x));
     const thick = 0.45 + 0.55 * (1 - xx * xx) * (1 - zz ** 4);
     y = y * thick + (top ? 0.08 * wob(x * 3, z * 3) : 0);
-    y += 1.4 * (2 * z) * (2 * z); // curled ends
+    // curled: at both ends, over at the front, hardly at all, or twisted along its length
+    const bend = shape === 1 ? 2.6 * Math.max(0, 2 * z0 - 0.1) ** 2 : shape === 2 ? 0.25 * (2 * z) ** 2 : shape === 3 ? 0.9 * (2 * z) ** 2 + 2.4 * x * z0 * 2 : 1.4 * (2 * z) ** 2;
+    y += bend;
     pos.setXYZ(i, x, y, z);
     let c;
     if (top) c = grass[Math.floor(Math.random() * grass.length)].clone().multiplyScalar(0.85 + Math.random() * 0.3);
     else if (bottom) c = soil[Math.floor(Math.random() * soil.length)].clone().multiplyScalar(0.8 + Math.random() * 0.3);
-    else c = pos.getY(i) - 1.4 * (2 * z) * (2 * z) > 0.15 ? thatch.clone() : soil[i % 3].clone(); // the side: thatch, then soil
+    else c = pos.getY(i) - bend > 0.15 ? thatch.clone() : soil[i % 3].clone(); // the side: thatch, then soil
     col.push(c.r, c.g, c.b);
   }
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
@@ -282,11 +288,16 @@ export class Effects {
     this.live = 0;
 
     // tumbling turf: a divot as it comes out of the ground
-    this.chunks = new THREE.InstancedMesh(divotGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), MAXC);
-    this.chunks.frustumCulled = false;
-    this.chunks.castShadow = true;
-    this.chunks.count = 0;
-    scene.add(this.chunks);
+    const turf = new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.chunks = [0, 1, 2, 3].map((k) => {
+      const m = new THREE.InstancedMesh(divotGeometry(k), turf, MAXC);
+      m.frustumCulled = false;
+      m.castShadow = true;
+      m.count = 0;
+      m.visible = false;
+      scene.add(m);
+      return m;
+    });
     this.cs = Array.from({ length: MAXC }, () => ({
       on: false, p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(),
       s: new THREE.Vector3(), age: 0, life: 0, floor: 0, rest: false,
@@ -316,7 +327,7 @@ export class Effects {
 
   /** Everything that flies about (as against marks left on the ground, and turf that's come to rest there). */
   get moving() {
-    return [this.points, ...(this.cs.some((c) => c.on && !c.rest) ? [this.chunks] : []), ...this.rings.map((r) => r.m)];
+    return [this.points, ...(this.cs.some((c) => c.on && !c.rest) ? this.chunks.filter((m) => m.visible) : []), ...this.rings.map((r) => r.m)];
   }
 
   /** A new hole: clear everything (its marks live in the hole's group, which the view empties). */
@@ -385,8 +396,9 @@ export class Effects {
   }
 
   /** A piece of turf flung out of the ground. */
-  chunk(p, v, yaw, s, spin) {
-    const c = this.cs.find((x) => !x.on) || this.cs[0];
+  chunk(p, v, yaw, s, spin, shape = 0) {
+    const c = this.cs.find((x) => !x.on) || this.cs.reduce((a, b) => (b.age > a.age ? b : a));
+    c.shape = shape;
     c.on = true;
     c.p.copy(p);
     c.v.copy(v);
@@ -398,6 +410,7 @@ export class Effects {
     c.floor = p.y;
     c.rest = false;
   }
+
 
   ring(p, r1, life, a0 = 0.5, delay = 0, r0 = 0.06) {
     const r = this.rings.find((x) => !x.m.visible) || this.rings[0];
@@ -506,10 +519,10 @@ export class Effects {
    */
   divot(kind, at, fwd, k = 1) {
     const C = {
-      scrape: { len: 0.13, wid: 0.05, thick: 0.014, fwd: [2.5, 4.5], up: [1.4, 2.4], grass: 30, dirt: 10, dust: 0, at: 0.07, scar: 'scrape' },
-      strip: { len: 0.19, wid: 0.06, thick: 0.02, fwd: [4, 6.5], up: [2.6, 4], grass: 34, dirt: 20, dust: 2, at: 0.1, scar: 'scar' },
-      chunk: { len: 0.24, wid: 0.085, thick: 0.028, fwd: [1.5, 3], up: [2.4, 3.8], grass: 30, dirt: 50, dust: 8, at: 0.02, scar: 'scar' },
-      rough: { len: 0.12, wid: 0.06, thick: 0.012, fwd: [2, 4], up: [1.6, 3], grass: 80, dirt: 6, dust: 0, at: 0.05, scar: 'scrape' },
+      scrape: { len: 0.15, wid: 0.055, thick: 0.013, high: [0.3, 1.3], far: [1.6, 5], grass: 30, dirt: 10, dust: 0, at: 0.07, scar: 'scrape' },
+      strip: { len: 0.2, wid: 0.062, thick: 0.02, high: [0.5, 1.7], far: [2.5, 7], grass: 34, dirt: 20, dust: 2, at: 0.1, scar: 'scar' },
+      chunk: { len: 0.24, wid: 0.085, thick: 0.03, high: [0.4, 1.2], far: [1.2, 3], grass: 30, dirt: 50, dust: 8, at: 0.02, scar: 'scar' },
+      rough: { len: 0.12, wid: 0.06, thick: 0.012, high: [0.2, 0.9], far: [1.5, 4], grass: 80, dirt: 6, dust: 0, at: 0.05, scar: 'scrape' },
     }[kind];
     const sz = 0.55 + 0.45 * Math.min(1, k);
     const f = fwd.clone().setY(0).normalize();
@@ -517,12 +530,37 @@ export class Effects {
     const yaw = Math.atan2(f.x, f.z);
     const g = at.clone();
     const start = g.clone().addScaledVector(f, C.at * sz).add(new THREE.Vector3(0, 0.02, 0));
+    // how a piece goes: so many yards up, so many out in front. Most come up no higher than your knee or your chest; now and then
+    // one sails (a good wedge's or short iron's: ten or fifteen feet up, and well out ahead)
+    const sails = kind === 'strip' && k > 0.75 && Math.random() < 0.2;
+    const fly = (h, d, side) => {
+      const up = Math.sqrt(2 * GRAV * h * 1.12);
+      return f.clone().multiplyScalar((d / ((2 * up) / GRAV)) * 1.2).addScaledVector(UP, up).addScaledVector(r, rnd(-side, side));
+    };
+    const goes = (part = 1, side = 0.5) => {
+      const q = Math.random();
+      const big = 0.45 + 0.55 * Math.min(1, k);
+      return sails && part === 1 ? fly(rnd(2.8, 4.6), rnd(6, 11), 0.7) : fly((C.high[0] + (C.high[1] - C.high[0]) * q * q) * big * part, rnd(C.far[0], C.far[1]) * big * (0.6 + 0.4 * part), side);
+    };
     const vel = (fw, up, side) => f.clone().multiplyScalar(rnd(fw[0], fw[1]) * (0.6 + 0.4 * sz)).addScaledVector(UP, rnd(up[0], up[1]) * (0.7 + 0.3 * sz)).addScaledVector(r, rnd(-side, side));
     // the turf: one piece (a fat one tears in two); a chip only brushes the grass
     if (k > 0.3 && kind !== 'rough') {
-      this.chunk(start, vel(C.fwd, C.up, 0.5), yaw, new THREE.Vector3(C.wid * sz * rnd(0.9, 1.1), C.thick * sz, C.len * sz * rnd(0.85, 1.15)), rnd(9, 15) * (Math.random() < 0.5 ? -1 : 1));
+      const size = (l, w = 1, t = 1) => new THREE.Vector3(C.wid * sz * w * rnd(0.85, 1.15), C.thick * sz * t * rnd(0.8, 1.2), C.len * sz * l * rnd(0.85, 1.2));
+      const spin = () => rnd(6, 17) * (Math.random() < 0.7 ? -1 : 1); // (mostly over backwards)
+      const how = Math.random();
       if (kind === 'chunk') {
-        this.chunk(start.clone().addScaledVector(r, 0.03), vel([1, 2.2], [1.8, 3], 0.8), yaw + 0.5, new THREE.Vector3(C.wid * 0.6, C.thick * 0.8, C.len * 0.45), rnd(10, 18));
+        this.chunk(start, goes(), yaw, size(1, 1, 1.1), spin(), 2);
+        this.chunk(start.clone().addScaledVector(r, 0.03), goes(0.8, 0.9), yaw + 0.5, size(0.45, 0.6, 0.8), spin(), 2);
+        if (how < 0.5) this.chunk(start.clone().addScaledVector(r, -0.03), goes(0.5, 1), yaw - 0.7, size(0.3, 0.5, 0.8), spin(), 2);
+      } else if (how < 0.5 || sails) this.chunk(start, goes(), yaw, size(1), spin(), pick([0, 1, 3])); // the whole strip
+      else if (how < 0.78) {
+        // it breaks: a long piece and a short one after it
+        this.chunk(start, goes(), yaw, size(0.68), spin(), pick([0, 1]));
+        this.chunk(start.clone().addScaledVector(f, -0.05), goes(0.6, 0.7), yaw + rnd(-0.4, 0.4), size(0.36, 0.9), spin(), 2);
+      } else {
+        // dry and crumbling: three or four bits
+        const n = 3 + Math.floor(Math.random() * 2);
+        for (let i = 0; i < n; i++) this.chunk(start.clone().addScaledVector(f, rnd(-0.05, 0.05)).addScaledVector(r, rnd(-0.02, 0.02)), goes(rnd(0.5, 0.95), 0.9), yaw + rnd(-0.9, 0.9), size(rnd(0.2, 0.42), rnd(0.5, 0.9)), spin(), pick([2, 2, 3]));
       }
     }
     const greens = [new THREE.Color('#5e9440'), new THREE.Color('#79a64b'), new THREE.Color('#4a7a31'), new THREE.Color('#8fb35e')];
@@ -539,7 +577,7 @@ export class Effects {
       });
     // the scar it leaves: just after the ball for a clean strike, starting behind it when hit fat
     const scarAt = g.clone().addScaledVector(f, kind === 'chunk' ? 0.03 : C.len * 0.5 * sz);
-    this.mark(C.scar, scarAt, yaw, C.len * 1.35 * sz, C.wid * 1.5 * sz, kind === 'rough' ? 0.75 : 1);
+    this.mark(C.scar, scarAt, yaw, C.len * rnd(1.15, 1.6) * sz, C.wid * rnd(1.3, 1.75) * sz, kind === 'rough' ? 0.75 : 1);
   }
 
   /**
@@ -690,7 +728,7 @@ export class Effects {
       if (!live) this.points.visible = false;
     }
     // turf
-    let n = 0;
+    for (const m of this.chunks) m.count = 0;
     for (const c of this.cs) {
       if (!c.on) continue;
       c.age += dt;
@@ -700,6 +738,7 @@ export class Effects {
       }
       if (!c.rest) {
         c.v.y -= GRAV * dt;
+        c.v.multiplyScalar(1 - 0.28 * dt); // (light, and the air holds it back)
         c.p.addScaledVector(c.v, dt);
         this._q.setFromAxisAngle(this._v.copy(c.w).normalize(), c.w.length() * dt);
         c.q.premultiply(this._q);
@@ -720,10 +759,13 @@ export class Effects {
       }
       const shrink = Math.min(1, (c.life - c.age) / 0.6);
       this._m.compose(c.p, c.q, this._v.copy(c.s).multiplyScalar(shrink));
-      this.chunks.setMatrixAt(n++, this._m);
+      const m = this.chunks[c.shape];
+      m.setMatrixAt(m.count++, this._m);
     }
-    this.chunks.count = n;
-    if (n) this.chunks.instanceMatrix.needsUpdate = true;
+    for (const m of this.chunks) {
+      m.visible = m.count > 0;
+      if (m.count) m.instanceMatrix.needsUpdate = true;
+    }
     // rings
     for (const r of this.rings) {
       if (!r.m.visible) continue;

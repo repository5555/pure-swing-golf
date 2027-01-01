@@ -8,4 +8,5 @@
 - `golfer_real_head.glb`, `golfer_brian_head.glb`: hats, hair and beards, our own, fitted to each head by `tools/headwear.py`.
 - `moves.bin` (what he does before and after a shot: teeing up, reading putts, finishes, celebrating, walking off): motion only, from Mixamo (Adobe) under the same terms, prepared by `tools/mixamo_moves.py`.
 - `field.jpg` (faces on the tournament leaderboard): pictures of Version 4 taken in this game, in different clothes, hats and hair. The players and their names are made up.
-- `crowd.webp` (the gallery): pictures of Version 4 taken in this game, in different clothes, hats and hair.
+- `folk.bin.gz`, `folk.webp`, `folkmask.webp` (the gallery): people from the Microsoft Rocketbox Avatar Library, MIT License, Copyright (c) 2020 Microsoft, made smaller, re-dressed and re-colored for this game.
+- `store.webp`, `faces.jpg`, and the course photos and maps in `assets/courses/`: pictures taken in this game. The courses, players and brands are made up.

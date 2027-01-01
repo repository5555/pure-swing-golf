@@ -4,10 +4,11 @@
 // physics treats the ground as flat; the ball, golfer, trees and flag are drawn on this surface.
 // Units are yards; (x, y) are map coordinates, the result is height.
 import { distToPolyline, distToSegment } from './util.js';
-import { desertHills } from './lands.js';
+import { desertHills, arid } from './lands.js';
 
 export const MARGIN = 40; // matches the painted ground's margin round the hole
 export const WATER_LEVEL = -0.75;
+export const WALL_DROP = -1.25; // (how far down the water is from the top of a wall)
 
 const smooth = (a, b, x) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -75,14 +76,15 @@ function natural(hole, x, y, s, riverDist = Infinity, known = null) {
   // broad rises and dips that the whole hole sits on (fairways and greens included): tees up on
   // a rise, fairways dropping into a valley and climbing to the green
   // (and can rise gently away from the tee, as a range does, so the landing areas face you)
-  const broad = ((fbm(x / 140, y / 140, s + 41, 2) - 0.5) * 28 + (fbm(x / 70, y / 70, s + 57, 2) - 0.5) * 7) * (rel.broad ?? 1) + (rel.rise || 0) * (hole.tee.y - y);
+  const broad = ((fbm(x / 140, y / 140, s + 41, 2) - 0.5) * 28 + (fbm(x / 70, y / 70, s + 57, 2) - 0.5) * 7) * (rel.broad ?? 1) + (rel.rise || 0) * (hole.tee.y - Math.min(hole.bounds.h + 60, Math.max(-60, y)));
   const out = outside(hole, x, y);
-  if (hole.land === 'desert') return { roll: roll * 0.9, hills: desertHills(x, y, out, s) * (riverDist < Infinity ? smooth(10, 45, riverDist) : 1), broad: broad * 0.62, wild: 1, cliff: 0 };
+  if (arid(hole.land)) return { roll: roll * 0.9, hills: desertHills(x, y, out, s) * (riverDist < Infinity ? smooth(10, 45, riverDist) : 1), broad: broad * 0.62, wild: 1, cliff: 0 };
   // nearby wooded hills, then higher ridges far off in the haze
   const hills =
-    smooth(0, 90, out) * (8 + 34 * fbm(x / 110, y / 110, s + 13)) +
-    smooth(60, 260, out) * 18 +
-    smooth(240, 650, out) * (30 + 80 * fbm(x / 260, y / 260, s + 29));
+    (smooth(0, 90, out) * (8 + 34 * fbm(x / 110, y / 110, s + 13)) +
+      smooth(60, 260, out) * 18 +
+      smooth(240, 650, out) * (30 + 80 * fbm(x / 260, y / 260, s + 29))) *
+    (rel.hills ?? 1);
   // (a river runs on out through the hills in a valley of its own, so it winds away out of sight)
   const valley = riverDist < Infinity ? smooth(10, 45, riverDist) : 1;
   return { roll, hills: hills * valley, broad, wild: 1, cliff: 0 };
@@ -144,7 +146,11 @@ export function buildTerrain(hole) {
   };
   const fill = (paths) => (c) => paths.forEach((p) => c.fill(p));
   const greens = [hole.greenPath, ...(hole.targets || []).map((t) => t.path)];
-  const water = mask(fill(hole.waterPaths), 2);
+  // (a pond with a wall round it: the ground's level right up to the wall, then there's a drop)
+  const walled = (hole.water || []).map((_, i) => hole.walls?.some((q) => q.pond === i));
+  const anyWall = walled.some(Boolean);
+  const water = mask(fill(hole.waterPaths.filter((_, i) => !walled[i])), 2);
+  const inside = anyWall ? mask(fill(hole.waterPaths.filter((_, i) => walled[i])), 0) : null;
   const waterWide = mask(fill(hole.waterPaths), 9);
   // Each pond sits on its own level: the big rises and dips flatten out round it to the height of
   // the ground at the pond, and nothing near it dips below its bank, so it neither floods the grass
@@ -155,8 +161,9 @@ export function buildTerrain(hole) {
     for (const [x, y] of wd.line) if (x >= 0 && y >= 0 && x <= w && y <= h) lo = Math.min(lo, natural(hole, x, y, s).broad);
     return lo === Infinity ? natural(hole, wd.cx, wd.cy, s).broad : lo;
   };
-  const ponds = (hole.water || []).map((wd) => {
-    if (hole.world && wd.line) return { ...wd, world: true, r: Math.max(wd.rx, wd.ry) + 10, bank: (wd.level ?? 0) - WATER_LEVEL };
+  const ponds = (hole.water || []).map((wd, i) => {
+    if (walled[i]) return { ...wd, walled: true, drop: WALL_DROP, r: Math.max(wd.rx, wd.ry) + 10, bank: natural(hole, wd.cx, wd.cy, s).broad };
+    if (hole.frame && wd.line) return { ...wd, world: true, r: Math.max(wd.rx, wd.ry) + 10, bank: (wd.level ?? 0) - WATER_LEVEL };
     return { ...wd, r: Math.max(wd.rx, wd.ry) + 10, bank: wd.line ? riverBank(wd) : natural(hole, wd.cx, wd.cy, s).broad };
   });
   // (a pond on a property creek sits at the creek's level, so the creek runs in and out of it)
@@ -234,7 +241,7 @@ export function buildTerrain(hole) {
     return pd ? broad + (bank - broad) * w : broad;
   };
   // each pond's water sits on the (blended) bank at its middle
-  for (const pd of still) pd.level = pondAt(pd.cx, pd.cy).bank + WATER_LEVEL;
+  for (const pd of still) pd.level = pondAt(pd.cx, pd.cy).bank + (pd.drop ?? WATER_LEVEL);
   for (const pd of ponds) if (pd.world) pd.level = pd.bank + WATER_LEVEL;
   const sand = mask(fill(hole.bunkerPaths), 1);
   const sandWide = mask(fill(hole.bunkerPaths), 3);
@@ -293,7 +300,16 @@ export function buildTerrain(hole) {
   // more than one way. Round the cup they ease off (cups are cut on flattish ground).
   const pin = hole.pin;
   // (gentle enough that the steepest putting slopes stay about where real greens' do: 4–5%)
-  const bumps = (x, y) => ((fbm(x / 8, y / 8, s + 77, 2) - 0.5) * 0.2 + (fbm(x / 15, y / 15, s + 91, 2) - 0.5) * 0.36) * 0.65;
+  const busy = 0.65 * (hole.contour ?? 1);
+  const { tier } = g;
+  const [tc, ts] = [Math.cos((hole.seed % 7) * 0.14 - 0.42), Math.sin((hole.seed % 7) * 0.14 - 0.42)];
+  const bumps = (x, y) => {
+    let z = ((fbm(x / 8, y / 8, s + 77, 2) - 0.5) * 0.2 + (fbm(x / 15, y / 15, s + 91, 2) - 0.5) * 0.36) * busy;
+    // (a shelf across the back of it; or a crown, falling away all round)
+    if (tier) z += tier.rise * smooth(-3, 3, -((x - g.cx) * ts + (y - g.cy) * tc) - tier.at);
+    if (hole.dome) z -= hole.dome * 0.45 * Math.min(1.6, (((x - g.cx) / g.rx) ** 2 + ((y - g.cy) / g.ry) ** 2)) ** 1.4;
+    return z;
+  };
   const e = 0.25;
   const bp0 = bumps(pin.x, pin.y);
   const bpx = (bumps(pin.x + e, pin.y) - bumps(pin.x - e, pin.y)) / (2 * e);
@@ -391,7 +407,7 @@ export function buildTerrain(hole) {
       // mounds rise through the rough as you get further from the line of play
       const d = distToPolyline(x, y, hole.centerline);
       const rough = smooth(hole.clear * 0.55, hole.clear + 35, d);
-      const mounds = rough * (fbm(x / 20, y / 20, s + 9) * 5.5 + fbm(x / 45, y / 45, s + 23) * 4) * (hole.world ? 0.55 * wild : 1);
+      const mounds = rough * (fbm(x / 20, y / 20, s + 9) * 5.5 + fbm(x / 45, y / 45, s + 23) * 4) * (hole.relief?.mounds ?? 1) * (hole.world ? 0.55 * wild : 1);
       // along the line of play the ground only undulates gently, so greens and hazards stay in view
       const rollAmt = (0.22 + 0.78 * rough) * (1 - 0.6 * flat);
       const pz = pondAt(x, y);
@@ -416,7 +432,7 @@ export function buildTerrain(hole) {
           let other = 0;
           for (const q of still) if (q !== pd) other = Math.max(other, Math.exp(-pondOut(q, x, y) / 5));
           const share = Math.min(1, Math.exp(-d / 5) / Math.max(1e-6, other));
-          z += (Math.max(z, pd.level - WATER_LEVEL) - z) * smooth(0, 0.35, w) * share;
+          z += (Math.max(z, pd.level - (pd.drop ?? WATER_LEVEL)) - z) * smooth(0, 0.35, w) * share;
         }
       }
       pondHold[k] = pz.pd ? smooth(0, 0.35, pz.w) : 0;
@@ -438,7 +454,7 @@ export function buildTerrain(hole) {
     const pre = field.slice();
     const maxS = new Float32Array(W * H);
     for (let k = 0; k < maxS.length; k++) {
-      const fixed = greenM[k] > 0.9 || teeM[k] > 0.92 || water[k] > 0.05 || cliffs[k] > 0.02;
+      const fixed = greenM[k] > 0.9 || teeM[k] > 0.92 || water[k] > 0.05 || (inside && inside[k] > 0.02) || cliffs[k] > 0.02;
       let sk = sandWide[k] > 0.2 ? 0.2 : 0.3 + 0.2 * smooth(0.2, 0.7, 1 - play[k]);
       // gentler banks round greens and tees, so you can chip or walk up them
       sk = Math.min(sk, 0.4 - 0.2 * Math.max(greenM[k], teeM[k]));
@@ -519,7 +535,8 @@ export function buildTerrain(hole) {
     field[k] -= 1.5 * smooth(0.25, 1, water[k]);
   }
 
-  const heightAt = (x, y) => {
+  /** The ground as it's drawn: level right across a walled pond (what's over the water is cut away, see view3d's ground). */
+  const meshAt = (x, y) => {
     const fx = x - x0;
     const fy = y - y0;
     if (fx < 0 || fy < 0 || fx > W - 1 || fy > H - 1) {
@@ -550,6 +567,14 @@ export function buildTerrain(hole) {
     const b = field[k + W] + (field[k + W + 1] - field[k + W]) * u;
     return a + (b - a) * v;
   };
+  /** The ground: in a walled pond, its bed. */
+  const heightAt = !inside
+    ? meshAt
+    : (x, y) => {
+        const i = Math.round(x - x0);
+        const j = Math.round(y - y0);
+        return meshAt(x, y) - (i >= 0 && j >= 0 && i < W && j < H && inside[j * W + i] > 0.5 ? 2.6 : 0);
+      };
   // the water surface of the pond at a spot (null away from any pond)
   const waterLevelAt = (x, y) => {
     let best = null;
@@ -571,6 +596,6 @@ export function buildTerrain(hole) {
     const e = 0.6;
     return { x: (heightAt(x + e, y) - heightAt(x - e, y)) / (2 * e), y: (heightAt(x, y + e) - heightAt(x, y - e)) / (2 * e) };
   };
-  hole.terrain = { heightAt, greenGrad, groundGrad, pondOut, field, x0, y0, W, H, ponds: ponds.map((pd) => ({ ...pd })), waterLevelAt };
+  hole.terrain = { heightAt, meshAt, greenGrad, groundGrad, pondOut, field, x0, y0, W, H, ponds: ponds.map((pd) => ({ ...pd })), waterLevelAt };
   return hole.terrain;
 }

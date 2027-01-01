@@ -14,6 +14,19 @@ export const FACES = {
   Chiseled: { long: 0.03, wide: 0, jaw: 0.08, cheek: 0.04, chin: 0.009, nose: 0.003, noseWide: -0.06, brow: 0.007, mouth: 0.02 },
   Boyish: { long: -0.09, wide: 0.01, jaw: -0.06, cheek: 0.04, chin: -0.004, nose: -0.008, noseLow: -0.005, brow: -0.003, ears: 0.007, eyes: 0.001 },
 };
+/** Noses to put on any of them. */
+export const NOSES = {
+  Small: { nose: -0.009, noseWide: -0.1, noseLow: -0.003 },
+  Button: { nose: -0.007, noseWide: 0.12, noseLow: -0.006 },
+  Straight: { nose: 0.004, noseWide: -0.12, noseLow: 0 },
+  Strong: { nose: 0.011, noseWide: 0.08, noseLow: 0.002 },
+  Hooked: { nose: 0.012, noseWide: -0.06, noseLow: 0.008 },
+  Wide: { nose: 0.001, noseWide: 0.42, noseLow: 0.001 },
+  Thin: { nose: 0.005, noseWide: -0.3, noseLow: 0.002 },
+};
+export const EYES = { Slate: '#5d6a70', Brown: '#5a3820', 'Dark Brown': '#33200f', Hazel: '#77602f', Green: '#4f7350', Blue: '#4f7fa8', 'Light Blue': '#7fa9c4', Grey: '#8f989c' };
+/** The face and the nose picked ('His Own', or nothing, for the ones he came with). */
+export const faceFrom = (face, nose) => (FACES[face] || NOSES[nose] ? { ...FACES[face], ...NOSES[nose] } : null);
 const FEATURES = ['long', 'wide', 'jaw', 'cheek', 'chin', 'nose', 'noseWide', 'noseLow', 'brow', 'mouth', 'lips', 'ears', 'eyes'];
 /** A face of his own: mostly one of those, with some of another, and a bit of chance. r(): 0 to 1. */
 export function faceOf(r) {

@@ -2,7 +2,7 @@
 // moves over it. Trees, flag, ball and aim guides are drawn live each frame.
 import { mulberry32, fwd, clamp } from './util.js';
 import { valueNoise } from './course.js';
-import { LANDS } from './lands.js';
+import { LANDS, arid } from './lands.js';
 import { LITE } from './lite.js';
 import { putText } from './hand.js';
 
@@ -118,6 +118,31 @@ function stripes(g, x0, y0, w, h, band, alpha, angle = 0) {
   g.fillStyle = `rgba(255,255,255,${alpha})`;
   for (let y = -L / 2; y < L / 2; y += band * 2) g.fillRect(-L / 2, y, L, band);
   g.restore();
+}
+
+/** The fairways' mowing (see mow in countries.js). */
+function mown(g, hole, w, h) {
+  const how = LANDS[hole.land]?.mow;
+  if (how === 'cross') {
+    stripes(g, 0, 0, w, h, 6.5, 0.075, 0.785);
+    stripes(g, 0, 0, w, h, 6.5, 0.075, -0.785);
+  } else if (how === 'diamond') {
+    stripes(g, 0, 0, w, h, 9, 0.075, 0.46);
+    stripes(g, 0, 0, w, h, 9, 0.075, -0.46);
+  } else if (how === 'halves') {
+    // (up one side and back down the other)
+    const line = hole.centerline;
+    const out = line.map(([x, y], i) => {
+      const a = line[Math.max(0, i - 1)];
+      const b = line[Math.min(line.length - 1, i + 1)];
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      return [x - ((b[1] - a[1]) / l) * 70, y + ((b[0] - a[0]) / l) * 70];
+    });
+    g.fillStyle = 'rgba(255,255,255,0.11)';
+    g.beginPath();
+    [...line, ...out.reverse()].forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+    g.fill();
+  } else stripes(g, 0, 0, w, h, how === 'bands' ? 8 : 6, how === 'bands' ? 0.1 : 0.085);
 }
 
 function noiseFill(g, noise, S, path) {
@@ -357,15 +382,17 @@ export function coastLayers(hole, ox, oy, wYd, hYd) {
       if (w.cliff > 0.35) {
         // bare rock: grey-brown, banded and mottled
         const band = Math.sin(w.h * 1.7 + x * 0.05) * 10;
+        const [kr, kg, kb] = LANDS[hole.land]?.rock || [1, 1, 1];
         const r = 112 + band + n;
-        put(im[0], o, r, r - 6, r - 18, 255);
-        put(im[1], o, r, r - 6, r - 18, 255);
+        put(im[0], o, r * kr, (r - 6) * kg, (r - 18) * kb, 255);
+        put(im[1], o, r * kr, (r - 6) * kg, (r - 18) * kb, 255);
         put(im[2], o, 30, 0, 0, 255);
         continue;
       }
       if (w.beach > 0.25) {
-        put(im[0], o, 214 + n, 198 + n, 150 + n, 255);
-        put(im[1], o, 196 + n, 182 + n, 140 + n, 255);
+        const pale = LANDS[hole.land]?.sea ? 1 : 0; // (coral sand)
+        put(im[0], o, 214 + n + 24 * pale, 198 + n + 28 * pale, 150 + n + 58 * pale, 255);
+        put(im[1], o, 196 + n + 34 * pale, 182 + n + 36 * pale, 140 + n + 62 * pale, 255);
         put(im[2], o, 30, 0, 0, 255);
         continue;
       }
@@ -379,7 +406,12 @@ export function coastLayers(hole, ox, oy, wYd, hYd) {
         let r = 96 + (150 - 96) * dry + 18 * t + n;
         let g = 126 + (146 - 126) * dry + 12 * t + n;
         let b = 58 + (80 - 58) * dry + n;
-        if (hole.land) {
+        const shore = LANDS[hole.land]?.shore;
+        if (shore) {
+          // (this country's own long grass, drier on the edge)
+          const t2 = [C.deep, C.forestFloor].map((q) => [1, 3, 5].map((k) => parseInt(q.slice(k, k + 2), 16)));
+          [r, g, b] = [0, 1, 2].map((k) => t2[0][k] + (t2[1][k] - t2[0][k]) * dry + 14 * (t - 0.5) + n);
+        } else if (hole.land) {
           // (dunes: pale gold on the tops, a little green left in the hollows)
           const gold = Math.min(1, Math.max(0, (big - 0.25) / 0.35));
           r = 112 + 58 * gold + 16 * t + n;
@@ -414,6 +446,7 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
   const { w, h } = hole.bounds;
   const rnd = mulberry32(hole.seed * 7 + 1);
   const land = LANDS[hole.land];
+  const sands = land?.sand || ['#ddcfa6', '#e9dcb4', '#efe3be'];
   C = land ? { ...GRASS, ...land.paint } : GRASS;
 
   // Woods floor outside the course, rough inside.
@@ -481,7 +514,7 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
     g.fillStyle = C.fairway;
     g.fill(fw);
     g.clip(fw);
-    stripes(g, 0, 0, w, h, 6, 0.085);
+    mown(g, hole, w, h);
     noiseFill(g, noise, S, fw);
     g.restore();
   }
@@ -586,9 +619,9 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
       // 3D view: the sun does the shading, so even, bright sand (a touch darker and damper towards the
       // middle, where it's been splashed out and settles), a cut sod edge, and sand flecked over the lip
       const sg = g.createRadialGradient(b.cx, b.cy, 0, b.cx, b.cy, Math.max(b.rx, b.ry) * 1.3);
-      sg.addColorStop(0, '#ddcfa6');
-      sg.addColorStop(0.7, '#e9dcb4');
-      sg.addColorStop(1, '#efe3be');
+      sg.addColorStop(0, sands[0]);
+      sg.addColorStop(0.7, sands[1]);
+      sg.addColorStop(1, sands[2]);
       g.fillStyle = sg;
       g.fill(bp);
       g.clip(bp);
@@ -600,8 +633,8 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
       return;
     }
     const sg = g.createLinearGradient(b.cx - b.rx, b.cy - b.ry, b.cx + b.rx, b.cy + b.ry);
-    sg.addColorStop(0, '#f3e6bb');
-    sg.addColorStop(1, C.sandDark);
+    sg.addColorStop(0, land?.sand ? sands[2] : '#f3e6bb');
+    sg.addColorStop(1, land?.sand ? sands[0] : C.sandDark);
     g.fillStyle = sg;
     g.fill(bp);
     g.clip(bp);
@@ -621,9 +654,12 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
       // 3D view: the pond's bed and wet margin (the water itself is a separate surface)
       g.save();
       g.lineJoin = 'round';
-      g.strokeStyle = 'rgba(52,70,38,0.9)';
-      g.lineWidth = 2.4;
-      g.stroke(wp);
+      // (a walled pond has no muddy edge: the grass runs right up to the boards)
+      if (!hole.walls?.some((q) => q.pond === i)) {
+        g.strokeStyle = 'rgba(52,70,38,0.9)';
+        g.lineWidth = 2.4;
+        g.stroke(wp);
+      }
       g.fillStyle = '#2c3a26';
       g.fill(wp);
       g.restore();
@@ -631,8 +667,9 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
     }
     g.save();
     g.lineJoin = 'round';
-    g.strokeStyle = C.bank;
-    g.lineWidth = 2.6;
+    const held = hole.walls?.find((q) => q.pond === i);
+    g.strokeStyle = held ? (held.kind === 'wood' ? '#7c5b3c' : '#a39c8e') : C.bank;
+    g.lineWidth = held ? 1.5 : 2.6;
     g.stroke(wp);
     const big = Math.max(wd.rx, wd.ry);
     const wg = g.createRadialGradient(wd.cx, wd.cy, 0, wd.cx, wd.cy, big);
@@ -662,6 +699,19 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
     g.restore();
   });
 
+  // Bridges, and the grandstands' ground (trodden and rolled flat)
+  if (!opts.bed)
+    for (const b of hole.bridges || []) {
+      g.save();
+      g.translate(b.x, b.y);
+      g.rotate(Math.atan2(b.dy, b.dx));
+      g.fillStyle = b.kind === 'wood' ? '#8a6844' : '#b5ae9f';
+      g.fillRect(-b.len / 2, -1.2, b.len, 2.4);
+      g.strokeStyle = 'rgba(40,34,26,0.6)';
+      g.lineWidth = 0.35;
+      g.strokeRect(-b.len / 2, -1.2, b.len, 2.4);
+      g.restore();
+    }
   return c;
 }
 

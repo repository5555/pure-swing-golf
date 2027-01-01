@@ -2,6 +2,7 @@
 // run the physics simulation once, then play the resulting timeline back frame by frame.
 import { surfaceAt } from './course.js';
 import { buildTerrain } from './terrain.js';
+import { LANDS } from './lands.js';
 import { clamp, lerp, rad, dist, gauss } from './util.js';
 import { simulateShot, carryOf, SURF, YD } from './physics.js';
 import { SPEEDS } from './speeds.js';
@@ -380,7 +381,7 @@ export function bestPutt(hole, ball) {
  * (On a ledge or a tuft it would stop where nobody could play it.)
  */
 export function tumbleOf(hole) {
-  if (!hole.coastDist || hole.land) return null; // (a links has a beach, not cliffs)
+  if (!hole.coastDist || (hole.land && !LANDS[hole.land].shore?.cliff)) return null; // (a links has a beach, not cliffs)
   const T = buildTerrain(hole);
   return (x, y) => {
     const d = hole.coastDist(x, y);
@@ -430,7 +431,7 @@ export function createShot({ ball, aim, club, lie, spin, wind, swing, hole, loft
     heading,
     wind: { vx: wind.vx, vy: wind.vy },
     surface: (x, y) => surfaceAt(hole, x, y),
-    firm: hole.land === 'links',
+    firm: !!LANDS[hole.land]?.firm,
     pin: hole.pin,
     pinIn,
     slope: hole.slope,

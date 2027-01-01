@@ -1,83 +1,47 @@
 import { drawGolfBall } from './ballart.js';
-import { strikeColor, METER, TUNING } from './swing.js';
+import { strikeColor, METER } from './swing.js';
 import { softMap, lay, callLine } from './softpad.js';
 import { groundArt, headArt } from './closeup.js';
 import { CLUBS } from './shot.js';
 import { handed, putText } from './hand.js';
-// Quick tutorial in three parts:
-//  1. A tour of the screen: a spotlight on each control with a short note.
-//  2. Swing examples: a finger swings on a mini swing pad (left) and the
-//     ball flight plays out on a mini fairway (right).
-//  3. Spin: the spin ball being dragged (left) and the shot from the side (right).
+// The basics, in a minute:
+//  1. The screen: a spotlight on each thing you need, with a short note.
+//  2. The swing: a finger swings on a mini swing pad (left) and the ball's flight plays out on a mini fairway (right).
+// (There's more in Watch It Played: guide.js.)
 
 const TOUR = [
   {
     target: ['pad'],
-    title: 'Swing Pad',
-    text: 'Take hold of the <b>face of the club</b>, just behind the ball. Pull down <b>slowly</b>, then swing <b>up through the ball</b>. Stop at the <b>yellow line</b>: past it, in the red, you’ll likely mishit it.',
+    title: 'Swing Here',
+    text: 'Take hold of the <b>club</b>, just behind the ball. Pull down <b>slowly</b>, then swing <b>up through the ball</b>. Stop pulling at the <b>yellow line</b>: past it, you’ll likely mishit it.',
   },
   {
     target: ['padFoot'],
-    title: 'Club',
-    text: '<b>Tap the club’s name</b> and pick another. Under the list you can drag the <b>club face</b> or the <b>feet</b> to change the loft or your stance. Putting, <b>− and +</b> here make the pad’s scale shorter or longer.',
-  },
-  {
-    target: ['pad'],
-    title: 'Call Your Shot',
-    text: '<b>Tap the ball</b> and it comes up close. Slide <b>left for a draw</b> or <b>right for a fade</b>, <b>down for backspin</b> or <b>up for topspin</b>. Then the grass shows you how to swing for it.',
+    title: 'Your Club',
+    text: 'You’re handed a good one for every shot. <b>Tap its name</b> to pick another.',
   },
   {
     target: null,
-    title: 'Your Target',
-    text: 'The little <b>gold ring</b> out on the course is where you’re aiming. Tap it to see the hole and your shot from <b>high above</b>. Then <b>drag the ring</b> to where you want the ball to land.',
+    title: 'Where It’s Going',
+    text: 'The <b>gold ring</b> out on the course is your target. <b>Drag</b> it, or the course, to turn. <b>Tap</b> it to see the hole from up high.',
   },
   {
     target: ['wind', 'tpPin', 'tpUp', 'tpLine'],
     title: 'Wind and Pin',
-    text: 'Which way the <b>wind</b> blows and how hard, how far it is to the <b>pin</b>, and how far <b>up or down</b> that is. The little flag beside the pad shows how hard a swing gets you there.',
-  },
-  {
-    target: ['menuBtn'],
-    title: 'Menu',
-    text: '<b>Menu</b> has practice swings, mulligans, replays, the hole preview, pulling the pin, <b>tilting the swing view</b>, how muted the <b>colors</b> are, the gallery, sound and more.',
-  },
-  {
-    target: null,
-    title: 'Aim and Results',
-    text: 'You can also <b>drag on the course</b> to turn a little before you swing. While the ball’s in the air, <b>tap the screen</b> to speed it up, and again to skip to the end.',
+    text: 'The <b>wind</b>, how far to the <b>pin</b>, and how far <b>up or down</b> that is. The little flag beside the pad is how far back gets you there.',
   },
 ];
 
 const SWINGS = [
   {
-    title: 'Flush It',
+    title: 'The Swing',
     call: 0,
     tag: 'Pure',
     tagClass: 'good',
-    text: 'Pull down <b>slowly</b>, then <b>follow the dots</b> back up: through the <b>gate</b>, through the <b>ball</b>, and out by the <b>mark</b>. Don’t stop at the ball. Take about three times longer going back than coming down.',
+    text: '<b>Slowly</b> back, then <b>follow the dots</b> up: through the <b>gate</b>, through the <b>ball</b>, and out by the <b>bar</b>. Don’t stop at the ball.',
     top: 0, // finger x offset at the top of the backswing (px, mini pad)
     strike: 0, // where the downswing crosses the ball (− toe, + heel)
     flight: { start: 0, curve: 0, len: 1 },
-  },
-  {
-    title: 'Draw',
-    call: 0.5,
-    tag: 'Curves left',
-    tagClass: 'ok',
-    text: 'Tap the ball and call a <b>draw</b>. Then <b>follow the dots</b>: down through the <b>gate</b> on the left, through the ball, and out by the <b>mark</b> on the right. Each one turns <b>green</b> when you get it.',
-    top: 0,
-    strike: 0,
-    flight: { start: 34, curve: -44, len: 1 },
-  },
-  {
-    title: 'Fade',
-    call: -0.5,
-    tag: 'Curves right',
-    tagClass: 'ok',
-    text: 'Tap the ball and call a <b>fade</b>. It’s the other way round: down through the <b>gate</b> on the right, through the ball, and out by the <b>mark</b> on the left. The bigger the one you call, the further out you swing.',
-    top: 0,
-    strike: 0,
-    flight: { start: -34, curve: 44, len: 1 },
   },
   {
     title: 'Swing Harder',
@@ -97,59 +61,24 @@ const SWINGS = [
     strike: 0,
     flight: { start: 0, curve: 0, len: 0.55 },
   },
-  {
-    title: 'Shank',
-    tag: 'Avoid!',
-    tagClass: 'bad',
-    text: 'Come up past the <b>right edge</b> of the ball and you catch it on the heel of the club: it shoots off weakly to the right. Keep your swing through the middle.',
-    top: 6,
-    strike: 16,
-    strikeOff: 0.95,
-    flight: { start: 70, curve: 8, len: 0.34, shank: true },
-  },
-];
-
-const SPINS = [
-  {
-    title: 'Backspin',
-    tag: 'Stops fast',
-    tagClass: 'good',
-    text: 'Drag <b>down</b>. The ball flies a little higher and <b>stops quickly</b> when it lands. With a wedge onto the green it can even <b>spin back</b>, great for attacking a flag.',
-    spin: -1,
-  },
-  {
-    title: 'Topspin',
-    tag: 'Rolls out',
-    tagClass: 'ok',
-    text: 'Drag <b>up</b>. It flies lower and <b>runs out</b> after landing, handy for extra distance off the tee. Putts ignore spin.',
-    spin: 1,
-  },
 ];
 
 const STEPS = [
-  ...TOUR.map((s, k) => ({ ...s, kind: 'tour', section: 'The screen', n: k, of: TOUR.length })),
-  ...SWINGS.map((s, k) => ({ ...s, kind: 'swing', section: 'How to swing', n: k, of: SWINGS.length })),
-  ...SPINS.map((s, k) => ({ ...s, kind: 'spin', section: 'Spin', n: k, of: SPINS.length })),
+  ...TOUR.map((s, k) => ({ ...s, kind: 'tour', section: 'The Screen', n: k, of: TOUR.length })),
+  ...SWINGS.map((s, k) => ({ ...s, kind: 'swing', section: 'The Swing', n: k, of: SWINGS.length })),
 ];
 
 // Swing timeline (s). The finger reaches the ball 90% of the way through the accelerating downswing.
 const T = { appear: 0.35, back: 1.5, pause: 1.7, through: 2.3, land: 4.0, loop: 5.3 };
 T.impact = T.pause + Math.sqrt(1 / 1.22) * (T.through - T.pause);
-// Spin timeline (s).
-const S = { drag: 0.35, set: 1.2, launch: 1.5, land: 3.0, rest: 4.5, loop: 5.8 };
 const ease = (t) => t * t * (3 - 2 * t);
-const easeOut = (t) => 1 - (1 - t) * (1 - t);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const $ = (id) => document.getElementById(id);
 
 export class Tutorial {
-  /** tryIt(side): have a go at one on the range (+ a draw). */
-  constructor(onClose, tryIt) {
-    $('tutTry').addEventListener('click', () => {
-      const { call } = STEPS[this.i];
-      this.close();
-      tryIt(Math.sign(call));
-    });
+  /** watch(): on to Watch It Played. */
+  constructor(onClose, watch) {
+    $('tutTry').addEventListener('click', watch);
     this.el = $('tutorial');
     this.canvas = $('tutCanvas');
     this.ctx = this.canvas.getContext('2d');
@@ -222,10 +151,10 @@ export class Tutorial {
     root.querySelector('.tut-title').textContent = st.title;
     root.querySelector('.tut-text').innerHTML = handed(st.text);
     root.querySelector('.tut-back').style.visibility = this.i === 0 ? 'hidden' : 'visible';
-    root.querySelector('.tut-next').textContent = this.i === STEPS.length - 1 ? 'Let’s play' : 'Next';
+    root.querySelector('.tut-next').textContent = this.i === STEPS.length - 1 ? 'Let’s Play' : 'Next';
     root.querySelector('.tut-bar i').style.width = `${((this.i + 1) / STEPS.length) * 100}%`;
     if (!tour) {
-      $('tutTry').classList.toggle('hidden', !st.call);
+      $('tutTry').classList.toggle('hidden', this.i < STEPS.length - 1);
       const tag = $('tutTag');
       tag.textContent = handed(st.tag);
       tag.className = `pill ${st.tagClass}`;
@@ -312,15 +241,9 @@ export class Tutorial {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     const padW = Math.min(118, W * 0.34);
-    if (st.kind === 'swing') {
-      const t = ((now - this.t0) / 1000) % T.loop;
-      this.drawPad(st, t, 0, 0, padW, H);
-      this.drawFlight(st, t, padW + 14, 0, W - padW - 14, H);
-    } else {
-      const t = ((now - this.t0) / 1000) % S.loop;
-      this.drawSpinBall(st, t, 0, 0, padW, H);
-      this.drawSide(st, t, padW + 14, 0, W - padW - 14, H);
-    }
+    const t = ((now - this.t0) / 1000) % T.loop;
+    this.drawPad(st, t, 0, 0, padW, H);
+    this.drawFlight(st, t, padW + 14, 0, W - padW - 14, H);
   }
 
   /** Mini swing pad with an animated finger and its trace. */
@@ -589,192 +512,9 @@ export class Tutorial {
     ctx.restore();
   }
 
-  /** The spin ball, with a finger dragging where the club meets it. */
-  drawSpinBall(st, t, x0, y0, w, h) {
-    const { ctx } = this;
-    ctx.save();
-    ctx.translate(x0, y0);
-    panel(ctx, w, h, 'rgba(11,28,19,0.75)', 'rgba(11,28,19,0.95)');
-    const cx = w / 2;
-    const cy = h * 0.44;
-    const R = Math.min(w * 0.36, 40);
-    const k = ease(clamp((t - S.drag) / (S.set - S.drag), 0, 1));
-    const dotY = cy - st.spin * k * R * 0.7;
-    // up / down hints
-    ctx.font = '600 10px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = st.spin > 0 ? 'rgba(242,193,78,0.95)' : 'rgba(243,236,219,0.35)';
-    putText(ctx, '▲ TOP', cx, cy - R - 14);
-    ctx.fillStyle = st.spin < 0 ? 'rgba(242,193,78,0.95)' : 'rgba(243,236,219,0.35)';
-    putText(ctx, 'BACK ▼', cx, cy + R + 22);
-    // ball
-    drawGolfBall(ctx, cx, cy, R);
-    ctx.setLineDash([3, 3]);
-    ctx.strokeStyle = 'rgba(0,0,0,0.2)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(cx - R + 6, cy);
-    ctx.lineTo(cx + R - 6, cy);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    // dot
-    ctx.fillStyle = '#4a535b';
-    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(cx, dotY, R * 0.17, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    // finger
-    let a = 0;
-    if (t < S.drag) a = t / S.drag;
-    else if (t < S.set + 0.3) a = 1;
-    else a = Math.max(0, 1 - (t - S.set - 0.3) / 0.3);
-    if (a > 0) {
-      ctx.fillStyle = `rgba(255,255,255,${0.3 * a})`;
-      ctx.strokeStyle = `rgba(255,255,255,${0.75 * a})`;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(cx, dotY, 13, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    }
-    // readout, like the real control
-    const pct = Math.round(k * 100);
-    ctx.font = '650 12px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.fillStyle = 'rgba(243,236,219,0.9)';
-    putText(ctx, pct < 8 ? 'Normal' : `${st.spin < 0 ? 'Back' : 'Top'} ${pct}%`, cx, h - 14);
-    ctx.restore();
-  }
-
-  /** The shot from the side: a wedge onto the green, then what the spin does after landing. */
-  drawSide(st, t, x0, y0, w, h) {
-    const { ctx } = this;
-    ctx.save();
-    ctx.translate(x0, y0);
-    rr(ctx, 0, 0, w, h, 18);
-    const sky = ctx.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, '#8fb9d8');
-    sky.addColorStop(1, '#cfe3d0');
-    ctx.fillStyle = sky;
-    ctx.fill();
-    ctx.save();
-    ctx.clip();
-    const gy = h * 0.78; // ground
-    ctx.fillStyle = '#6e9f44';
-    ctx.fillRect(0, gy, w, h - gy);
-    ctx.fillStyle = '#9fd067';
-    ctx.fillRect(w * 0.48, gy, w * 0.52, 5); // green
-    // flag
-    const fx = w * 0.74;
-    ctx.strokeStyle = '#f5f1e6';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(fx, gy);
-    ctx.lineTo(fx, gy - 40);
-    ctx.stroke();
-    ctx.fillStyle = '#f2c14e';
-    ctx.beginPath();
-    ctx.moveTo(fx, gy - 40);
-    ctx.lineTo(fx + 14, gy - 35);
-    ctx.lineTo(fx, gy - 30);
-    ctx.fill();
-    ctx.fillStyle = '#20301c';
-    ctx.fillRect(fx - 4, gy, 8, 2.5); // cup
-    ctx.restore();
-
-    const back = st.spin < 0;
-    const x0b = w * 0.08;
-    const landX = back ? w * 0.7 : w * 0.56;
-    const apex = back ? h * 0.52 : h * 0.34;
-    const flightAt = (u) => ({ x: x0b + (landX - x0b) * u, y: gy - 4 * apex * u * (1 - u) * (back ? 1 - 0.25 * u * u : 1) });
-    // After landing: a short hop, then check and spin back, or release and run.
-    const hopX = landX + w * (back ? 0.035 : 0.07);
-    const restX = back ? w * 0.6 : w * 0.93;
-    const groundAt = (t2) => {
-      const hop = back ? 0.3 : 0.4;
-      if (t2 < hop) {
-        const u = t2 / hop;
-        return { x: landX + (hopX - landX) * u, y: gy - 4 * (back ? 5 : 9) * u * (1 - u) };
-      }
-      const pause = back ? 0.25 : 0;
-      const run = S.rest - S.land - hop - pause;
-      const u = easeOut(clamp((t2 - hop - pause) / run, 0, 1));
-      return { x: hopX + (restX - hopX) * u, y: gy };
-    };
-    let ball = { x: x0b, y: gy };
-    ctx.lineCap = 'round';
-    if (t >= S.launch) {
-      const u = clamp((t - S.launch) / (S.land - S.launch), 0, 1);
-      ctx.setLineDash([2, 5]);
-      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      for (let i = 0; i <= 30; i++) {
-        const p = flightAt((u * i) / 30);
-        if (i) ctx.lineTo(p.x, p.y);
-        else ctx.moveTo(p.x, p.y);
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ball = flightAt(u);
-      if (t >= S.land) {
-        const t2 = t - S.land;
-        ctx.strokeStyle = back ? 'rgba(226,90,70,0.9)' : 'rgba(242,193,78,0.95)';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        for (let i = 0; i <= 30; i++) {
-          const p = groundAt((t2 * i) / 30);
-          if (i) ctx.lineTo(p.x, p.y - 1);
-          else ctx.moveTo(p.x, p.y - 1);
-        }
-        ctx.stroke();
-        ball = groundAt(t2);
-      }
-    }
-    // ball + spin arrow
-    ctx.fillStyle = 'rgba(0,0,0,0.25)';
-    ctx.beginPath();
-    ctx.ellipse(ball.x, gy + 1, 4, 1.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    ctx.arc(ball.x, ball.y - 4, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-    if (t >= S.launch && t < S.rest) {
-      // little arc arrow showing which way the ball spins
-      const a0 = (t * (back ? -9 : 9)) % (Math.PI * 2);
-      ctx.strokeStyle = back ? 'rgba(226,90,70,0.95)' : 'rgba(242,193,78,0.95)';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(ball.x, ball.y - 4, 8.5, a0, a0 + Math.PI * 1.2, back);
-      ctx.stroke();
-    }
-    if (t >= S.rest - 0.3) {
-      ctx.font = '650 11px system-ui, -apple-system, "Segoe UI", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(16,34,22,0.85)';
-      const label = back ? 'checks & spins back' : 'releases & runs';
-      putText(ctx, label, clamp(ball.x, 60, w - 60), gy + (h - gy) / 2 + 4);
-    }
-    ctx.restore();
-  }
-
 }
 
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, r);
-}
-
-function panel(ctx, w, h, c1, c2) {
-  rr(ctx, 0, 0, w, h, 18);
-  const bg = ctx.createLinearGradient(0, 0, 0, h);
-  bg.addColorStop(0, c1);
-  bg.addColorStop(1, c2);
-  ctx.fillStyle = bg;
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(226,180,86,0.3)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
 }

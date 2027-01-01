@@ -17,7 +17,7 @@ const css = (c, a = 1) => `rgba(${c.map((v) => Math.round(v)).join()},${a})`;
 const GRASS = {
   tee: { soil: [58, 90, 32], dark: [72, 114, 40], light: [172, 212, 100], n: 1500, len: 11, wide: 1.15, nap: 0.34, dead: 0.05 },
   fairway: { soil: [56, 86, 31], dark: [72, 112, 40], light: [172, 210, 100], n: 1400, len: 12.5, wide: 1.2, nap: 0.28, dead: 0.09 },
-  green: { soil: [90, 138, 55], dark: [102, 154, 63], light: [174, 218, 114], n: 1900, len: 6, wide: 0.95, nap: 0.5, dead: 0.03 },
+  green: { soil: [104, 154, 64], dark: [112, 164, 69], light: [166, 210, 108], n: 3600, len: 3.1, wide: 0.8, nap: 0.6, dead: 0.02 },
   fringe: { soil: [54, 86, 33], dark: [68, 110, 42], light: [156, 198, 92], n: 1500, len: 9.5, wide: 1.1, nap: 0.3, dead: 0.06 },
   firstcut: { soil: [36, 60, 22], dark: [54, 90, 34], light: [150, 188, 84], n: 760, len: 22, wide: 1.5, nap: 0.2, dead: 0.08 },
   rough: { soil: [26, 46, 17], dark: [46, 78, 30], light: [142, 178, 80], n: 480, len: 36, wide: 1.9, nap: 0.12, dead: 0.08 },
@@ -27,7 +27,7 @@ const GRASS = {
 const STAND = {
   tee: { up: 560, len: 11.5, wide: 1.5, lie: 0.62 },
   fairway: { up: 520, len: 13.5, wide: 1.55, lie: 0.62 },
-  green: { up: 640, len: 6, wide: 1.2, lie: 0.7 },
+  green: { up: 900, len: 2.5, wide: 0.95, lie: 0.85 },
   fringe: { up: 560, len: 10, wide: 1.45, lie: 0.65 },
   firstcut: { up: 420, len: 21, wide: 1.9, lie: 0.6, tall: true },
   rough: { up: 330, len: 32, wide: 2.3, lie: 0.62, tall: true },
@@ -205,7 +205,7 @@ function sand(x, w, h, k, rnd, [col, rough], g) {
 }
 
 /** How far down in it the ball sits (its radii), and how much hangs over it. */
-export const sinkOf = (lie) => ({ tee: 0, green: 0.04, fringe: 0.08, fairway: 0.09, firstcut: 0.16, rough: 0.24, deep: 0.36, bunker: 0.34, waste: 0.16 }[lie] ?? 0.09);
+export const sinkOf = (lie) => ({ tee: 0, green: 0.012, fringe: 0.08, fairway: 0.09, firstcut: 0.16, rough: 0.24, deep: 0.36, bunker: 0.34, waste: 0.16 }[lie] ?? 0.09);
 
 /**
  * The blades that stand up off it, for turf.js: { rows, ring }, each { ys: where each one's rooted, far to near, data: x, y, length, width,
@@ -238,6 +238,7 @@ export function bladesOf(lie, land, { w, h, room, br, fine, few = 1, x: bx, y: b
   for (let i = 0; i < n; i++) {
     const [px, py] = [rnd() * (w + 2 * room) - room, rnd() * (h + 24) - 4];
     if (!seen(px, py)) continue; // (off the edge of the pad)
+    if (L === 'green' && Math.hypot(px - bx, py - by) < br * 1.08) continue; // (shaved: the ball sits right on top of it)
     rows.push(one(px, py, G.len * k * (0.55 + 0.75 * rnd()), G.wide * wide * k * (0.75 + 0.6 * rnd()), (rnd() - 0.5) * Math.PI * 2 * (1 - G.nap), G.lie * (0.5 + 0.9 * rnd())));
   }
   const ring = [];

@@ -1,19 +1,24 @@
-// The gallery: people along the ropes, watching. Each is one flat picture that always faces the camera (as the far trees are), taken from
-// models/crowd.webp: 36 people, each in five poses, seen from up to 24 ways round. Their clothes are plain grey in it, and dyed here, so
-// hardly any two are dressed the same. All of them together are one thing to draw, and the graphics chip does the work of turning them to
+// The gallery: people along the ropes, watching. Those near you are there in three dimensions (see folk.js); the rest are each one flat picture of the
+// same people that always faces the camera, as the far trees are, lit by the sun from wherever it is. Their clothes are plain grey and dyed here, so
+// hardly any two are dressed the same. All the pictures together are one thing to draw, and the graphics chip does the work of turning them to
 // watch the ball and of their clapping, so a few thousand cost next to nothing.
 import * as THREE from 'three';
 import { mulberry32, dist } from './util.js';
 import { openGround, openMap } from './course.js';
+import { Folk, loadFolk, takePictures, LIT, FOLK, DOWN } from './folk.js';
 
 export const GALLERY = { grow: 'Fits the Moment', small: 'Small', medium: 'Medium', large: 'Large', huge: 'Huge', off: 'Off' };
 const SIZES = { small: 90, medium: 300, large: 750, huge: 1600 };
 const MOST = SIZES.huge;
+const SEATS = 4200; // (and this many more, sitting in grandstands)
 const FEW = 35; // whoever turns up for a beginner
-const ACROSS = 36;
-// (who's who in the picture: see devtest/crowd.js, which makes it)
-const WHO = { man: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 22, 27, 28, 29, 30, 32], woman: [10, 11, 12, 13, 14, 15, 16, 31, 33, 34], child: [17, 18], sat: [19, 20, 21], grass: [24, 25, 26, 24, 25], marshal: [23], press: [35] };
-const DRESS = new Set([11, 16]);
+const ACROSS = FOLK;
+/** How real they are: how many of the nearest are drawn in full, with a bit less to them, and with less again, and how far off that goes on (yd). */
+export const REAL = { auto: 'Automatic', light: 'Light', good: 'Good', better: 'Better', best: 'Best' };
+const NEAR = { light: [0, 0, 0, 0], good: [6, 18, 40, 42], better: [14, 44, 110, 60], best: [60, 130, 260, 90] };
+const USUAL = { phone: 'good', basic: 'good', low: 'good', medium: 'good', high: 'better' };
+// (who's who: see devtest/folk.js, which makes them)
+const WHO = { man: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], woman: [14, 15, 16, 17, 18, 19, 20, 21, 22, 23], child: [24, 25, 26, 27], sat: [28, 29, 30], grass: [31, 32, 33], marshal: [34], press: [35] };
 // What they wear: [colour, how common]. Plenty of white and navy, as there is, then everything else, none of it loud.
 const TOPS = { man: [['#e6e3da', 15], ['#26324d', 9], ['#a9c4dc', 7], ['#3f6ea5', 6], ['#8d2f34', 4], ['#2f5a45', 5], ['#33353a', 7], ['#9aa1a6', 6], ['#c9b48d', 4], ['#c77f5a', 2], ['#7fa08a', 4], ['#d8a7a0', 2], ['#5b4a6b', 1.5], ['#d9b65c', 1.5], ['#4f7f8c', 4]], woman: [['#e8e4db', 14], ['#26324d', 6], ['#e3b3b0', 5], ['#a8cbd8', 5], ['#b5414a', 4], ['#33353a', 6], ['#8fb29a', 4], ['#d7cbe0', 3], ['#3f7f86', 4], ['#e6cf94', 3], ['#c46a52', 2.5], ['#567bb0', 4]], marshal: [['#1f4a6e', 1]], press: [['#d9a93c', 1]] };
 const LOWS = { man: [['#c2ae88', 12], ['#2a3347', 9], ['#8b8f93', 7], ['#e6e2d8', 5], ['#3a3b3e', 7], ['#5f6a78', 5], ['#7d7656', 4], ['#a98f68', 4]], woman: [['#f0ede6', 9], ['#2a3347', 7], ['#c9b795', 6], ['#47566e', 6], ['#36373b', 6], ['#b98f92', 2], ['#8fa3b5', 3], ['#7a8a6c', 2]], marshal: [['#cbb994', 1]], press: [['#2b2d31', 1]] };
@@ -28,35 +33,12 @@ const dye = (list, r1, r2) => {
   const b = (v) => Math.round(255 * Math.sqrt(Math.min(1, v * by)));
   return b(c.r) * 65536 + b(c.g) * 256 + b(c.b);
 };
-// (the pictures run down it in two halves, side by side: thirteen of them stood, from the front round to the back, then seven of each of the other poses)
-const DOWN = 21;
-const FILE = new URL('../models/crowd.webp', import.meta.url).href;
-
-let pic = null;
-/** Their picture: fetched the first time there's a gallery. half: for phones, at half the size. */
-const fetchPic = (half) =>
-  (pic ??= (async () => {
-    const img = new Image();
-    img.src = FILE + (import.meta.url.match(/\?.*/)?.[0] || '');
-    await img.decode();
-    const c = document.createElement('canvas');
-    c.width = img.width / (half ? 2 : 1);
-    c.height = img.height / (half ? 2 : 1);
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.premultiplyAlpha = true; // (so nothing dark creeps in round their edges)
-    t.anisotropy = 4;
-    return t;
-  })().catch((e) => {
-    pic = null;
-    throw e;
-  }));
 
 const PERSON = `
   attribute vec4 aAt;  // where, and a number of their own
   attribute vec4 aWho; // which picture, how tall, how far down the ground is at the tip of their shadow, how much sun they're in
-  attribute vec2 aDye; // what colour they've on, top and bottom`;
+  attribute vec2 aDye; // what colour they've on, top and bottom
+  attribute vec2 aDo; // those drawn in full (see folk.js): which way they're facing, and which pose they're in; -1: not one of them`;
 
 /** What they're doing, and which picture of it, seen from the direction `to`. Used for the person, and again from the sun for the shadow. */
 const ACTS = `
@@ -85,10 +67,16 @@ const DOING = `        // which way they face: towards the ball, more or less
         float hop = 0.0;
         if (k < up) {
           pose = 3.0;
-          hop = max(0.0, sin(uTime * (7.0 + 3.0 * h1(s)) + s * 50.0)) * 0.13 * up;
+          hop = max(0.0, sin(uTime * (7.0 + 3.0 * h1(s)) + s * 50.0)) * 0.16 * up * step(0.4, h1(s + 2.0));
         } else if (k < up + clap) pose = fract(uTime * (2.6 + 1.2 * h1(s + 1.0)) + h1(s + 2.0)) < 0.5 ? 1.0 : 2.0;
         // (and those the ball's near have a phone up)
         else if (h1(s + 17.0) < uFilm * (1.0 - smoothstep(25.0, 60.0, distance(aAt.xz, uBall.xz) + 15.0 * h1(s + 18.0)))) pose = 4.0;
+        if (aDo.y > -0.5) {
+          pose = aDo.y;
+          hop = 0.0;
+          a = mod(aDo.x - atan(to.x, to.y) + 3.14159265, 6.2831853) - 3.14159265;
+          turned = abs(a);
+        }
         // (arms up: a taller picture)
         float arms = step(2.5, pose);
         float row = (pose < 0.5 ? 0.0 : 6.0 + pose * 7.0) + floor(turned / 3.14159265 * (pose < 0.5 ? 12.0 : 6.0) + 0.5);
@@ -97,16 +85,16 @@ const DOING = `        // which way they face: towards the ball, more or less
         vec2 size = mix(vec2(0.95, 2.2), vec2(1.0936, 2.5), arms);
         float flip = a < 0.0 ? -1.0 : 1.0;`;
 
-function peopleMaterial() {
-  return new THREE.ShaderMaterial({
+function peopleMaterial(light) {
+  const m = new THREE.ShaderMaterial({
     fog: true,
     alphaToCoverage: true,
     uniforms: THREE.UniformsUtils.merge([
       THREE.UniformsLib.fog,
-      { uPic: { value: null }, uBall: { value: new THREE.Vector3() }, uSlow: { value: new THREE.Vector3() }, uIdle: { value: 1 }, uTime: { value: 0 }, uClap: { value: 0 }, uUp: { value: 0 }, uFilm: { value: 0 }, uFrom: { value: new THREE.Vector4(0, 0, 0, 1e4) }, uLight: { value: new THREE.Vector3(1, 1, 1) }, uSun: { value: new THREE.Vector2(0, 1) } },
+      { uPic: { value: null }, uWay: { value: null }, uBall: { value: new THREE.Vector3() }, uSlow: { value: new THREE.Vector3() }, uIdle: { value: 1 }, uTime: { value: 0 }, uClap: { value: 0 }, uUp: { value: 0 }, uFilm: { value: 0 }, uFrom: { value: new THREE.Vector4(0, 0, 0, 1e4) } },
     ]),
     vertexShader: `${PERSON}${ACTS}
-      uniform vec2 uSun; varying vec3 vTop; varying vec3 vLow; varying float vY;
+      varying vec3 vTop; varying vec3 vLow; varying float vY; varying vec3 vSide;
       vec3 unpack(float n) { vec3 c = vec3(floor(n / 65536.0), mod(floor(n / 256.0), 256.0), mod(n, 256.0)) / 255.0; return c * c; }
       varying vec2 vUv; varying float vLit;
       #include <fog_pars_vertex>
@@ -120,14 +108,13 @@ function peopleMaterial() {
         vec2 side = vec2(to.y, -to.x);
         vec3 at = aAt.xyz;
         float sway = sin(uTime * (0.5 + 0.5 * h1(s + 5.0)) + s * 60.0) * 0.025 * q.y;
-        at.xz += side * (q.x * size.x * (0.95 + 0.1 * h1(s + 9.0)) + sway) * aWho.y;
-        at.y += (q.y * size.y - 0.03) * aWho.y + hop;
-        // (never one of them up against the lens)
-        float seen = step(4.5, far);
+        at.xz += side * (q.x * size.x + sway) * aWho.y;
+        at.y += q.y * size.y * aWho.y + hop;
+        // (never one of them up against the lens; and not those who are there in full)
+        float seen = step(4.5, far) * step(aDo.y, -0.5);
         vUv = vec2((aWho.x + half2 * ${ACROSS}.0 + 0.5 + q.x * flip * 0.98) / ${ACROSS * 2}.0, 1.0 - (row + 1.0 - q.y * 0.995) / ${DOWN}.0);
-        // (what sun there is, is on the side of them that's towards it)
-        float front = dot(to, uSun);
-        vLit = aWho.w * mix(mix(0.66, 1.06, smoothstep(-0.95, 0.55, front)), 0.86, clamp((0.8 - aWho.w) * 4.0, 0.0, 1.0));
+        vLit = aWho.w;
+        vSide = vec3(side, flip);
         vTop = unpack(aDye.x);
         vLow = unpack(aDye.y);
         vY = q.y * size.y;
@@ -136,30 +123,36 @@ function peopleMaterial() {
         #include <fog_vertex>
       }`,
     fragmentShader: `
-      uniform sampler2D uPic; uniform vec3 uLight;
-      varying vec2 vUv; varying float vLit; varying vec3 vTop; varying vec3 vLow; varying float vY;
+      uniform sampler2D uPic; uniform sampler2D uWay;
+      varying vec2 vUv; varying float vLit; varying vec3 vTop; varying vec3 vLow; varying float vY; varying vec3 vSide;
       #include <common>
       #include <fog_pars_fragment>
+      ${LIT}
       void main() {
         vec4 t = texture2D(uPic, vUv);
         float a = clamp((t.a - 0.45) / max(fwidth(t.a), 0.001) + 0.5, 0.0, 1.0);
         if (a < 0.02) discard;
-        vec3 c = t.rgb / pow(max(t.a, 0.2), 2.2);
-        // (only what they're wearing is a plain grey)
-        float hi = max(c.r, max(c.g, c.b));
-        float cloth = (1.0 - smoothstep(0.07, 0.15, abs(c.r - c.b) / max(hi, 0.004))) * (1.0 - smoothstep(0.2, 0.32, (hi - min(c.r, min(c.g, c.b))) / max(hi, 0.004)));
-        // (a touch of green in it's a top, of pink what's below the belt)
-        c *= mix(vec3(1.0), mix(vLow, vTop, smoothstep(-0.05, 0.05, (2.0 * c.g - c.r - c.b) / max(hi, 0.004))) * 0.95, cloth);
-        // (and it's darker low down, in among the others' legs)
-        c *= 0.72 + 0.28 * smoothstep(0.0, 1.0, vY);
-        // (out of the sun it's the blue of the sky that lights them)
-        c *= mix(vec3(0.8, 0.93, 1.12), vec3(1.0), smoothstep(0.45, 0.9, vLit));
-        gl_FragColor = vec4(c * uLight * vLit, a);
+        float by = 1.0 / max(t.a, 0.1);
+        vec3 c = t.rgb * by;
+        c *= c;
+        vec4 w = texture2D(uWay, vUv) * by;
+        // (what they're wearing is a plain grey: dyed here)
+        float cloth = clamp(w.b + w.a, 0.0, 1.0);
+        c = mix(c, c * (vTop * w.b + vLow * w.a) / max(0.42 * (w.b + w.a), 0.001), cloth);
+        // which way that bit of them faces, and the light on it
+        vec2 n = w.rg * 2.0 - 1.0;
+        n.x *= vSide.z;
+        vec2 to = vec2(-vSide.y, vSide.x);
+        float out1 = sqrt(max(0.0, 1.0 - dot(n, n)));
+        vec3 N = normalize(vec3(vSide.x * n.x + to.x * out1, n.y, vSide.y * n.x + to.y * out1));
+        gl_FragColor = vec4(c * daylight(N, vLit, 0.8 + 0.2 * smoothstep(0.0, 1.1, vY)), a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
   });
+  Object.assign(m.uniforms, light);
+  return m;
 }
 
 /** Their shadows: the picture of them as the sun sees them, laid down on the grass, softer the farther from their feet; and the dark under their shoes. */
@@ -567,12 +560,12 @@ export function lineUp(hole, H, most, sun = { x: -18, y: 30, z: -12 }) {
     marshals += kind === 'marshal';
     press += kind === 'press';
     p.who = WHO[kind][Math.floor(rnd() * WHO[kind].length)];
-    const she = kind === 'woman' || p.who === 18 || p.who === 20 || p.who === 25;
-    p.tall = p.who === 26 ? 0.72 + rnd() * 0.1 : kind === 'child' ? 0.6 + rnd() * 0.22 : (she ? 0.88 : 0.95) + rnd() * 0.1;
+    const she = kind === 'woman' || p.who === 24 || p.who === 25 || p.who === 29 || p.who === 32;
+    p.tall = (kind === 'child' ? 0.84 + rnd() * 0.2 : 0.96 + rnd() * 0.09) * (1 / 0.9144) * 0.96;
     const of = kind === 'marshal' || kind === 'press' ? kind : she ? 'woman' : 'man';
     p.top = dye(DYES.tops[of], rnd(), rnd());
-    p.low = DRESS.has(p.who) ? p.top : dye(DYES.lows[of], rnd(), rnd());
-    p.lit = shaded(p.x, p.z) ? 0.5 + rnd() * 0.08 : 0.94 + rnd() * 0.12;
+    p.low = dye(DYES.lows[of], rnd(), rnd());
+    p.lit = shaded(p.x, p.z) ? 0.1 + rnd() * 0.1 : 1;
   });
   return { people: out, ropes, close };
 }
@@ -585,10 +578,19 @@ export class Gallery {
     scene.add(this.group);
     this.size = 'grow';
     this.buzz = 0; // how big a moment it is, 0 to 1 (see moment.js)
+    this.wild = 50; // how excitable they are, 0 to 100
+    this.spring = 0.5;
+    this.dread = 0; // how many can hardly look (0 to 1)
     this.film = 0; // how many have their phones out
+    this.real = 'auto'; // how real they are (see REAL)
+    this.level = 'high';
+    this.light = { uSunAt: { value: new THREE.Vector3().copy(sun).normalize() }, uSunC: { value: new THREE.Vector3(0.9, 0.85, 0.75) }, uSky: { value: new THREE.Vector3(0.3, 0.33, 0.36) }, uGround: { value: new THREE.Vector3(0.1, 0.13, 0.06) } };
+    this.time = { value: 0 };
     this.cap = 1; // the share of the biggest crowd this machine gets
     this.up = this.clap = this.upTo = this.clapTo = 0;
     this.seed = null;
+    this.inside = [];
+    this.round = []; // points round those drawn in full, for stage.js
   }
 
   /** How many there'd be, with everyone who could be here. */
@@ -608,7 +610,7 @@ export class Gallery {
   }
 
   /** A hole's laid out (or the gallery's been turned on). H: its ground. */
-  async setHole(hole, H, light) {
+  async setHole(hole, H) {
     this.hole = hole;
     this.H = H;
     this.group.visible = false;
@@ -616,32 +618,60 @@ export class Gallery {
     this.count = 0;
     this.calm();
     if (!hole || hole.range || this.size === 'off') return;
-    this.light = light || this.light;
-    let tex;
     try {
-      tex = await fetchPic(this.cap < 0.5);
-    } catch {
-      return void console.warn('The gallery could not be loaded.');
+      this.folk ??= await (this.coming ??= this.bring());
+    } catch (e) {
+      this.coming = null;
+      return void console.warn('The gallery could not be loaded.', e);
     }
     // (not in the same breath as the hole itself)
     await new Promise((ok) => setTimeout(ok, 60));
     if (this.hole !== hole || this.size === 'off') return;
-    if (!this.mesh) this.make(tex);
+    if (!this.mesh) this.make();
     const { people, ropes, close } = lineUp(hole, H, Math.round(MOST * this.cap * 1.7), this.sun);
     this.all = people;
+    this.sitters = this.seat();
     this.spots = this.gate = null;
     this.ropes(ropes, close);
-    this.setLight(this.light);
     this.resize();
     this.onReady?.();
   }
+  /** The people who could be in the grandstands: the good seats fill first. */
+  seat() {
+    if (!this.seats) return [];
+    const rnd = mulberry32(this.hole.seed * 17 + 3);
+    const list = this.seats.map(([x, y, z, fx, fz]) => [x, y, z, rnd() + Math.max(0, dist(x, z, this.hole.pin.x, this.hole.pin.y) - 60) / 160, fx, fz]).sort((a, b) => a[3] - b[3]);
+    list.length = Math.min(list.length, Math.round(SEATS * this.cap));
+    return list.map(([x, y, z]) => {
+      const she = rnd() < 0.45;
+      const sat = rnd() < 0.7;
+      return {
+        x, y, z, r: 9, rank: 0, seated: true, seed: rnd(), lit: 1,
+        who: sat ? (she ? 29 : rnd() < 0.5 ? 28 : 30) : she ? WHO.woman[Math.floor(rnd() * 10)] : WHO.man[Math.floor(rnd() * 14)],
+        tall: (0.96 + rnd() * 0.09) * 1.05,
+        top: dye(DYES.tops[she ? 'woman' : 'man'], rnd(), rnd()),
+        low: dye(DYES.lows[she ? 'woman' : 'man'], rnd(), rnd()),
+      };
+    });
+  }
+  /** Everybody fetched, and their pictures taken. */
+  async bring() {
+    const half = this.cap < 0.5;
+    const all = await loadFolk(half);
+    this.pics = await takePictures(this.renderer, all, half ? [32, 80] : [48, 120], () => new Promise((ok) => setTimeout(ok, 16)));
+    const folk = new Folk(all, { ...this.light, uTime: this.time });
+    this.group.add(folk.group);
+    return folk;
+  }
 
-  make(tex) {
+  make() {
     const quad = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
-    const n = Math.round(MOST * this.cap);
+    const n = Math.round((MOST + SEATS) * this.cap) + 2;
     this.at = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
     this.who = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
     this.dye = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2);
+    this.doing = new THREE.InstancedBufferAttribute(new Float32Array(n * 2).fill(-1), 2);
+    this.doing.setUsage(THREE.DynamicDrawUsage);
     const geo = () => {
       const g = new THREE.InstancedBufferGeometry();
       g.index = quad.index;
@@ -649,13 +679,14 @@ export class Gallery {
       g.setAttribute('aAt', this.at);
       g.setAttribute('aWho', this.who);
       g.setAttribute('aDye', this.dye);
+      g.setAttribute('aDo', this.doing);
       g.instanceCount = 0;
       return g;
     };
-    this.mesh = new THREE.Mesh(geo(), peopleMaterial());
-    this.mesh.material.uniforms.uPic.value = tex;
-    const l = Math.hypot(this.sun.x, this.sun.z);
-    this.mesh.material.uniforms.uSun.value.set(this.sun.x / l, this.sun.z / l);
+    this.mesh = new THREE.Mesh(geo(), peopleMaterial(this.light));
+    const u = this.mesh.material.uniforms;
+    [u.uPic.value, u.uWay.value] = this.pics;
+    u.uTime = this.time;
     this.shade = new THREE.Mesh(geo(), shadeMaterial(this.sun, this.mesh.material));
     this.rope = new THREE.Mesh(new THREE.BufferGeometry(), ropeMaterial());
     const bg = brolly();
@@ -668,6 +699,7 @@ export class Gallery {
       this.group.add(m);
     }
     this.shade.renderOrder = 1;
+    if (this.glow) for (const m of [this.rope, this.brolly]) m.material.uniforms.uLight.value.copy(this.glow);
   }
 
   ropes(lines, close) {
@@ -706,11 +738,14 @@ export class Gallery {
     n.setIndex(idx);
   }
 
-  /** The light of the time of day, next to midday's (what the pictures were taken in). */
-  setLight(l) {
-    this.light = l;
-    if (!this.mesh || !l) return;
-    this.mesh.material.uniforms.uLight.value.copy(l);
+  /** The light of the time of day: l, next to midday's; and the sun and sky themselves. */
+  setLight(l, sun, hemi) {
+    const to = (u, c, k) => u.value.set(c.r, c.g, c.b).multiplyScalar(k / Math.PI);
+    to(this.light.uSunC, sun.color, sun.intensity);
+    to(this.light.uSky, hemi.color, hemi.intensity * 1.25);
+    to(this.light.uGround, hemi.groundColor, hemi.intensity * 1.6);
+    this.glow = l;
+    if (!this.mesh) return;
     this.rope.material.uniforms.uLight.value.copy(l);
     this.brolly.material.uniforms.uLight.value.copy(l);
   }
@@ -737,7 +772,13 @@ export class Gallery {
       out.push(p);
     }
     out.length = Math.min(out.length, this.count);
+    if (this.sitters?.length && this.count) {
+      const full = SIZES[this.size] ? (SIZES[this.size] / MOST) ** 0.35 : 0.55 + 0.45 * Math.min(1, this.buzz * 1.4);
+      for (let i = 0; i < this.sitters.length * full; i++) out.push(this.sitters[i]);
+      this.count = out.length;
+    }
     this.people = out;
+    this.look = 0;
     this.placeAll();
   }
   placeAll() {
@@ -767,9 +808,10 @@ export class Gallery {
   }
   place(p, i, x, y, z) {
     this.at.setXYZW(i, x, y, z, p.seed);
+    p.now = [x, y, z];
     const l = Math.hypot(this.sun.x, this.sun.z);
     const L = (1.95 * l) / this.sun.y;
-    this.who.setXYZW(i, p.who, p.tall, this.H(x - (this.sun.x / l) * L, z - (this.sun.z / l) * L) - y, p.lit);
+    this.who.setXYZW(i, p.who, p.tall, p.seated ? -0.9 : this.H(x - (this.sun.x / l) * L, z - (this.sun.z / l) * L) - y, p.lit);
   }
 
   /** As many as there should be now. */
@@ -797,7 +839,7 @@ export class Gallery {
       const dx = p.x - x;
       const dz = p.z - z;
       const s = dx * fx + dz * fz;
-      if (s < -16 || s > far) return;
+      if (s < -16 || s > far || p.seated) return;
       const o = dx * -fz + dz * fx;
       const w = 4.2 + Math.max(0, s) * 0.075;
       if (Math.abs(o) > w) return;
@@ -840,9 +882,9 @@ export class Gallery {
     this.up = k(this.upTo, this.up, 5);
     this.clap = k(this.clapTo, this.clap, 3);
     this.idle = (this.idle ?? 1) + ((this.watching ? 0 : 1) - (this.idle ?? 1)) * Math.min(1, dt * 2.5);
-    if (still) return;
     const u = this.mesh.material.uniforms;
-    u.uTime.value = (u.uTime.value + Math.min(dt, 0.1)) % 1000;
+    this.crowdIn(Math.min(dt, 0.1), ball, u);
+    if (still) return;
     u.uUp.value = this.up;
     u.uClap.value = this.clap;
     u.uFilm.value += (this.film - u.uFilm.value) * Math.min(1, dt * 1.2);
@@ -850,4 +892,136 @@ export class Gallery {
     u.uBall.value.lerp(ball, Math.min(1, dt * 5));
     u.uSlow.value.lerp(ball, Math.min(1, dt * 1.8));
   }
+
+  /** Who's near enough to be there in full, and what each of them's doing. (Worked out person by person: no two move together.) */
+  crowdIn(dt, ball, u) {
+    const { folk, camera, people } = this;
+    if (!folk || !people) return;
+    const [full, mid, rest, far] = NEAR[this.real === 'auto' ? USUAL[this.level] || 'better' : this.real] || NEAR.good;
+    const c = camera.position;
+    const f = (this.fwd ??= new THREE.Vector3()).set(0, 0, -1).applyQuaternion(camera.quaternion);
+    const zoom = Math.tan(((camera.fov || 40) * Math.PI) / 360) / 0.364; // (a long lens brings them nearer)
+    // (every so often, and whenever the camera's jumped)
+    this.look = (this.look ?? 0) - dt;
+    const eye = (this.eye ??= new THREE.Vector3(1e9, 0, 0));
+    if (this.look <= 0 || eye.distanceToSquared(c) > 4 || Math.abs((this.zoom ?? 0) - zoom) > 0.1) {
+      this.look = 0.25;
+      eye.copy(c);
+      this.zoom = zoom;
+      const list = [];
+      const most = full + mid + rest;
+      if (most)
+        for (let i = 0; i < this.count; i++) {
+          const [x, y, z] = people[i].now;
+          const dx = x - c.x;
+          const dz = z - c.z;
+          const on = dx * f.x + dz * f.z + (y - c.y) * f.y;
+          const d = Math.hypot(dx, dz);
+          if (on < -2 || d < 3 || y < -50) continue;
+          // (out of the side of the picture, they can wait)
+          const wide = Math.abs(dx * f.z - dz * f.x);
+          const by = (wide > on * zoom * 0.9 + 5 ? 2.5 : 1) * d * zoom * (people[i].in ? 0.94 : 1);
+          if (by < far) list.push([by, i]);
+        }
+      list.sort((a, b) => a[0] - b[0]);
+      list.length = Math.min(list.length, most);
+      const was = new Set(this.inside || []);
+      this.inside = list.map(([, i], k) => {
+        const p = people[i];
+        p.lod = k < full ? 0 : k < full + mid ? 1 : 2;
+        was.delete(i);
+        if (!p.in) this.enter(p, ball);
+        return i;
+      });
+      for (const i of was) {
+        if (people[i]) people[i].in = null;
+        this.doing.setXY(i, -1, -1);
+      }
+    }
+    const t = (this.clock = ((this.clock || 0) + dt) % 1e4);
+    this.time.value = this.clock;
+    const from = u.uFrom.value;
+    const v = (this.v ??= new Float32Array(14));
+    folk.begin();
+    this.round.length = 0;
+    for (const i of this.inside) {
+      const p = people[i];
+      const q = p.in;
+      if (!q) continue;
+      const [x, y, z] = p.now;
+      // the ball, as they've followed it so far
+      const k = Math.min(1, dt * q.quick);
+      q.bx += (ball.x - q.bx) * k;
+      q.bz += (ball.z - q.bz) * k;
+      const want = Math.atan2(q.bx - x, q.bz - z) + q.off;
+      // now and then a word with whoever's beside them, or a look at something else
+      if ((q.next -= dt) < 0) {
+        q.chat = this.idle > 0.5 && Math.random() < 0.45 ? (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.8) : 0;
+        q.next = q.chat ? 1.5 + Math.random() * 3 : 2 + Math.random() * 7;
+      }
+      let rel = wrap(want - q.face);
+      // (the head first; round on their feet only when it's too far round to look)
+      if (!q.sat && Math.abs(rel) > 0.7) q.turning = true;
+      if (q.turning) {
+        q.face = wrap(q.face + Math.sign(rel) * Math.min(Math.abs(rel), dt * (1.2 + Math.min(1.8, Math.abs(rel) * 1.6))));
+        rel = wrap(want - q.face);
+        if (Math.abs(rel) < 0.12) q.turning = false;
+      }
+      const look = Math.max(-1.15, Math.min(1.15, rel + q.chat * this.idle));
+      q.vel += ((look - q.look) * q.snap - q.vel * 2 * Math.sqrt(q.snap)) * dt;
+      q.look += q.vel * dt;
+      // what they make of it
+      const near = 1 - smooth(from.w * 0.5, from.w, Math.hypot(x - from.x, z - from.z));
+      const up = q.k < this.up * near;
+      const clap = !up && q.k < (this.up + this.clap) * near;
+      const dread = !up && !clap && q.d < this.dread;
+      const film = !dread && !up && !clap && q.f < u.uFilm.value * (1 - smooth(25, 60, Math.hypot(x - ball.x, z - ball.z) + 15 * q.s));
+      q.up += ((up ? 1 : 0) - q.up) * Math.min(1, dt * (up ? 7 : 3));
+      q.clap += ((clap ? 1 : 0) - q.clap) * Math.min(1, dt * (clap ? 6 : 2.5));
+      q.dread += ((dread ? 1 : 0) - q.dread) * Math.min(1, dt * 1.6);
+      q.film += ((film ? 1 : 0) - q.film) * Math.min(1, dt * 3);
+      const a = 0.5 - 0.5 * Math.cos(t * q.beat + q.s * 40);
+      const shut = a * a * (3 - 2 * a);
+      // (arms up, and punching the air, or up and down on their feet: the bigger it is the higher they go)
+      const beat = Math.sin(t * (6.2 + 2.6 * q.s) + q.s * 50);
+      const arms = q.up * (1 - q.punch * 0.45 * (0.5 - 0.5 * beat));
+      const room = 1 - arms;
+      const jump = q.up > 0.02 ? Math.max(0, beat) ** 0.8 * (0.05 + 0.24 * this.spring ** 2) * q.up * q.leap : 0;
+      const step = q.turning ? Math.abs(Math.sin(t * 9 + q.s * 9)) * 0.018 : 0;
+      v[0] = x;
+      v[1] = y + jump + step;
+      v[2] = z;
+      v[3] = p.lit;
+      v[4] = q.face;
+      v[5] = p.tall;
+      v[6] = q.look;
+      v[7] = p.seed;
+      v[8] = q.clap * (1 - shut) * room;
+      v[9] = Math.max(q.clap * shut, q.dread * 0.92 * (1 - q.clap)) * room;
+      v[10] = arms;
+      v[11] = q.film * room * (1 - q.clap) * (1 - q.dread);
+      v[12] = p.top;
+      v[13] = p.low;
+      folk.add(p.who, p.lod, v);
+      // (their shadow's still a picture of them)
+      this.doing.setXY(i, q.face, q.up > 0.5 ? 3 : q.clap > 0.5 ? (shut > 0.5 ? 2 : 1) : q.film > 0.5 ? 4 : 0);
+      if ((x - c.x) * f.x + (y - c.y) * f.y + (z - c.z) * f.z > 1.5) this.round.push({ x, y: y + 1, z, r: 1.35 });
+    }
+    folk.end();
+    this.doing.needsUpdate = true;
+  }
+  /** Somebody comes near enough: how they're stood just now, and what they're like. */
+  enter(p, ball) {
+    const s = (p.seed * 9301.7) % 1;
+    const s2 = (p.seed * 773.3) % 1;
+    const s3 = (p.seed * 5717.9) % 1;
+    const off = (s2 - 0.5) * 0.5;
+    const [x, , z] = p.now;
+    p.in = { s, k: s3, f: (p.seed * 311.1) % 1, off, face: Math.atan2(ball.x - x, ball.z - z) + off, look: 0, vel: 0, chat: 0, next: s * 6, bx: ball.x, bz: ball.z, quick: 2 + 4 * s2, snap: 18 + 40 * s, beat: 15 + 9 * s3, leap: s2 > 0.4 ? 1 : 0.15, punch: s > 0.5 ? 1 : 0, d: (p.seed * 173.9) % 1, dread: 0, up: 0, clap: 0, film: 0, sat: (p.who >= 28 && p.who <= 33), turning: false };
+  }
 }
+const wrap = (a) => ((((a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
+const smooth = (a, b, x) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};

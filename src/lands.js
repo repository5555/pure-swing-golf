@@ -2,6 +2,7 @@
 // how the land lies, its colours, and what grows there. (What the plants look like is in flora.js. Every hole here is made up.)
 import { mulberry32, distToPolyline, dist } from './util.js';
 import { fbm } from './terrain.js';
+import { COUNTRIES } from './countries.js';
 
 const smooth = (a, b, x) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -32,6 +33,10 @@ export const LANDS = {
     ridges: [{ r: 1050, lo: 0, hi: 62, haze: 0.6, col: 0x5c6f52, mesa: 0 }],
   },
 };
+
+Object.assign(LANDS, COUNTRIES); // (the courses after the first three)
+/** Cactus and bare ground? */
+export const arid = (land) => land === 'desert' || LANDS[land]?.like === 'desert';
 
 const DESERT = [
   {
@@ -511,6 +516,7 @@ export const landHoles = (localize) =>
  */
 export function linksWorld(def) {
   const { side, at } = def.sea;
+  const S = LANDS[def.land]?.shore || { dune: 13, lump: 3.5, top: 3.4, all: 1 };
   const s = def.seed * 5 + 1;
   const T = def.tee;
   const shoreAt = (u) => (fbm(u / 130, 3.3, s, 2) - 0.5) * 34 + (fbm(u / 38, 9.1, s + 3, 2) - 0.5) * 9;
@@ -520,16 +526,26 @@ export function linksWorld(def) {
   const world = (x, y) => {
     const d = inland(x, y);
     const dl = distToPolyline(x, y, def.centerline);
-    if (d < 0) return { h: Math.max(-16, d * 0.11), d, cliff: 0, beach: 1, coastal: 1, bank: 0, sea: true };
+    if (S.cliff) {
+      // cliffs: level ground to the edge of them, then straight down to the sea
+      const jag = (fbm(x / 11, y / 11, s + 51, 2) - 0.5) * 7 * (S.rough || 1) + (fbm(x / 3.4, y / 3.4, s + 57, 2) - 0.5) * 2;
+      if (d < -2) return { h: Math.max(-16, -2.2 + d * 0.32 + Math.max(0, jag) * 0.5), d, cliff: d > -9 ? 1 : 0, beach: 0, coastal: 1, bank: 0, sea: true };
+      const face = smooth(-1, 7.5, d + jag * 0.7);
+      const up = smooth(def.clear * 0.7, def.clear + 30, dl);
+      const land = S.top + (fbm(x / 95, y / 95, s + 7, 2) - 0.5) * 7 + up * (S.dune || 2) * fbm(x / 24, y / 24, s + 21, 2) * 1.6;
+      const edge = Math.max(0, d + jag * 0.7);
+      return { h: -2 + (land + 2) * face, d, cliff: 1 - smooth(6.5, 9.5, edge), beach: 0, coastal: (1 - smooth(14, 80, d)) * 0.9, bank: 0, sea: d < 0 };
+    }
+    if (d < 0) return { h: Math.max(-16, d * (S.marsh ? (d > -46 ? 0.016 : 0.05) : 0.11)), d, cliff: 0, beach: S.marsh ? 0 : 1, coastal: 1, bank: 0, sea: true };
     const ridge = 1 - Math.abs(fbm(x / 46, y / 46, s + 21, 3) * 2 - 1);
     const lump = fbm(x / 19, y / 19, s + 33, 2);
     const seaSide = 1 - smooth(60, 120, d); // (kept low between you and the sea)
     const up = smooth(def.clear * 0.62, def.clear + 26, dl) * (1 - 0.62 * seaSide);
-    const dune = up * (Math.pow(ridge, 2.2) * 13 + lump * 3.5) * (1 - 0.45 * smooth(200, 700, dl));
-    const land = 3.4 + (fbm(x / 95, y / 95, s + 7, 2) - 0.5) * 3 + dune;
+    const dune = up * (Math.pow(ridge, 2.2) * S.dune + lump * S.lump) * (1 - 0.45 * smooth(200, 700, dl));
+    const land = S.top + (fbm(x / 95, y / 95, s + 7, 2) - 0.5) * 3 + dune;
     const shore = smooth(6, 44, d);
     const h = d * 0.055 * (1 - shore) + land * shore;
-    return { h, d, cliff: 0, beach: 1 - smooth(15, 25, d + (lump - 0.5) * 12), coastal: 1, bank: 0, sea: false };
+    return { h, d, cliff: 0, beach: S.marsh ? 0 : 1 - smooth(15, 25, d + (lump - 0.5) * 12), coastal: S.all ?? 1 - smooth(8, S.marsh ? 20 : 40, d), bank: 0, sea: false };
   };
   // the sea's outline: along the shore, then round behind it
   const far = 3000;
@@ -585,7 +601,7 @@ export function plant(hole, open) {
   const hill = (x, y) => desertHills(x, y, Math.hypot(Math.max(0, -x, x - w), Math.max(0, -y, y - h)), (hole.seed || 1) * 7 + 3);
   const steep = (x, y) => (x > -70 && y > -70 && x < w + 70 && y < h + 70 ? 0 : Math.hypot(hill(x + 3, y) - hill(x - 3, y), hill(x, y + 3) - hill(x, y - 3)) / 6);
   const free = (x, y, room, list) => !list.some((t) => Math.abs(t.x - x) < room && Math.abs(t.y - y) < room && dist(t.x, t.y, x, y) < room);
-  if (hole.land === 'desert') {
+  if (arid(hole.land)) {
     // name, how common, how tall (yd, from and to), how wide next to that
     const BIG = [['saguaro', 5, 3.6, 7.4, 0.16], ['saguaro2', 4, 3.2, 6.4, 0.2], ['saguaro3', 2, 2.2, 4, 0.1], ['paloverde', 3, 3.6, 5.6, 0.5], ['joshua', 1.6, 2.8, 4.6, 0.34]];
     const LOW = [['brush', 9, 0.6, 1.25, 0.6], ['brush2', 7, 0.5, 1.1, 0.7], ['pear', 3.4, 0.7, 1.35, 0.6], ['agave', 3, 0.5, 0.95, 0.7], ['barrel', 2.6, 0.45, 0.85, 0.42], ['tuft', 6, 0.35, 0.7, 0.5]];
@@ -605,6 +621,7 @@ export function plant(hole, open) {
       if (rnd() > (0.18 + 0.7 * smooth(0.35, 0.65, fbm(x / 26, y / 26, hole.seed + 9, 2))) * (off(x, y) < hole.clear ? 0.45 : 1)) continue;
       if (open(x, y, 0.8) && steep(x, y) < 0.34) put(scrub, x, y, pick(LOW));
     }
+    if (hole.land !== 'desert') scrub.push(...undergrowth(hole, open, trees));
     return { trees, scrub };
   }
   // the links: no trees at all; gorse in thickets, and long pale grass over the dunes
@@ -634,25 +651,125 @@ export function plant(hole, open) {
   return { trees, scrub };
 }
 
-/** Rocks lying about in the desert: { x, z, r, rot, tilt }, off to the sides and out beyond. */
+/** What this tree is: groves of one kind here, another there, by how common each is in this country. */
+export function dress(t, hole) {
+  const C = LANDS[hole.land];
+  if (!C?.trees || t.as) return t;
+  const r1 = Math.abs(Math.sin(t.x * 12.9898 + t.y * 78.233) * 43758.5453) % 1;
+  const r2 = Math.abs(Math.sin(t.x * 39.346 + t.y * 11.135) * 24634.6345) % 1;
+  const u = (fbm(t.x / 34, t.y / 34, hole.seed + 77, 2) * 2.6 + r1 * 0.5) % 1;
+  let k = u * C.trees.reduce((a, q) => a + q[1], 0);
+  const [as, , lo, hi, wide] = C.trees.find((q) => (k -= q[1]) <= 0) || C.trees[0];
+  t.as = as;
+  t.bush = t.pine = false;
+  t.h = lo + (hi - lo) * r2;
+  t.r = Math.max(0.9, t.h * wide);
+  return t;
+}
+
+/** Everything lower than a tree: what grows wild in the rough, along the water, and the flower beds. None of it stops a ball. */
+export function undergrowth(hole, open, trees) {
+  const C = LANDS[hole.land];
+  const rnd = mulberry32(hole.seed * 173 + 5);
+  const { w, h } = hole.bounds;
+  const out = [];
+  const pick = (list) => {
+    let k = rnd() * list.reduce((a, q) => a + q[1], 0);
+    return list.find((q) => (k -= q[1]) <= 0) || list[0];
+  };
+  const put = (x, y, [as, , lo, hi, wide]) => {
+    const tall = lo + rnd() * (hi - lo);
+    out.push({ as, x, y, h: tall, r: tall * wide, rot: rnd() * 6.283, v: Math.floor(rnd() * 8) });
+  };
+  const off = (x, y) => distToPolyline(x, y, hole.centerline);
+  const dry = (x, y) => {
+    if (!hole.world) return true;
+    const W = hole.world(x, y);
+    return !W.sea && W.cliff < 0.05 && W.beach < 0.35 && W.d > 4;
+  };
+  const M = 34;
+  if (C.under) {
+    const thickness = C.drifts || 1;
+    const tries = Math.min(C.drifts ? 21000 : 9000, ((w + M * 2) * (h + M * 2) * thickness) / 20);
+    for (let i = 0; i < tries; i++) {
+      const x = -M + rnd() * (w + M * 2);
+      const y = -M + rnd() * (h + M * 2);
+      const d = off(x, y);
+      const thick = (hole.rim ? 0.3 + 0.7 * smooth(13, 30, d) : smooth(hole.clear * 0.6, hole.clear + 16, d)) * (0.1 + 0.8 * smooth(0.38, 0.62, fbm(x / 24, y / 24, hole.seed + 9, 2)));
+      if (rnd() > thick || !dry(x, y) || !open(x, y, 0.8)) continue;
+      put(x, y, pick(C.under));
+    }
+  }
+  // along the edges of the water
+  if (C.banks || C.shore?.marsh) {
+    for (const p of hole.water || []) {
+      if (p.wall || p.line) continue;
+      const n = Math.round((p.rx + p.ry) * 2.4);
+      for (let i = 0; i < n; i++) {
+        const a = rnd() * 6.283;
+        if (fbm(Math.cos(a) * 1.4 + 9, Math.sin(a) * 1.4 + 9, hole.seed + 3, 1) < 0.45) continue;
+        const k = 1.0 + rnd() * 0.16;
+        const [u, v] = [Math.cos(a) * p.rx * k, Math.sin(a) * p.ry * k];
+        const [c, s] = [Math.cos(p.rot || 0), Math.sin(p.rot || 0)];
+        const x = p.cx + u * c - v * s;
+        const y = p.cy + u * s + v * c;
+        if (off(x, y) > 15 && dist(x, y, hole.green.cx, hole.green.cy) > Math.max(hole.green.rx, hole.green.ry) + 6) put(x, y, pick(C.banks));
+      }
+    }
+    // (a tidal marsh: long grass standing in the shallows as far as you can see)
+    if (C.shore?.marsh && hole.sea)
+      for (let i = 0; i < 9000 && out.length < 5200; i++) {
+        const x = -90 + rnd() * (w + 180);
+        const y = -40 + rnd() * (h + 90);
+        const d = hole.coastDist(x, y);
+        if (d > 9 || d < -95 || fbm(x / 22, y / 40, hole.seed + 31, 2) < 0.46) continue;
+        put(x, y, ['cord', 1, 1.1, 1.9, 0.5]);
+      }
+  }
+  // flowers: banked up round the back of the green, and a few by the tee
+  if (C.flowers) {
+    const g = hole.green;
+    const back = Math.atan2(g.cy - hole.tee.y, g.cx - hole.tee.x);
+    const beds = [];
+    if (hole.beds) for (let a = -1.5; a < 1.5; a += 0.035) beds.push([back + a, 11 + 3 * Math.sin(a * 3.1 + hole.seed), 4]);
+    for (const [a, room, rows] of beds)
+      for (let r = 0; r < rows; r++) {
+        const R = (g.rx * g.ry) / Math.hypot(g.ry * Math.cos(a - g.rot), g.rx * Math.sin(a - g.rot)) + room + r * 1.9 + rnd() * 1.3;
+        const x = g.cx + Math.cos(a) * R;
+        const y = g.cy + Math.sin(a) * R;
+        if (rnd() < 0.9 && dry(x, y) && open(x, y, 1.1)) put(x, y, C.flowers[Math.floor((fbm(x / 9, y / 9, hole.seed + 5, 1) * 2.4 + rnd() * 0.3) * C.flowers.length) % C.flowers.length]);
+      }
+    for (const d of [-1, 1])
+      for (let k = 0; k < 9; k++) {
+        const x = hole.tee.x + d * (17 + rnd() * 5);
+        const y = hole.tee.y - 6 + k * 1.5 + rnd();
+        if (dry(x, y) && open(x, y, 1)) put(x, y, C.flowers[(hole.seed + (d > 0 ? 1 : 0)) % C.flowers.length]);
+      }
+  }
+  return out;
+}
+
+/** Rocks lying about: { x, z, r, rot, tilt }, off to the sides and out beyond. */
 export function boulders(hole, open) {
+  const K = LANDS[hole.land]?.rocks || { n: 150, near: 7, big: 3.4 };
   const rnd = mulberry32(hole.seed * 29 + 11);
   const { w, h } = hole.bounds;
   const list = [];
   const M = 150;
-  for (let i = 0; i < 150; i++) {
+  for (let i = 0; i < K.n; i++) {
     const cx = -M + rnd() * (w + M * 2);
     const cy = -M + rnd() * (h + M * 2);
     const d = distToPolyline(cx, cy, hole.centerline);
-    if (d < hole.clear + 7 || Math.hypot(Math.max(0, -cx, cx - w), Math.max(0, -cy, cy - h)) > 85) continue;
+    if (d < hole.clear + K.near || Math.hypot(Math.max(0, -cx, cx - w), Math.max(0, -cy, cy - h)) > 85) continue;
     const big = rnd() * rnd();
     const n = 1 + Math.floor(rnd() * 5);
     for (let k = 0; k < n; k++) {
-      const r = (0.35 + big * 3.4) * (k ? 0.25 + rnd() * 0.5 : 1);
+      const r = (0.35 + big * K.big) * (k ? 0.25 + rnd() * 0.5 : 1);
       const a = rnd() * 6.283;
       const q = k ? (0.8 + rnd()) * (0.6 + big * 3.6) : 0;
       const x = cx + Math.cos(a) * q;
       const z = cy + Math.sin(a) * q;
+      if (hole.world && (hole.coastDist(x, z) < 12 || hole.world(x, z).cliff > 0.05)) continue;
       if (open(x, z, r + 0.5) && distToPolyline(x, z, hole.centerline) > hole.clear + 3) list.push({ x, z, r, rot: rnd() * 6.3, tilt: rnd() });
     }
   }

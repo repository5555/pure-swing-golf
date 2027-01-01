@@ -57,6 +57,19 @@ export function smoothClosedPath(pts) {
   return path;
 }
 
+/** The same curve as points, about `step` apart (the first isn't repeated at the end). */
+export function closedPoints(pts, step = 0.6) {
+  const n = pts.length;
+  const out = [];
+  const cr = (a, b, c, d, t) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
+  for (let i = 0; i < n; i++) {
+    const [p0, p1, p2, p3] = [-1, 0, 1, 2].map((k) => pts[(i + k + n) % n]);
+    const k = Math.max(2, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / step));
+    for (let j = 0; j < k; j++) out.push([cr(p0[0], p1[0], p2[0], p3[0], j / k), cr(p0[1], p1[1], p2[1], p3[1], j / k)]);
+  }
+  return out;
+}
+
 /** Could (x, y) be inside the path, or within pad of it? (false only when it surely isn't) */
 export function nearBox(path, x, y, pad = 0) {
   const b = path.bb;

@@ -1,5 +1,6 @@
 import { HOLES, buildHole, buildRange, forgetHoles, surfaceAt, lieAt, LIE_NAMES, useCourse, currentCourse, COURSES, PLACES, about } from './course.js';
-import { offerRecord, holeDone as bestHole, roundDone, bestsHTML, bestsTap, clearBests } from './bests.js';
+import { offerRecord, holeDone as bestHole, roundDone, bestsHTML, bestsTap, bestOf, clearBests } from './bests.js';
+import { setUpAtlas, openAtlas, closeAtlas } from './atlas.js';
 import { Renderer } from './render.js';
 import { SwingPad, callName, shapeName, setDifficulty, setTouch, TOUCH, realism, mostPower, TUNING, METER, toneOf, TONES } from './swing.js';
 import { SKILLS, PRESETS, HOT, padFor, reachFor, spinFor, scatterFor, spinLimit, strainOf, afterStrike, afterShot, practised, finished, grown, READS, shakes } from './skills.js';
@@ -14,7 +15,7 @@ import { CLUBS, flightName, shapeFlight, createShot, advance, shotLanding, prepa
 import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { LANDS } from './lands.js';
-import { GALLERY } from './crowd.js';
+import { GALLERY, REAL } from './crowd.js';
 import { CrowdPlay, formOf } from './crowdplay.js';
 import { momentOf, cupMoment, stakes } from './moment.js';
 import { crowdSound } from './crowdsound.js';
@@ -26,10 +27,11 @@ import { buildTerrain } from './terrain.js';
 import { LITE } from './lite.js';
 import { PHYS, SURF, GRAV, YD } from './physics.js';
 import { Tutorial } from './tutorial.js';
+import { Guide } from './guide.js';
 import { golfBallURL, playBall, ballColor } from './ballart.js';
 import { Show } from './show.js';
 import { Partner, layOut } from './partner.js';
-import { PLAYERS, CUPS, loadCup, saveCup, toPar } from './field.js';
+import { PLAYERS, CUPS, cupAt, loadCup, saveCup, toPar } from './field.js';
 import { setUp, pickOne, goTo, chosen, picked, board, face, standing, simTap, playStyle } from './tourney.js';
 import { simHole } from './simulate.js';
 import { HAND, acrossOf, handed, sideLetter } from './hand.js';
@@ -461,6 +463,10 @@ function startHole(i) {
   G.replayData = null;
   const form = formOf(G.scores.slice(0, i), HOLES);
   G.moment = G.tourney ? cupMoment(G.tourney, HOLES, { won: cup.won, form }) : momentOf({ hole: i, holes: HOLES.length, form });
+  // (the sort of day it is: whether the stands are up, and how they carry on here)
+  const day = G.tourney?.career ? G.tourney : G.tourney ? cupAt(G.tourney) : {};
+  shotView.bigDay = !!day.stands;
+  shotView.gallery.tone = { hushed: 0.55, easy: 0.8, loud: 1.3, party: 1.6 }[day.tone] || 1;
   shotView.gallery.buzz = G.moment.size;
   crowd.set(G.moment);
   loadHole(hole, LANDS[hole.land]?.wind ?? 14, LANDS[hole.land]?.calm);
@@ -641,6 +647,7 @@ function takeShot(r) {
   if (skillsNow()) G.skilled = true;
   (G.card = G.card.filter((q) => q.n < G.strokes)).push({ n: G.strokes, lie: G.lie, putt: !!r.putter || !!r.tapIn, x: G.ball.x, y: G.ball.y }); // (a mulligan takes one back off it)
   G.strokes++;
+  G.lastHit = r;
   G.shot = struck(r, setUpFor(r));
   G.shot.tapIn = !!r.tapIn;
   G.shot.tone = toneOf(r);
@@ -649,7 +656,7 @@ function takeShot(r) {
   tell(r, G.shot);
   lessonSwing(r);
   zoneCount(r);
-  if (!r.tapIn) {
+  if (!r.tapIn && !G.guided) {
     improve(practised(r, { short: isShort(), strain: strainNow()?.all, spin: G.spin, conf: G.conf }));
     feel(afterStrike(inCareer() ? skilledWith() : G.skills.v, r));
   }
@@ -769,6 +776,7 @@ function whiff(miss) {
   if (G.prac) return practiceHit(null, miss);
   if (miss) tell(miss);
   G.streak = 0;
+  G.lastHit = null;
   G.inZone = false;
   feel(afterStrike(inCareer() ? skilledWith() : G.skills.v, { whiff: true }));
   setTimeout(syncZone, 600);
@@ -1281,9 +1289,9 @@ $('replaySkip').addEventListener('click', endReplay);
 
 // Options: ball cam and tracer colour (remembered on this device).
 // (by how well it was struck, unless you'd rather have one colour)
-const TRACERS = { strike: '', yellow: '#ffd23f', blue: '#4fb3ff', white: '#f6f3ea' };
+const TRACERS = { strike: '', yellow: '#ffd23f', blue: '#4fb3ff', white: '#f6f3ea', red: '#ff3b30' };
 function paintTracer(tone = 'good') {
-  const c = TRACERS[G.tracer] || `rgb(${TONES[tone].join()})`;
+  const c = TRACERS[G.guided ? 'strike' : G.tracer] || `rgb(${TONES[tone].join()})`;
   shotView.setTracerColor(c);
   renderer.trailColor = c;
 }
@@ -1454,10 +1462,6 @@ shotView.gallery.onReady = () => {
 };
 const showGallery = () => {
   $('optGallery').value = G.gallery;
-  for (const b of $('galleryPick').children) {
-    b.setAttribute('aria-checked', String(b.dataset.gallery === G.gallery));
-    b.classList.toggle('on', b.dataset.gallery === G.gallery);
-  }
 };
 function setGallery(v) {
   G.gallery = shotView.gallery.size = v;
@@ -1473,8 +1477,28 @@ $('optGallery').innerHTML = Object.entries(GALLERY)
   .map(([k, v]) => `<option value="${k}">${v}</option>`)
   .join('');
 $('optGallery').addEventListener('change', (e) => setGallery(e.target.value));
-for (const b of $('galleryPick').children) b.addEventListener('click', () => setGallery(b.dataset.gallery));
 showGallery();
+// …how excitable
+const showWild = () => ($('optWildNote').textContent = shotView.gallery.wild);
+shotView.gallery.wild = +pref('pureSwing.galleryWild', 50, (v) => v != null && +v >= 0 && +v <= 100);
+$('optWild').value = shotView.gallery.wild;
+$('optWild').addEventListener('input', (e) => {
+  shotView.gallery.wild = +e.target.value;
+  savePref('pureSwing.galleryWild', e.target.value);
+  showWild();
+});
+showWild();
+// …and how real they are
+shotView.gallery.real = pref('pureSwing.galleryReal', 'auto', (v) => v in REAL);
+$('optReal').innerHTML = Object.entries(REAL)
+  .map(([k, v]) => `<option value="${k}">${v}</option>`)
+  .join('');
+$('optReal').value = shotView.gallery.real;
+$('optReal').addEventListener('change', (e) => {
+  shotView.gallery.real = e.target.value;
+  shotView.gallery.look = 0;
+  savePref('pureSwing.galleryReal', e.target.value);
+});
 $('optTime').addEventListener('change', (e) => {
   G.timeOfDay = e.target.value;
   savePref('pureSwing.timeOfDay', G.timeOfDay);
@@ -1503,16 +1527,6 @@ if (onPhone() && pref('pureSwing.gfxAsked', '', (v) => v === '1') !== '1') {
 const showGraphics = () => {
   const auto = $('optGraphics').querySelector('option[value="auto"]');
   if (auto) auto.textContent = `Auto (now ${LEVELS[shotView.level]?.label || '…'})`;
-  // the same on the front page: phone or computer
-  const quick = G.graphics === 'phone';
-  for (const b of $('gfxPick').children) {
-    const on = (b.dataset.gfx === 'phone') === quick;
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-checked', String(on));
-  }
-  const wrong = onPhone() !== quick;
-  $('gfxNote').textContent = (quick ? 'Phone: ' : 'Computer: ') + (quick ? (wrong ? 'Plainer picture, highest speed. Pick Computer for full detail.' : 'Simpler picture, so it runs fast and smooth.') : wrong ? 'Full detail can run slowly on a phone. Pick Phone for speed.' : 'Full detail. On a phone? Pick Phone for speed.');
-  $('gfxNote').classList.toggle('warn', wrong);
 };
 $('optGraphics').innerHTML = Object.entries(SETTINGS)
   .map(([k, v]) => `<option value="${k}">${v}</option>`)
@@ -1538,7 +1552,34 @@ const setGraphics = (v) => {
   showGraphics();
 };
 $('optGraphics').addEventListener('change', (e) => setGraphics(e.target.value));
-for (const b of $('gfxPick').children) b.addEventListener('click', () => !b.classList.contains('on') && setGraphics(b.dataset.gfx));
+// How I'm playing: on a phone, a tablet or a computer. It sets how the course is drawn, how big the swing pad is and how the swing's measured.
+const DEVICES = {
+  phone: 'A thumb’s swing, and a simpler picture that runs fast.',
+  tablet: 'A bigger swing pad, and a swing measured for your whole arm.',
+  computer: 'The full picture, and a swing for a mouse or trackpad.',
+};
+const ownDevice = onTablet() ? 'tablet' : onPhone() ? 'phone' : 'computer';
+G.device = pref('pureSwing.device', ownDevice, (v) => v in DEVICES);
+function showDevice() {
+  for (const b of document.querySelectorAll('[data-dev]')) {
+    const on = b.dataset.dev === G.device;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+    b.setAttribute('aria-pressed', String(on));
+  }
+  $('devNote').textContent = DEVICES[G.device] + (G.device === ownDevice ? '' : ` (This looks like a ${ownDevice}.)`);
+}
+showDevice();
+for (const b of document.querySelectorAll('[data-dev]'))
+  b.addEventListener('click', () => {
+    if (b.dataset.dev === G.device) return;
+    G.device = b.dataset.dev;
+    savePref('pureSwing.device', G.device);
+    setGraphics(G.device === 'phone' ? 'phone' : 'auto');
+    showDevice();
+    applyTouch();
+    pad.resize();
+  });
 for (const id of ['optCam', 'optReplayCam']) {
   $(id).innerHTML = Object.entries(CAMS)
     .map(([k, v]) => `<option value="${k}">${v}</option>`)
@@ -1560,7 +1601,6 @@ function applyPrefs() {
   for (const b of $('optTracer').children) b.setAttribute('aria-pressed', String(b.dataset.v === G.tracer));
   paintTracer(G.shot?.tone);
   const tips = !G.tourney && (G.mode === 'range' ? tipsOn() : tipsWanted());
-  syncTips();
   syncNerves();
   showTense();
   $('optZone').value = G.zone;
@@ -1582,32 +1622,25 @@ $('optReplayCam').addEventListener('change', (e) => {
   savePref('pureSwing.replayCam', G.replayCam);
   applyPrefs();
 });
-/** The one on the front page, by the difficulty. */
-function syncTips() {
-  for (const b of $('tipsPick').children) {
-    const on = (b.dataset.tips === '1') === tipsWanted();
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-checked', String(on));
-  }
-}
 const setTips = (on) => {
   G.tips = on;
   savePref('pureSwing.tips', on ? '1' : '0');
-  syncTips();
 };
 // How touchy the swing is (remembered on this device), and a pad that suits a tablet.
-const TOUCH_KEY = 'pureSwing.touch';
-const tablet = onTablet();
-document.documentElement.classList.toggle('tablet', tablet);
-const applyTouch = (kind, keep = true) => {
-  setTouch(kind, tablet);
+function applyTouch(feel = TOUCH.feel) {
+  document.documentElement.classList.toggle('tablet', G.device === 'tablet');
+  setTouch(feel, G.device === 'tablet');
   G.padKey = null;
-  for (const b of $('touchPick').children) b.setAttribute('aria-checked', String(b.dataset.touch === TOUCH.kind)), b.classList.toggle('on', b.dataset.touch === TOUCH.kind);
-  if (keep) savePref(TOUCH_KEY, TOUCH.kind);
-};
-for (const b of $('touchPick').children) b.addEventListener('click', () => applyTouch(b.dataset.touch));
-setTimeout(() => applyTouch(localStorage.getItem(TOUCH_KEY) || 'auto', false));
-for (const b of $('tipsPick').children) b.addEventListener('click', () => setTips(b.dataset.tips === '1'));
+  $('optFeel').value = TOUCH.feel;
+  $('optFeelNote').textContent = TOUCH.feel === 50 ? '50 · Normal' : `${TOUCH.feel} · ${TOUCH.feel < 25 ? 'Very Calm' : TOUCH.feel < 50 ? 'Calm' : TOUCH.feel > 75 ? 'Very Sharp' : 'Sharp'}`;
+}
+document.documentElement.classList.toggle('tablet', G.device === 'tablet');
+$('optFeel').addEventListener('input', (e) => {
+  applyTouch(+e.target.value);
+  savePref('pureSwing.feel', e.target.value);
+});
+// (as it was picked before there was a slider: gentle or sharp)
+setTimeout(() => applyTouch(+pref('pureSwing.feel', { gentle: 25, sharp: 75 }[pref('pureSwing.touch', '', (v) => !!v)] ?? 50, (v) => v != null && +v >= 0 && +v <= 100)));
 $('optTips').addEventListener('click', () => {
   setTips(!(G.mode === 'range' ? tipsOn() : tipsWanted()));
   if (!G.tips) hud.swingSays(null), hud.setWhy(null);
@@ -1623,10 +1656,6 @@ function showMeter() {
   document.body.classList.toggle('straight', METER.straight);
   const now = METER.straight ? 'straight' : 'curved';
   $('optMeter').value = now;
-  for (const b of $('meterPick').children) {
-    b.classList.toggle('on', b.dataset.meter === now);
-    b.setAttribute('aria-checked', String(b.dataset.meter === now));
-  }
   pad.trace = null;
   pad.resize();
 }
@@ -1639,27 +1668,56 @@ function setTilt(v) {
   pad.trace = null;
   pad.drawnAt = 0;
   $('optTilt').value = v;
-  $('optTiltNote').textContent = v < 5 ? 'From Above' : v < 65 ? `Tilted ${v}°` : `Behind the Ball ${v}°`;
+  $('optTiltNote').textContent = v === 45 ? '45° · Recommended' : v < 5 ? 'From Above' : v < 65 ? `Tilted ${v}°` : `Behind the Ball ${v}°`;
 }
-setTilt(+pref('pureSwing.tilt', '50', (v) => v != null && +v >= 0 && +v <= 90));
+setTilt(+pref('pureSwing.tilt', '45', (v) => v != null && +v >= 0 && +v <= 90));
 $('optTilt').addEventListener('input', (e) => {
   setTilt(+e.target.value);
   savePref('pureSwing.tilt', e.target.value);
 });
-/** How muted the colours are, in the picture and on the swing pad: 0 to 100. */
-function setMute(v) {
-  const k = v / 100;
-  shotView.stage.muted.value = k;
-  $('pad').style.setProperty('--mute', String(1 - k * 0.42));
-  $('optMute').value = v;
-  $('optMuteNote').textContent = v < 5 ? 'Vivid' : v < 30 ? 'Natural' : v < 65 ? 'Soft' : 'Muted';
+// The picture: how dark, how much contrast, how rich, how warm, and its greens and blues, each 0 to 100 (the course and the swing pad alike).
+const PICTURE = {
+  dark: ['optDark', 50, (v) => (v === 50 ? 'Normal' : v < 50 ? 'Lighter' : 'Darker')],
+  contrast: ['optContrast', 50, (v) => (v === 50 ? 'Normal' : v < 50 ? 'Softer' : 'Stronger')],
+  rich: ['optRich', 55, (v) => (v < 25 ? 'Muted' : v < 50 ? 'Soft' : v < 70 ? 'Natural' : v < 90 ? 'Rich' : 'Vivid')],
+  warm: ['optWarm', 50, (v) => (v === 50 ? 'Normal' : v < 50 ? 'Cooler' : 'Warmer')],
+  green: ['optGreen', 50, (v) => (v === 50 ? 'Normal' : v < 50 ? 'Dry and Golden' : 'Deep and Cool')],
+  blue: ['optBlue', 50, (v) => (v === 50 ? 'Normal' : v < 50 ? 'Hazy' : 'Deep Blue')],
+};
+const LOOKS = {
+  Natural: [50, 50, 55, 50, 50, 50],
+  Muted: [55, 45, 20, 50, 40, 40],
+  Vivid: [45, 60, 95, 50, 55, 65],
+  Moody: [75, 60, 35, 40, 60, 45],
+  Golden: [50, 55, 55, 80, 30, 50],
+  'TV Sunday': [45, 65, 80, 60, 55, 60],
+};
+const picture = {};
+function setPicture(to = {}, keep = true) {
+  Object.assign(picture, to);
+  const q = (k) => (picture[k] - 50) / 50;
+  const { uMute, uTone, uHue } = shotView.stage.look;
+  uMute.value = (85 - picture.rich) / 85;
+  uTone.value.set(1.06 * 2 ** (q('dark') * 0.75), 1 + q('contrast') * (q('contrast') > 0 ? 0.35 : 0.3), q('warm'));
+  uHue.value.set(q('green'), q('blue'));
+  shotView.stage.stillFor = 0;
+  $('pad').style.setProperty('--mute', String(1 - uMute.value * 0.42));
+  $('pad').style.setProperty('--light', String(0.98 - q('dark') * 0.22));
+  $('pad').style.setProperty('--contrast', String(uTone.value.y));
+  for (const [k, [id, , say]] of Object.entries(PICTURE)) {
+    $(id).value = picture[k];
+    $(id + 'Note').textContent = `${picture[k]} · ${say(picture[k])}`;
+  }
+  const now = Object.keys(PICTURE).map((k) => picture[k]).join();
+  for (const b of $('optLook').children) b.setAttribute('aria-pressed', String(LOOKS[b.dataset.look].join() === now));
+  if (keep) savePref('pureSwing.picture', now);
 }
-setMute(+pref('pureSwing.mute', '35', (v) => v != null && +v >= 0 && +v <= 100));
-$('optMute').addEventListener('input', (e) => {
-  setMute(+e.target.value);
-  savePref('pureSwing.mute', e.target.value);
-});
-for (const b of $('meterPick').children) b.addEventListener('click', () => setMeter(b.dataset.meter));
+$('optLook').innerHTML = Object.keys(LOOKS).map((k) => `<button type="button" data-look="${k}">${k}</button>`).join('');
+const asPicture = (l) => Object.fromEntries(Object.keys(PICTURE).map((k, i) => [k, +l[i]]));
+setPicture(asPicture(pref('pureSwing.picture', LOOKS.Natural.join(), (v) => /^(\d{1,3},){5}\d{1,3}$/.test(v || '')).split(',')), false);
+for (const [k, [id]] of Object.entries(PICTURE)) $(id).addEventListener('input', (e) => setPicture({ [k]: +e.target.value }));
+$('optLook').addEventListener('click', (e) => e.target.dataset.look && setPicture(asPicture(LOOKS[e.target.dataset.look])));
+$('optLookReset').addEventListener('click', () => setPicture(asPicture(LOOKS.Natural)));
 $('optZone').addEventListener('change', (e) => {
   setZone(e.target.value);
 });
@@ -1901,7 +1959,7 @@ function moreToIt() {
 const nervesNow = () =>
   G.state !== 'aim' || (!G.tense && (!G.nerves || G.mode === 'range' || G.prac || !G.hole))
     ? 0
-    : shakes({ heat: G.tense ? 0.3 + G.tense * 0.75 : G.moment?.heat, more: G.tense ? 0 : G.more, putt: !!G.club?.putter, level: TUNING.level, S: skillsNow() ? skilledWith() : null, conf: G.conf, zone: zoneNow() });
+    : G.tense ? G.tense : shakes({ heat: G.moment?.heat, more: G.more, putt: !!G.club?.putter, level: TUNING.level, S: skillsNow() ? skilledWith() : null, conf: G.conf, zone: zoneNow() });
 function setNerves(on) {
   G.nerves = on;
   savePref('pureSwing.nerves', on ? '1' : '0');
@@ -2034,7 +2092,7 @@ function updateButtons() {
   $('pracBtn').classList.toggle('hidden', !(G.state === 'aim' && G.club && !G.replay && !G.flyby && !G.teeing && G.view === '3d' && shotView.golfer.shown));
   $('pracName').textContent = G.prac === 'ready' ? 'Back to the Ball' : G.club?.putter ? 'Practice Stroke' : 'Practice Swing';
   $('backBtn').classList.toggle('hidden', G.prac !== 'ready');
-  $('confBtn').classList.toggle('hidden', !(skillsNow() && !G.replay && !G.flyby));
+  $('confBtn').classList.toggle('hidden', !(skillsNow() && !G.replay && !G.flyby && G.mode === 'range')); // (out on the course it's the brain in the corner)
   $('pracBtn').classList.toggle('busy', !!G.prac && G.prac !== 'ready');
   const nearPin = G.state === 'aim' && G.mode !== 'range' && !G.replay && G.view === '3d' && G.hole && (G.club?.putter || dist(G.ball.x, G.ball.y, G.hole.pin.x, G.hole.pin.y) < 25);
   $('pinBtn').classList.toggle('hidden', !nearPin);
@@ -2164,6 +2222,7 @@ function endFlyby() {
   document.body.classList.remove('flyby', 'fly-in');
   setView(F.prevView);
   pad.setEnabled(true);
+  if (G.looking) doneLooking();
 }
 
 function updateFlyby(dt) {
@@ -2225,7 +2284,7 @@ applyPrefs();
 /** Distance tiles for the result card. */
 /** Your bests: a shot that's come to rest (or gone in) may be one. A new best gets a word. */
 function noteRecords(holed) {
-  if (G.mode === 'range' || G.replay || !G.shotStart || !G.hole || (skillsNow() && !inCareer()) || G.shot?.auto) return;
+  if (G.mode === 'range' || G.replay || !G.shotStart || !G.hole || (skillsNow() && !inCareer()) || G.shot?.auto || G.guided) return;
   const s = G.shotStart;
   const p = G.hole.pin;
   const info = { club: G.club.name, hole: G.hole.name, course: currentCourse() };
@@ -2744,7 +2803,7 @@ function update(dt, now) {
     }
     G.timer -= dt;
     // Wait for the result card to be closed before moving on.
-    if (G.timer <= 0 && G.after && !hud.reportOpen()) {
+    if (G.timer <= 0 && G.after && !hud.reportOpen() && !G.guided) {
       const fn = G.after;
       G.after = null;
       fn();
@@ -2796,7 +2855,11 @@ function loop(now) {
   if (G.state === 'aim') pad.want = G.club?.putter || !G.hole || G.mode === 'range' ? 1 : G.aimPower;
   {
     const k = nervesNow();
-    pad.tremble(k, now, sfx.heartbeat);
+    pad.tremble(k, now, (n) => {
+      sfx.heartbeat(n);
+      if (n > 0.6) navigator.vibrate?.(Math.round(14 * n));
+    });
+    body.beat(k, pad.shaking ? pad.thump || 0 : 0);
     if (k > 0.3 && !G.toldNerves) {
       G.toldNerves = true;
       hud.toast('Big Moment. Steady Hands!', 'warn', 2200);
@@ -2955,7 +3018,6 @@ function applyLevel(level) {
   }
   const note = { beginner: 'Huge Ball, Almost Anything Works', easy: 'Close Is Good Enough', medium: 'Some Help on Mis-hits', hard: 'A Little Help', expert: 'Every Fault Counts' };
   $('levelNote').textContent = note[TUNING.level];
-  syncTips();
 
 }
 let startLevel = 'medium';
@@ -3309,6 +3371,12 @@ for (const [id, tab] of [['skillsBtn', 'skills'], ['gearBtn', 'gear']])
 const menuPage = (to) => {
   for (const p of document.querySelectorAll('.menu-page')) p.classList.toggle('hidden', p.dataset.page !== to);
   $('title').dataset.page = to;
+  // (the settings are the very ones in the menu while you play: they move over here to be seen)
+  if (to === 'options') {
+    $('frontOpts').append($('setBody'));
+    $('frontOpts').scrollTop = 0;
+    applyPrefs();
+  }
   document.querySelector('.menu-main').scrollTop = 0;
 };
 for (const b of document.querySelectorAll('[data-to]')) b.addEventListener('click', () => menuPage(b.dataset.to));
@@ -3318,6 +3386,37 @@ $('optSkills').addEventListener('click', () => {
   setOptsMenu(false);
   openPanel(true);
 });
+/**
+ * Mind and body, in the corner: a brain that's as green as he's sure of himself, and a heart monitor that runs as fast as his heart does.
+ */
+const body = {
+  was: '',
+  rate: 0,
+  glow: 0,
+  energy: () => (inCareer() ? Math.round(G.tourney.career.energy ?? 100) : 100),
+  mind: () => Math.round(skillsNow() ? G.conf : clamp(78 - 66 * (pad.nerves || 0), 0, 100)),
+  beat(k, thump) {
+    const show = G.state !== 'title' && !G.replay && !G.flyby && !!G.hole && G.mode !== 'range';
+    const mind = this.mind();
+    const rate = Math.round((62 + 76 * k + (100 - this.energy()) * 0.14) / 2) * 2;
+    const key = [show, mind, rate, G.hot, this.energy()].join();
+    if (key !== this.was) {
+      this.was = key;
+      this.rate = rate;
+      $('mindBody').classList.toggle('hidden', !show);
+      const tone = (v) => (v < 35 ? '#ff7d5c' : v < 60 ? '#ffd640' : '#62e08c');
+      $('mbMind').style.cssText = `--c:${G.hot ? '#ffe08a' : tone(mind)};--at:${mind}%`;
+      $('mbMind').querySelector('b').textContent = mind;
+      $('mbBody').style.cssText = `--c:${rate > 112 ? '#ff6a4d' : rate > 88 ? '#ffd640' : '#62e08c'};--beat:${(60 / rate).toFixed(2)}s`;
+      $('mbBody').querySelector('b').textContent = rate;
+    }
+    // (when it's really going, the edges of everything go dark with it)
+    const glow = k > 0.35 ? Math.round(thump * k * 50) / 50 : 0;
+    if (glow !== this.glow) $('beat').style.opacity = this.glow = glow;
+  },
+};
+$('mbMind').addEventListener('click', () => hud.toast(skillsNow() ? `Mind: Confidence ${body.mind()}. ${G.hot ? 'In the Zone!' : 'Good Shots Raise It, Bad Ones Drop It'}` : `Mind: ${body.mind() > 60 ? 'Calm and Clear' : body.mind() > 35 ? 'A Little Tense' : 'Racing'}`, '', 2600));
+$('mbBody').addEventListener('click', () => hud.toast(`Body: Heart ${body.rate} bpm${inCareer() ? `, Energy ${body.energy()}` : ''}. ${body.rate > 100 ? 'Your Hands Are Shaking' : 'Steady Hands'}`, '', 2600));
 $('confBtn').addEventListener('click', () => (inCareer() ? hud.toast(`Confidence ${Math.round(G.conf)}`, '', 1500) : openPanel(!panelOpen())));
 /** What he's wearing and playing with: the career's while you're in it, and your own again after. */
 /** Another sort of ball in play (see playBall). */
@@ -3330,7 +3429,7 @@ let dressedAs = '';
 function dressFor() {
   const C = CR?.current();
   const on = C && (inCareer() || document.body.classList.contains('in-career'));
-  const as = on ? JSON.stringify([C.on, C.spon?.id, C.zip]) : '';
+  const as = on ? JSON.stringify([C.on, C.spon?.id, C.zip, C.wear, C.build]) : '';
   if (as === dressedAs) return;
   dressedAs = as;
   if (on) {
@@ -3380,46 +3479,45 @@ $('bestsClear').addEventListener('click', () => {
   clearBests();
   showBests();
 });
-// The three places to play, each of them the front nine, the back nine or all eighteen (and at Seastack Shores a quick three)
-{
-  const picks = [...document.querySelectorAll('#coursePick [data-course]')];
-  const open = (place) => {
-    const P = PLACES[place];
-    const all = about(P.full);
-    $('courseName').textContent = P.name;
-    $('courseSub').textContent = `Eighteen holes ${{ coast: 'on the coast', desert: 'in the desert', links: 'by the sea' }[place]} · Par ${all.par} · ${all.yds.toLocaleString()} yards`;
-    for (const b of picks) {
-      const part = b.dataset.part;
-      b.classList.toggle('hidden', part === 'demo' && place !== 'coast');
-      b.dataset.course = part === 'demo' ? 'demo' : P[part];
-      const { par, yds } = about(b.dataset.course);
-      b.querySelector('small').textContent = `Par ${par} · ${yds.toLocaleString()} Yds`;
-    }
-  };
-  open('coast');
-  for (const [place, P] of Object.entries(PLACES)) {
-    $(place + 'Btn').querySelector('small').textContent = `${P.kind} · Par ${about(P.full).par}`;
-    $(place + 'Btn').addEventListener('click', () => {
-      open(place);
-      $('course').classList.remove('hidden');
+// The courses to play: looked through, and picked from, on their own pages (atlas.js)
+setUpAtlas({
+  play: (key, b) => {
+    sfx.initAudio();
+    getSet(true);
+    whenReady(b, () => {
+      closeAtlas();
+      startCoast(key);
     });
-  }
-  for (const b of picks) {
-    b.addEventListener('click', () => {
-      sfx.initAudio();
-      getSet(true);
-      whenReady(b, () => startCoast(b.dataset.course));
-    });
-  }
+  },
+  // (a look at a hole from the air, and back to the page it was asked for on)
+  look: (place, n, b) =>
+    whenReady(b, () => {
+      closeAtlas();
+      G.looking = place;
+      startCoast(PLACES[place].full, n - 1);
+      endTeeUp();
+      startFlyby();
+    }),
+  round: () => !$('resumeBtn').classList.contains('hidden'),
+  best: (place) => bestOf(Object.values(PLACES[place])),
+});
+$('coursesNote').textContent = `${Object.keys(PLACES).length} to Play · Photos and Maps`;
+$('coursesBtn').addEventListener('click', () => openAtlas());
+/** Done looking: back where you were. */
+function doneLooking() {
+  const place = G.looking;
+  G.looking = null;
+  G.state = 'title';
+  $('resumeBtn').classList.add('hidden');
+  $('title').classList.remove('hidden');
+  openAtlas(place);
 }
-$('courseBack').addEventListener('click', () => $('course').classList.add('hidden'));
-function startCoast(key = 'coast') {
-  $('course').classList.add('hidden');
+function startCoast(key = 'coast', hole = 0) {
   G.tourney = G.mate = null;
   useCourse(key);
   G.scores = [];
   freshRound();
-  startHole(0);
+  startHole(hole);
 }
 // ───────────────────────────── The tournament ─────────────────────────────
 // (its field and scores: field.js; its pages: tourney.js; the man you're with: partner.js)
@@ -3479,7 +3577,7 @@ function openCup(after) {
   if (!after) useCourse(was); // (the start screen's going round some hole or other)
   $('cup').classList.remove('hidden');
 }
-/** All three of them, to pick from. */
+/** All of them, to pick from. */
 function openCups() {
   pickOne(cup, cupAtPlace);
   $('cup').dataset.page = 'pick';
@@ -3619,6 +3717,47 @@ const career = {
       return null;
     }
   },
+  /** His face as it'd be with all this (nothing's kept). */
+  portrait({ wear, build: b }) {
+    try {
+      shotView.golfer.lend({ ...wear, hat: 'None' }, b);
+      return shotView.studio('hat', 280, 280, 0x33443b)?.toDataURL('image/jpeg', 0.9) || '';
+    } catch {
+      return '';
+    } finally {
+      dressedAs = null;
+      dressFor();
+    }
+  },
+  /** Him, or anybody, cut out of his background, to stand in front of a picture. wear null: as you are. */
+  cutout(what, w, h, wear = null, b = null) {
+    try {
+      if (wear) shotView.golfer.lend(wear, b);
+      const [dark, light] = [0x000000, 0xffffff].map((c) => shotView.studio(what, w, h, c)?.getContext('2d').getImageData(0, 0, w, h));
+      if (!light) return null;
+      // (the same picture on black and on white: wherever the two differ, you can see through him)
+      const [a, c] = [dark.data, light.data];
+      const full = Math.max(1, c[1] - a[1]);
+      for (let i = 0; i < a.length; i += 4) {
+        const on = Math.max(0, Math.min(1, 1 - (c[i] - a[i] + c[i + 1] - a[i + 1] + c[i + 2] - a[i + 2]) / 3 / full));
+        if (on > 0.004) for (let k = 0; k < 3; k++) a[i + k] = Math.min(255, a[i + k] / on);
+        a[i + 3] = on * 255;
+      }
+      const out = document.createElement('canvas');
+      out.width = w;
+      out.height = h;
+      out.getContext('2d').putImageData(dark, 0, 0);
+      return out;
+    } catch {
+      return null;
+    } finally {
+      if (wear) {
+        dressedAs = null;
+        dressFor();
+      }
+    }
+  },
+  looksLike: () => ({ pieces: OUTFIT.filter((p) => ['skin', 'face', 'nose', 'eyes', 'hair', 'hairColor', 'beard'].includes(p.id)), builds: Object.keys(builds()) }),
   toast: (s) => hud.toast(s, 'warn', 2600),
   cheer: () => sfx.chime(),
   sound: () => sfx.initAudio(),
@@ -3835,7 +3974,7 @@ $('outfitDone').addEventListener('click', () => setDressing(false));
 $('outfitRows').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-piece], button[data-build]');
   if (!b) return;
-  shotView.closeUp = ['skin', 'hair', 'beard', 'hairColor', 'hat', 'cap'].includes(b.dataset.piece);
+  shotView.closeUp = ['skin', 'face', 'nose', 'eyes', 'hair', 'beard', 'hairColor', 'hat', 'cap', 'logo'].includes(b.dataset.piece);
   if (b.dataset.build) shotView.golfer.setBuild(b.dataset.build);
   else shotView.golfer.wear(b.dataset.piece, b.dataset.color);
   const row = b.closest('.fit-row');
@@ -3853,8 +3992,116 @@ const tutorial = new Tutorial(
       /* storage blocked */
     }
   },
-  (side) => whenReady($('rangeBtn'), () => startLesson(side))
+  () => watchIt($('tutTry'))
 );
+// Watch It Played: the game plays a few shots on a real hole and says how (see guide.js). None of it counts.
+const guide = new Guide({
+  G,
+  pad,
+  get aimer() {
+    return aimer;
+  },
+  begin() {
+    endLesson();
+    G.guided = { scenes: G.scenes, skills: G.skills.on };
+    G.scenes = 'off';
+    G.skills.on = false;
+    startCoast('coast', 0);
+    // (a still day, so what the ball does is what you did)
+    G.wind = { mph: 2, angle: 0, vx: 0, vy: -2 };
+    hud.setWind(G.wind);
+  },
+  tidy() {
+    G.tense = 0;
+    if (pad.ghost) pad.ghost = null;
+    if (pad.phase !== 'idle') pad.phase = 'idle';
+    pad.pointerId = null;
+    if (pad.spinOpen) pad.openSpin(false);
+    if (aimer.on) aimer.open(false);
+    setReading(false);
+    setOptsMenu(false);
+    if (G.guided) G.scenes = 'off';
+  },
+  /** at: 'tee', or [yards from the pin, yards to the right of the way in]. */
+  place(at, id) {
+    const { hole } = G;
+    const { pin } = hole;
+    hud.hideReport();
+    hud.swingSays(null);
+    G.after = G.prev = null;
+    G.strokes = at === 'tee' ? 0 : id === 'PT' ? 2 : 1;
+    G.sink = 1;
+    G.landMark = null;
+    if (at === 'tee') G.ball = { x: hole.tee.x, y: hole.tee.y - 1, z: 0 };
+    else {
+      const [far, side] = at;
+      const p = densify(hole).reduce((b, q) => (Math.abs(dist(q[0], q[1], pin.x, pin.y) - Math.max(far, 25)) < Math.abs(dist(b[0], b[1], pin.x, pin.y) - Math.max(far, 25)) ? q : b));
+      const d = dist(p[0], p[1], pin.x, pin.y);
+      const [ux, uy] = [(p[0] - pin.x) / d, (p[1] - pin.y) / d];
+      G.ball = { x: pin.x + ux * far - uy * side, y: pin.y + uy * far + ux * side, z: 0 };
+    }
+    prepareShot();
+    guideClub(id);
+    G.cam = { ...G.camTarget };
+  },
+  club: (id) => guideClub(id),
+  call(shape, spin) {
+    G.spin = spin;
+    hud.setSpin(spin);
+    setShape(shape);
+    updateShotBtn();
+  },
+  called: () => ({ shape: G.shape, spin: G.spin }),
+  turn(to) {
+    G.aim = to;
+    updateAimDist();
+    frameShot();
+  },
+  read: setReading,
+  menu(on) {
+    G.scenes = G.guided.scenes;
+    setOptsMenu(on);
+  },
+  tense: (v) => (G.tense = v),
+  toPin: () => distToPin(),
+  puttFull,
+  hurry: () => G.state === 'moving' && !G.shot.putt && performance.now() - pad.impactAt > 800 && setFast(true),
+  /** The next swing that's made: how it was, or null if it missed. */
+  async struck(till) {
+    const n = G.strokes;
+    await till(() => G.strokes !== n, 1e9);
+    return G.lastHit;
+  },
+  verdict(r) {
+    const said = coach(r, {});
+    return G.state === 'holed' ? '<b>In the hole!</b>' : `<b>${r.contactLabel}.</b> ${said?.why || ''} ${said?.fix || ''}`;
+  },
+  end() {
+    G.scenes = G.guided.scenes;
+    G.skills.on = G.guided.skills;
+    G.guided = null;
+    hud.hideReport();
+    G.after = null;
+    G.state = 'title';
+    $('resumeBtn').classList.add('hidden');
+    $('title').classList.remove('hidden');
+    menuPage('home');
+  },
+});
+function guideClub(id) {
+  setClub(CLUBS.findIndex((c) => c.id === id));
+  if (!G.club.putter) autoAim();
+  frameShot();
+}
+const watchIt = (btn) => {
+  sfx.initAudio();
+  whenReady(btn, () => {
+    tutorial.close();
+    guide.open();
+  });
+};
+$('watchBtn').addEventListener('click', () => watchIt($('watchBtn')));
+$('lessonBtn').addEventListener('click', () => whenReady($('lessonBtn'), () => startLesson(1)));
 // The draw and fade lesson: on the range, with the shot called for you, telling you what you missed till you've hit two of each.
 const LESSON = 2;
 function startLesson(side) {
@@ -3980,6 +4227,7 @@ $('optHole').addEventListener('change', (e) => {
   startHole(i);
 });
 const setOptsMenu = (open) => {
+  if (open) $('optMenu').before($('setBody'));
   $('optsMenu').classList.toggle('hidden', !open);
   if (open) {
     applyPrefs(); // (what they say can hang on where you are: the range, a tournament, how hard it is)

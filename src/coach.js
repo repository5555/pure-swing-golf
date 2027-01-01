@@ -108,6 +108,7 @@ function words(r, curve) {
     if (r.zone === 'past') return { why: `You swung out past the ${r.fingerAngle > 0 ? 'draw' : 'fade'} side, so ${does}.`, fix: 'Swing out a little less to the side.' };
     if (worst === 'line') return { why: r.slowed ? `You slowed down at the ball, so ${does}.` : `${BENT}, so ${does}.`, fix: r.slowed ? 'Keep going: swing through the ball, not at it.' : COMMIT };
     if (worst === 'gate') return { why: `${missed(r)} So ${does}.`, fix: 'Follow the dots: down through the gate, through the ball, and out by the mark.' };
+    if (worst === 'dots') return { why: `You drifted to the ${side(r.drift)} of the dots, so ${does}.`, fix: 'Keep your finger on the dotted line all the way down. Every dot you touch turns green.' };
     if (worst === 'wobble') return { why: `Your swing wobbled on the way up, so ${does}.`, fix: 'Make it one smooth line, following the middle.' };
     if (worst === 'pace') return r.paceLn > 0 ? { why: `Your downswing was too fast, so ${does}.`, fix: TARGET(r) } : { why: `Your downswing was too slow, so ${does}.`, fix: `Keep it moving through the ball. ${TARGET(r)}` };
     return r.tempo < r.idealTempo

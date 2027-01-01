@@ -5,11 +5,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32 } from './util.js';
 
-const V = (x, y, z) => new THREE.Vector3(x, y, z);
-const col = (h) => new THREE.Color(h);
+export const V = (x, y, z) => new THREE.Vector3(x, y, z);
+export const col = (h) => new THREE.Color(h);
 
 /** A mesh from its points: { p: [x, y, z …], c: [r, g, b …], uv, idx }. */
-function mesh({ p, c, uv, idx }) {
+export function mesh({ p, c, uv, idx }) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
@@ -20,7 +20,7 @@ function mesh({ p, c, uv, idx }) {
 }
 
 /** Stand it on the ground, a unit tall; how wide that makes it. */
-function stand(geo) {
+export function stand(geo) {
   geo.computeBoundingBox();
   const b = geo.boundingBox;
   const s = 1 / (b.max.y - Math.max(b.min.y, 0));
@@ -29,7 +29,7 @@ function stand(geo) {
 }
 
 /** A picture drawn on a canvas, as a texture. */
-function picture(w, h, draw, opts = {}) {
+export function picture(w, h, draw, opts = {}) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -151,7 +151,7 @@ function paint(g, h) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2).map((_, i) => (i % 2 ? 0 : 0.5)), 2));
   return g;
 }
-const plain = (g) => (g.index ? g.toNonIndexed() : g);
+export const plain = (g) => (g.index ? g.toNonIndexed() : g);
 
 /** Prickly pear: flat pads growing out of the edges of one another, with fruit along the top ones. */
 const pear = () => {
@@ -197,7 +197,7 @@ const pear = () => {
 // ── Leaves in a rosette ──
 
 /** A stiff pointed leaf: folded down its middle, curving out and down. */
-function blade(out, root, dir, long, wide, droop, inner, outer) {
+export function blade(out, root, dir, long, wide, droop, inner, outer) {
   const b = out.p.length / 3;
   const side = V(-dir.z, 0, dir.x).normalize();
   const n = 4;
@@ -220,9 +220,9 @@ function blade(out, root, dir, long, wide, droop, inner, outer) {
       out.idx.push(q, q + 3, q + 1, q + 1, q + 3, q + 4);
     }
 }
-const leafy = () => new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+export const leafy = () => new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
 
-function rosette(out, at, size, { n = 34, wide = 0.075, droop = 0.25, inner, outer, low = 0.05, seed = 3 }) {
+export function rosette(out, at, size, { n = 34, wide = 0.075, droop = 0.25, inner, outer, low = 0.05, seed = 3 }) {
   const rnd = mulberry32(seed);
   for (let i = 0; i < n; i++) {
     const t = i / n;
@@ -266,7 +266,7 @@ const joshua = () => {
 // ── Brush and long grass: a few crossed cards with stalks drawn on them ──
 
 /** Cards standing round a middle, leaning out a little; lit as one soft mound. */
-function cards(n, wide, lean, seed, tones, foot = 0.62) {
+export function cards(n, wide, lean, seed, tones, foot = 0.62) {
   const rnd = mulberry32(seed);
   const out = { p: [], c: [], uv: [], idx: [] };
   for (let i = 0; i < n; i++) {
@@ -297,7 +297,7 @@ function cards(n, wide, lean, seed, tones, foot = 0.62) {
   }
   return g;
 }
-const stalks = (n, tones, { heads = null, bend = 0.3, thick = 2.2, fork = 0, seed = 1 }) =>
+export const stalks = (n, tones, { heads = null, bend = 0.3, thick = 2.2, fork = 0, seed = 1 }) =>
   picture(256, 256, (g, w, h) => {
     const rnd = mulberry32(seed);
     g.lineCap = 'round';
@@ -333,12 +333,12 @@ const stalks = (n, tones, { heads = null, bend = 0.3, thick = 2.2, fork = 0, see
       }
     }
   });
-const card = (map) => new THREE.MeshLambertMaterial({ map, vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.42, alphaToCoverage: true });
+export const card = (map) => new THREE.MeshLambertMaterial({ map, vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.42, alphaToCoverage: true });
 const DRY = 'vec3(1.3, 1.1, 0.7)'; // (the sun through dry grass)
 const DULL = 'vec3(0.7, 0.68, 0.4)';
 
 /** A low round bush: twigs fanning out from the foot, small leaves thick over the outside of it, darker further in. */
-const mound = (tones, seed) =>
+export const mound = (tones, seed) =>
   picture(256, 256, (g, w, h) => {
     const rnd = mulberry32(seed);
     const c = new THREE.Color();
@@ -366,8 +366,8 @@ const mound = (tones, seed) =>
       g.fill();
     }
   });
-const brush = (tones, seed) => () => ({ ...stand(cards(6, 1.5, 0.1, seed, ['#ffffff', '#e8e4d8', '#f6f2e6'])), mat: card(mound(tones, seed)), sways: DULL });
-const grass = (tones, heads, seed, n = 7) => () => ({ ...stand(cards(n, 1.25, 0.26, seed, ['#ffffff', '#f0ead8', '#e4dcc4'], 0.95)), mat: card(stalks(64, tones, { heads, bend: 0.5, thick: 1.4, seed })), sways: DRY });
+export const brush = (tones, seed) => () => ({ ...stand(cards(6, 1.5, 0.1, seed, ['#ffffff', '#e8e4d8', '#f6f2e6'])), mat: card(mound(tones, seed)), sways: DULL });
+export const grass = (tones, heads, seed, n = 7) => () => ({ ...stand(cards(n, 1.25, 0.26, seed, ['#ffffff', '#f0ead8', '#e4dcc4'], 0.95)), mat: card(stalks(64, tones, { heads, bend: 0.5, thick: 1.4, seed })), sways: DRY });
 
 export const FLORA = {
   desert: {

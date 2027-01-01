@@ -48,6 +48,8 @@ export class CrowdPlay {
     this.g.watching = watching;
     // (and the phones come out: the bigger the moment, the more of them)
     this.g.film = 0.05 + 0.5 * this.heat;
+    // (and with a putt that matters, hands are clasped: nobody can stand it)
+    this.g.dread = putt && watching ? clamp((this.heat - 0.3) * 1.3, 0, 0.75) : 0;
     say.hush(on || (putt && this.heat > 0.4));
   }
   /**
@@ -55,7 +57,10 @@ export class CrowdPlay {
    * few clapping, then all of them, then voices, arms up, and only right at the top of it a roar.
    */
   cheer(key, v, at, wait = 0) {
-    v = clamp(v, 0, 1);
+    // (as excitable as they've been told to be: 50 is as it comes, 100 has them leaping at anything good)
+    const w = Math.min(100, this.g.wild * (this.g.tone || 1));
+    v = clamp(w < 50 ? v * (0.35 + (0.65 * w) / 50) : v * (1 + (w - 50) / 60) + ((w - 50) / 50) * 0.1 * Math.min(1, v * 5), 0, 1);
+    this.g.spring = v; // how high they jump
     const up = clamp((v - 0.3) / 0.55, 0, 1) * 0.96;
     const heard = [['clap', clamp(0.12 + v * 1.05, 0, 1), wait + 0.35 - 0.2 * v]];
     if (v > 0.45) heard.push(['clap', v, wait + 1.7]);

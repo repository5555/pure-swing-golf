@@ -8,7 +8,7 @@
 // Leaves sway with the wind. Trees cast no real-time shadows (the shadow map only covers the golfer).
 import * as THREE from 'three';
 import { Tree } from './eztree.js';
-import { FLORA } from './flora.js';
+import { floraOf } from './plants.js';
 
 const NEAR = 45; // yards: closer than this a tree is drawn in 3D (further, the picture looks the same)
 const REBUCKET = 4; // yards the camera moves before near/far is worked out again
@@ -52,13 +52,44 @@ const TYPES = [
       o.branch.start[1] = 0.14;
     },
   },
+  // a Douglas fir: very tall, its lower trunk bare, its boughs level and dark
+  {
+    preset: 'Pine Large', leaf: 'pine', bark: 'pine', kind: 'pine', tint: 0x7f9c80, full: [1.75, 1.4],
+    tune: (o) => {
+      o.seed = 3391;
+      o.branch.gnarliness[0] = 0.01;
+      o.branch.angle[1] = 92;
+      o.branch.length[1] = 18;
+      o.branch.children[0] = 74;
+      o.branch.start[1] = 0.34;
+    },
+  },
+  // a cedar: broad at the foot, soft and yellower
+  {
+    preset: 'Pine Medium', leaf: 'pine', bark: 'pine', kind: 'pine', tint: 0x8b996c, full: [1.9, 1.5],
+    tune: (o) => {
+      o.seed = 5120;
+      o.branch.gnarliness[0] = 0;
+      o.branch.angle[1] = 108;
+      o.branch.length[1] = 26;
+      o.branch.children[0] = 88;
+      o.branch.start[1] = 0.08;
+    },
+  },
+  // a maple: a round, close crown, the darkest of them
+  {
+    preset: 'Ash Medium', leaf: 'oak', bark: 'oak', kind: 'broad', tint: 0x8fae74, full: [1.7, 1.5],
+    tune: (o) => {
+      o.seed = 6204;
+      o.branch.angle[1] = 48;
+      o.branch.start[1] = 0.3;
+      o.branch.children[0] = 9;
+    },
+  },
   { preset: 'Bush 1', leaf: 'ash', bark: 'oak', kind: 'bush', full: [1.3, 1.2] },
   { preset: 'Bush 2', leaf: 'oak', bark: 'oak', kind: 'bush', tint: 0xc4d6a0, full: [1.6, 1.25] },
 ];
-const pool = (kind) => TYPES.map((t, i) => i).filter((i) => TYPES[i].kind === kind);
-const BROAD = pool('broad');
-const PINES = pool('pine');
-const BUSHES = pool('bush');
+const pool = (types, kind) => types.map((t, i) => i).filter((i) => types[i].kind === kind);
 
 const ATLAS_COLS = 4;
 const CELL = 512;
@@ -135,6 +166,32 @@ function addSway(mat, glow = GLOW, own = false) {
   return mat;
 }
 
+/** A leaf's photo in greys, as bright as each other, to be coloured. */
+const pale = new Map();
+function bleached(t) {
+  if (pale.has(t)) return pale.get(t);
+  const c = document.createElement('canvas');
+  c.width = t.image.width;
+  c.height = t.image.height;
+  const g = c.getContext('2d');
+  g.drawImage(t.image, 0, 0);
+  const im = g.getImageData(0, 0, c.width, c.height);
+  const d = im.data;
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 127) (sum += 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]), n++;
+  const k = 186 / (sum / Math.max(1, n));
+  for (let i = 0; i < d.length; i += 4) d[i] = d[i + 1] = d[i + 2] = Math.min(255, (0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]) * k);
+  g.putImageData(im, 0, 0);
+  const o = new THREE.CanvasTexture(c);
+  o.colorSpace = THREE.SRGBColorSpace;
+  o.wrapS = o.wrapT = THREE.ClampToEdgeWrapping;
+  o.anisotropy = 4;
+  o.flipY = t.flipY;
+  pale.set(t, o);
+  return o;
+}
+
 /** Grow one tree type: its geometry scaled to stand 1 unit tall on the origin. */
 function growType(type, tex) {
   if (type.make) {
@@ -165,6 +222,24 @@ function growType(type, tex) {
     g.translate(0, -box.min.y, 0);
     g.scale(s, s, s);
   }
+  // (a crown of another shape: spread wider from this far up; flattened off on top)
+  if (type.spread || type.flat) {
+    const [from, wide] = type.spread || [1, 1];
+    const a = type.flat ?? 1;
+    const bow = (y) => (y <= a ? y : a + ((1 - a) * Math.tanh(((y - a) / (1 - a)) * 1.9)) / 1.9);
+    const up = 1 / bow(1);
+    for (const g of [bg, lg]) {
+      const p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const y = p.getY(i);
+        const k = 1 + (wide - 1) * THREE.MathUtils.smoothstep(y, from - 0.1, from + 0.14);
+        p.setXYZ(i, p.getX(i) * k * up, bow(y) * up, p.getZ(i) * k * up);
+      }
+    }
+    lg.computeBoundingBox();
+    bg.computeBoundingBox();
+    box.copy(lg.boundingBox).union(bg.boundingBox);
+  }
   // Leaf lighting: bend each card's normal out from the middle of the crown, so the crown shades as one
   // soft rounded mass (lit side, shaded side) instead of as hundreds of flat cards.
   lg.computeBoundingBox();
@@ -188,7 +263,7 @@ function growType(type, tex) {
     nor.setXYZ(i, n.x, n.y, n.z);
   }
   lg.setAttribute('color', new THREE.BufferAttribute(shade, 3));
-  const width = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * s;
+  const width = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * (type.spread || type.flat ? 1 : s);
   const barkMap = tex.bark[type.bark].clone();
   barkMap.repeat.set(o.bark.textureScale.x, 1 / o.bark.textureScale.y);
   barkMap.needsUpdate = true;
@@ -198,9 +273,11 @@ function growType(type, tex) {
   const leafCol = new THREE.Color(type.tint ?? o.leaves.tint);
   const hsl = leafCol.getHSL({});
   // (and bushes quieter still: they stood out like lamps)
-  leafCol.setHSL(hsl.h, hsl.s * (type.kind === 'bush' ? 0.6 : 0.85), hsl.l * (type.kind === 'bush' ? 0.36 : 0.82));
+  leafCol.setHSL(hsl.h, hsl.s * (type.kind === 'bush' ? 0.6 : 0.8), hsl.l * (type.kind === 'bush' ? 0.34 : type.kind === 'pine' ? 0.56 : 0.62) * (type.light || 1));
+  // (one of our own colours: the leaf bleached first, or its green would muddy it)
+  if (type.colour) leafCol.set(type.colour).multiplyScalar(type.exact || 1.6);
   const leaves = addSway(
-    new THREE.MeshLambertMaterial({ map: tex.leaf[type.leaf], color: leafCol, side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: true, vertexColors: true })
+    new THREE.MeshLambertMaterial({ map: type.colour ? bleached(tex.leaf[type.leaf]) : tex.leaf[type.leaf], color: leafCol, side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: true, vertexColors: true })
   );
   t.branchesMesh.material.dispose();
   t.leavesMesh.material.dispose();
@@ -441,18 +518,37 @@ export function loadTreeKit(renderer, land = 'woods') {
     );
     const [oakL, ashL, aspenL, pineL, oakB, birchB, pineB] = await texP;
     for (const t of [oakL, ashL, aspenL, pineL]) t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    const own = floraOf(land);
     const tex = { leaf: { oak: oakL, ash: ashL, aspen: aspenL, pine: pineL }, bark: { oak: oakB, birch: birchB, pine: pineB } };
-    const types = (FLORA[land]?.types || TYPES).map((ty) => growType(ty, tex));
-    const atlas = bakeAtlas(renderer, types, FLORA[land]?.edge);
+    const types = (own?.types || TYPES).map((ty) => growType(ty, tex));
+    const atlas = bakeAtlas(renderer, types, own?.edge);
     const top = bakeTopAtlas(renderer, types);
     const far = farMaterial(atlas);
     far.uniforms.uAtlas.value = atlas.tex;
     // (the wind and time are shared with the 3D trees, so near and far move as one)
     far.uniforms.uTime = shared.time;
     far.uniforms.uWind = shared.wind;
-    return { types, atlas, top, far, near: NEAR };
+    const first = types.map((t, i) => i);
+    const pools = { broad: pool(types, 'broad'), pine: pool(types, 'pine'), bush: pool(types, 'bush') };
+    for (const k in pools) if (!pools[k].length) pools[k] = first;
+    return { types, atlas, top, far, near: NEAR, pools };
   })();
   return kits[land];
+}
+
+/** Done with a country: what it grew is given back (it's grown afresh if you come back to it). */
+export async function dropTreeKit(land) {
+  const p = kits[land];
+  if (!p || land === 'woods') return;
+  delete kits[land];
+  const kit = await p;
+  for (const t of kit.types) {
+    for (const g of [t.bg, t.lg]) g.dispose();
+    if (t.make) t.leaves.map?.dispose();
+    for (const m of [t.bark, t.leaves]) m.dispose();
+  }
+  kit.atlas.tex.dispose();
+  (kit.top?.tex || kit.top)?.dispose?.();
 }
 
 /**
@@ -473,7 +569,7 @@ export function plantForest(kit, trees, H) {
   // Each tree: its type, where it stands and how it's turned, sized and tinted.
   const plants = trees.map((t) => {
     const own = t.as ? types.findIndex((q) => q.as === t.as) : -1;
-    const kinds = own >= 0 ? [own] : t.bush ? BUSHES : t.pine ? PINES : BROAD;
+    const kinds = own >= 0 ? [own] : kit.pools[t.bush ? 'bush' : t.pine ? 'pine' : 'broad'];
     // (mixed by how the tree is turned as well, so every type turns up whatever range v covers)
     const ti = kinds[(t.v + Math.floor(t.rot * 7)) % kinds.length];
     const h = t.pine ? t.h * 1.15 : t.h;
@@ -481,8 +577,13 @@ export function plantForest(kit, trees, H) {
     p.set(t.x, H(t.x, t.y) - (own >= 0 ? 0.04 * h : 0.3), t.y);
     sc.set(h, h, h);
     const mat = new THREE.Matrix4().compose(p, q, sc);
+    // (no two the same green: older and darker, younger and yellower, a bluer one here and there; what's own-made keeps nearer to its own colour)
     const k = (t.v * 37 + Math.floor(t.rot * 100)) % 9;
-    const col = new THREE.Color().setRGB(0.88 + k * 0.025, 0.92 + ((k * 5) % 9) * 0.015, 0.85 + ((k * 7) % 9) * 0.02);
+    const r1 = Math.abs(Math.sin(t.x * 12.9898 + t.y * 78.233) * 43758.5453) % 1;
+    const r2 = Math.abs(Math.sin(t.x * 39.346 + t.y * 11.135) * 24634.6345) % 1;
+    const val = own >= 0 ? 1 : 0.78 + 0.34 * r1;
+    const warm = own >= 0 ? 0 : (r2 - 0.5) * 0.24;
+    const col = new THREE.Color().setRGB((0.88 + k * 0.025) * val * (1 + warm), (0.92 + ((k * 5) % 9) * 0.015) * val, (0.85 + ((k * 7) % 9) * 0.02) * val * (1 - warm * 0.8));
     const plant = { x: t.x, z: t.y, ti, mat, col, h, width: types[ti].width * h, kind: types[ti].kind, own: own >= 0, base: p.y };
     byType[ti].push(plant);
     return plant;

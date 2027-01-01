@@ -3,6 +3,7 @@
 import {
   mulberry32,
   smoothClosedPath,
+  closedPoints,
   nearBox,
   blobPoints,
   fairwayPoints,
@@ -12,7 +13,10 @@ import {
   dist,
   smoothLine,
 } from './util.js';
-import { LANDS, landHoles, linksWorld, plant } from './lands.js';
+import { LANDS, landHoles, linksWorld, plant, dress, undergrowth } from './lands.js';
+import { DESIGNS } from './courses.js';
+import { PINS } from './pins.js';
+import { draw } from './designs.js';
 import { makeFrame, oceanLocal, watersLocal, worldAt, coastDist, waterNear } from './world.js';
 
 const ORIGINAL = [
@@ -357,7 +361,7 @@ function localize(def) {
   const L = tot;
   const g = def.green;
   const [gx, gy] = at(L + 3);
-  const pin = at(L - 1, 0);
+  const pin = def.pinAt ? [gx + def.pinAt[0], gy + def.pinAt[1]] : at(L - 1, 0);
   const fairways = def.fairways.map((fw) => {
     const [a, b] = fw.s;
     const n = Math.max(2, Math.round((b - a) / 32) + 1);
@@ -406,8 +410,58 @@ function localize(def) {
     shelf: def.shelf,
     bunkers: bunkers.map((b) => ({ ...b, cx: sh([b.cx, b.cy])[0], cy: sh([b.cx, b.cy])[1] })),
     // (a pond is given like a bunker: s, o, rx, ry, rot)
-    water: (def.ponds || []).map(([sv, o, rx, ry, rot], i) => ({ cx: sh(at(sv, o))[0], cy: sh(at(sv, o))[1], rx, ry, rot, seed: def.seed + 41 + i })),
+    water: (def.ponds || []).map(([sv, o, rx, ry, rot, more], i) => ({ cx: sh(at(sv, o))[0], cy: sh(at(sv, o))[1], rx, ry, rot, seed: def.seed + 41 + i, ...more })),
   };
+  if (g.tier) hole.green.tier = g.tier;
+  if (def.beds) hole.beds = true;
+  // creeks: across the hole and away into the trees either side. And where there's a bridge: about where, and which way it goes
+  hole.bridges = [];
+  const way = (sv) => {
+    const [ax, ay] = at(Math.max(0, sv - 4));
+    const [bx, by] = at(Math.min(L, sv + 4));
+    const l = Math.hypot(bx - ax, by - ay) || 1;
+    return [(bx - ax) / l, (by - ay) / l];
+  };
+  for (const c of def.creeks || []) {
+    const rnd = mulberry32(c.seed * 53 + 1);
+    const [dx, dy] = way(c.s);
+    const [ox, oy] = at(c.s);
+    const pts = [];
+    const width = [];
+    const f = rnd() * 6;
+    for (let k = -230; k <= 230; k += 11) {
+      const bow = Math.sin(k / 31 + f) * (4 + Math.abs(k) * 0.07) - Math.sin(f) * 4 + Math.sin(k / 13 + f * 2) * 1.6 + k * Math.tan(c.turn);
+      pts.push(sh([ox - dy * k + dx * bow, oy + dx * k + dy * bow]));
+      width.push(c.wide * (0.72 + rnd() * 0.6));
+    }
+    hole.water.push({ river: pts, width, seed: c.seed });
+    for (const o of c.bridges) hole.bridges.push({ at: sh(at(c.s + o * Math.tan(c.turn), o)), dir: [dx, dy], kind: 'stone' });
+  }
+  (def.ponds || []).forEach(([sv, o, rx, ry, , more]) => {
+    if (more?.island) {
+      const a = def.seed % 2 ? -0.64 : -2.5; // (round behind the green, to one side)
+      hole.bridges.push({ at: sh([gx + Math.cos(a) * (g.rx + 20), gy + Math.sin(a) * (g.ry + 20)]), dir: [Math.cos(a), Math.sin(a)], kind: 'wood' });
+    } else if (def.bridge && !(def.creeks || []).length) {
+      const d = way(sv);
+      hole.bridges.push({ at: sh(at(sv, o + (o > 4 ? 1 : o < -4 ? -1 : def.seed % 2 ? 1 : -1) * rx * 0.9)), dir: d, kind: 'stone' });
+    }
+  });
+  if (def.stands) {
+    hole.stands = {
+      always: !!def.stands.always,
+      list: def.stands.list.map(([sv, o, len, rows, look]) => {
+        const [x, y] = at(sv, o);
+        const [dx, dy] = way(sv);
+        let [fx, fy] = [(o > 0 ? 1 : -1) * dy, (o > 0 ? -1 : 1) * dx];
+        if (look === 'green') {
+          const l = Math.hypot(gx - x, gy - y) || 1;
+          [fx, fy] = [(gx - x) / l, (gy - y) / l];
+        }
+        const [px, py] = sh([x, y]);
+        return { x: px, y: py, fx, fy, len, rows };
+      }),
+    };
+  }
   hole.frame = makeFrame({ at: [tx, ty], local: [T[0], T[1]], heading });
   return hole;
 }
@@ -433,11 +487,27 @@ for (const [land, name] of Object.entries({ desert: 'Ember Mesa', links: 'Gannet
   COURSES[land + 'Back'] = { name: `${name}, Back Nine`, holes: all.slice(9) };
   COURSES[land + 'Full'] = { name: `${name}, All 18`, holes: all };
 }
-/** The three of them: what each is called, and its front nine, back nine and all eighteen. */
+/** The rest, drawn up (from designs.js) the first time anybody asks for them. */
+for (const [land, C] of Object.entries(DESIGNS)) {
+  let all = null;
+  const eighteen = () =>
+    (all ??= numbered(
+      draw(C).map((d, i) => {
+        const { frame, ...h } = localize({ ...d, pinAt: PINS[land]?.[i] || d.pinAt });
+        return { ...h, land, sea: d.sea, relief: { ...LANDS[land].relief, rise: d.rise }, contour: C.style.contour, dome: C.style.dome, wall: C.style.wall };
+      })
+    ));
+  const set = (key, name, a, b) => (COURSES[key] = { name: `${C.name}, ${name}`, get holes() { return (this.list ??= eighteen().slice(a, b)); } });
+  set(land, 'Front Nine', 0, 9);
+  set(land + 'Back', 'Back Nine', 9, 18);
+  set(land + 'Full', 'All 18', 0, 18);
+}
+/** All of them: what each is called, and its front nine, back nine and all eighteen. */
 export const PLACES = {
   coast: { name: COURSE_NAME, kind: 'Pacific Coast', front: 'coast', back: 'back', full: 'full' },
   desert: { name: 'Ember Mesa', kind: 'The Desert', front: 'desert', back: 'desertBack', full: 'desertFull' },
   links: { name: 'Gannet Links', kind: 'Seaside Links', front: 'links', back: 'linksBack', full: 'linksFull' },
+  ...Object.fromEntries(Object.entries(DESIGNS).map(([k, C]) => [k, { name: C.name, kind: C.kind, where: C.where, front: k, back: k + 'Back', full: k + 'Full' }])),
 };
 /** Its par and length. */
 export const about = (key) => ({ holes: COURSES[key].holes.length, par: COURSES[key].holes.reduce((a, h) => a + h.par, 0), yds: COURSES[key].holes.reduce((a, h) => a + Math.round(polylineLength(h.centerline)), 0) });
@@ -589,7 +659,22 @@ function build(def, index, key = index) {
     const mid = line.reduce((b, p) => (dist(p[0], p[1], def.bounds.w / 2, def.bounds.h / 2) < dist(b[0], b[1], def.bounds.w / 2, def.bounds.h / 2) ? p : b));
     return { ...w, line, hw, cx: mid[0], cy: mid[1], rx: (Math.max(...xs) - Math.min(...xs)) / 2, ry: (Math.max(...ys) - Math.min(...ys)) / 2 + hw, rot: 0 };
   });
-  hole.waterPaths = hole.water.map((w) => (w.river ? smoothClosedPath(fairwayPoints(w.river, w.width.map((x) => x / 2), w.seed, { wander: 0.18, step: 3 })) : smoothClosedPath(blobPoints(w))));
+  hole.walls = []; // where timber or stone holds a pond in: { pts: round its edge, kind, pond }
+  hole.waterPaths = hole.water.map((w, i) => {
+    if (w.river) return null;
+    const edge = blobPoints(w);
+    const path = smoothClosedPath(edge);
+    const kind = w.wall || (w.island && 'wood');
+    if (kind) hole.walls.push({ pts: closedPoints(edge), kind, pond: i });
+    if (w.island) {
+      // the green on its island: the water goes all the way round (a hole in the pond, wound the other way)
+      const g = def.green;
+      const shore = blobPoints({ ...g, rx: g.rx + w.island, ry: g.ry + w.island, wobble: 0.05, n: 12, seed: def.seed + 5 }).reverse();
+      path.addPath(smoothClosedPath(shore));
+      hole.walls.push({ pts: closedPoints(shore), kind, pond: i });
+    }
+    return path;
+  }).map((p, i) => p || ((w) => w.river ? smoothClosedPath(fairwayPoints(w.river, w.width.map((x) => x / 2), w.seed, { wander: 0.18, step: 3 })) : null)(hole.water[i]));
   // the strip of rough along a river's banks (the fairway stops short of it)
   hole.riverBanks = hole.water.filter((w) => w.river).map((w) => smoothClosedPath(fairwayPoints(w.river, w.width.map((x) => x / 2 + 4.5), w.seed, { wander: 0.12, step: 3 })));
   // Bunkers: bigger and lobed, but never cut into a green or a pond (shrunk until they clear them).
@@ -645,10 +730,44 @@ function build(def, index, key = index) {
   const g = def.green;
   const r = Math.max(g.rx, g.ry) + 8;
   hole.greenBox = { x: g.cx - r, y: g.cy - r, w: r * 2, h: r * 2 };
-  if (def.land) Object.assign(hole, plant(hole, (x, y, r) => openGround(hole, x, y, r)));
+  hole.bridges = (def.bridges || []).map((b) => spanOf(hole, b)).filter(Boolean);
+  const C = LANDS[def.land];
+  if (C?.trees) {
+    hole.trees = generateTrees(hole).map((t) => dress(t, hole));
+    hole.scrub = undergrowth(hole, (x, y, r) => openGround(hole, x, y, r), hole.trees);
+  } else if (def.land) Object.assign(hole, plant(hole, (x, y, r) => openGround(hole, x, y, r)));
   else hole.trees = generateTrees(hole);
   cache.set(key, hole);
   return hole;
+}
+
+/** A bridge from a rough idea of one: where the water really begins and ends under it. */
+function spanOf(hole, { at: [x, y], dir: [dx, dy], kind }) {
+  const wet = (k) => hole.waterPaths.some((p) => nearBox(p, x + dx * k, y + dy * k) && hitCtx.isPointInPath(p, x + dx * k, y + dy * k));
+  let best = null;
+  for (let k = -60, from = null; k <= 60; k += 0.5) {
+    const w = wet(k);
+    if (w && from == null) from = k;
+    if (!w && from != null) {
+      const mid = (from + k) / 2;
+      if (!best || Math.abs(mid) < Math.abs(best.mid)) best = { mid, len: k - from };
+      from = null;
+    }
+  }
+  if (!best || best.len > 62) return null;
+  return { x: x + dx * best.mid, y: y + dy * best.mid, dx, dy, len: best.len + (kind === 'wood' ? 2.4 : 4), kind };
+}
+
+/** Is (x, y) under a grandstand, or within pad of one? (Its front middle is at x, y; it goes back from there, a row every 0.85 yd.) */
+export function inStand(hole, x, y, pad = 0) {
+  for (const s of hole.stands?.list || []) {
+    const dx = x - s.x;
+    const dy = y - s.y;
+    const back = -(dx * s.fx + dy * s.fy);
+    const along = Math.abs(dx * s.fy - dy * s.fx);
+    if (back > -pad && back < s.rows * 0.85 + 2 + pad && along < s.len / 2 + pad) return true;
+  }
+  return false;
 }
 
 /**
@@ -745,6 +864,7 @@ function inRim(hole, x, y) {
 /** Room for a plant or a rock r yards across: off the grass that's mown (or, in the desert, watered), and out of the hazards. */
 export function openGround(hole, x, y, r) {
   const { w, h } = hole.bounds;
+  if (hole.stands && inStand(hole, x, y, r + 1)) return false;
   if (x < -30 || y < -30 || x > w + 30 || y > h + 30) return true;
   if (hole.rim && inRim(hole, x, y)) return false;
   if (dist(x, y, hole.tee.x, hole.tee.y) < 9 + r) return false;
@@ -852,8 +972,18 @@ function generateTrees(hole) {
   const g = hole.green;
   const greenR = Math.max(g.rx, g.ry);
   const hazards = [...hole.waterPaths, ...hole.bunkerPaths];
+  // (how thick the trees are in this country; in some, in groves with open ground between)
+  const C = LANDS[hole.land];
+  const wood = C?.wood ?? 1;
+  const thick = (x, y) => (C?.grove ? Math.min(1, Math.max(0, (valueNoise(x / 38, y / 38, hole.seed + 19) - 0.42) * 5)) * (wood + 0.35) : wood);
 
   const fits = (x, y, r, inside) => {
+    if (C) {
+      if (rnd() > thick(x, y)) return false;
+      if (inStand(hole, x, y, r + 1.5)) return false;
+      if (!inside) for (const p of hole.waterPaths) if (nearBox(p, x, y, r) && (hitCtx.isPointInPath(p, x, y) || hitCtx.isPointInPath(p, x + r, y) || hitCtx.isPointInPath(p, x - r, y) || hitCtx.isPointInPath(p, x, y + r) || hitCtx.isPointInPath(p, x, y - r))) return false;
+      for (const b of hole.bridges) if (dist(x, y, b.x, b.y) < b.len / 2 + 4 + r) return false;
+    }
     if (inside) {
       if (distToPolyline(x, y, hole.centerline) < hole.clear + r) return false;
       if (dist(x, y, hole.tee.x, hole.tee.y) < 24 + r) return false;

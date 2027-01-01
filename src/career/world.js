@@ -2,7 +2,7 @@
 // the pages are in pages.js, and the playing of a round in main.js.
 import { SKILLS } from '../skills.js';
 import { somebody, TYPES } from './people.js';
-import { TOURS, EVENTS, ALL, WEEKS, MAJORS, eventAt, inWeek, purseOf, rankOf, seasonPts, moneyShare, ptsShare } from './calendar.js';
+import { TOURS, EVENTS, ALL, WEEKS, MAJORS, eventAt, inWeek, purseOf, rankOf, seasonPts, moneyShare, ptsShare, sizeOf, standsAt } from './calendar.js';
 import { FEATS, MILES, feat } from './feats.js';
 import { addsUp } from './shop.js';
 import { count, makeUp, oneHole, endRound, none } from './stats.js';
@@ -16,7 +16,17 @@ export const FIRST_YEAR = 2027;
 export const AGE0 = 18;
 const WEIGH = { power: 14, strike: 20, steady: 12, shape: 6, spin: 6, craft: 8, short: 11, putt: 14, read: 5, nerve: 4 };
 // (what each place asks for, over and above)
-const SUITS = { coast: { strike: 8, steady: 4 }, desert: { power: 9, spin: 4 }, links: { shape: 5, craft: 5, nerve: 4, short: 3 } };
+const SEA = { shape: 5, craft: 5, nerve: 4, short: 3 };
+const TIGHT = { steady: 8, strike: 4 };
+const QUICK = { putt: 5, read: 7, short: 3 };
+const LONG = { power: 9, spin: 4 };
+const SUITS = {
+  coast: { strike: 8, steady: 4 }, desert: LONG, links: SEA, skellan: SEA, prairie: { ...SEA, power: 3 }, cormorant: { strike: 5, nerve: 5, spin: 4 }, tern: { power: 5, craft: 5 }, conch: { strike: 6, craft: 5 },
+  heron: { strike: 6, nerve: 8 }, thunder: { power: 7, nerve: 5 }, ever: { ...QUICK, power: 4 }, wex: { ...TIGHT, putt: 4 }, heath: { shape: 7, steady: 4, craft: 3 }, whistle: { strike: 5, short: 8 }, sands: { short: 6, spin: 5, read: 3 },
+  alpine: LONG, cider: TIGHT, moss: { ...TIGHT, nerve: 3 }, gorge: { steady: 6, strike: 5, stamina: 4 }, kitsune: QUICK, olivar: { shape: 6, read: 5 }, loon: { strike: 7, nerve: 3 },
+};
+/** The skills a place asks for most, for telling people. */
+export const asksFor = (place) => Object.entries(SUITS[place] || {}).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => k);
 const sumOf = (o) => Object.values(o).reduce((a, b) => a + b, 0);
 /** How good somebody is, all told, 0–99. place: at a course of that sort. s: his skills, in the order of IDS. */
 export function overall(s, place) {
@@ -190,12 +200,32 @@ export const rivals = (C) =>
 
 // ── Weeks ──
 const isIn = (C, e) => (e.t === 'tour' && e.big === 'final' ? tableOf(C, 'tour').slice(0, 30) : null);
+/** Prestige: what your name's worth, which money can't do anything about. It fades a little every year. */
+export const prestige = (p) => Math.round(p.pg || 0);
+export const STANDING = [[0, 'Unknown'], [10, 'Promising'], [40, 'Known'], [100, 'Respected'], [220, 'Celebrated'], [450, 'Revered'], [900, 'Immortal']];
+export const standingOf = (v) => STANDING.filter(([n]) => v >= n).at(-1)[1];
+/** The ways into one you can't just enter, and whether he has each: [[what it is, has he], …]. Any one of them will do. */
+export function waysIn(C, p, e) {
+  if (!['major', 'invite', 'best'].includes(e.keep)) return [];
+  const won = (n) => p.lastWin && +p.lastWin.slice(0, 4) >= C.year - n && p.lastWin.includes(':tour');
+  const past = (C.champs[e.id] || []).some((c) => c[1] === p.id);
+  const mj = p.mjY != null && p.mjY >= C.year - 5;
+  const top = (n) => p.w <= n;
+  const out = {
+    major: [['Top 60 in the world', top(60)], ['Won on the Meridian Tour this year or last', won(1)], ['Top 30 on last year’s points list', p.lp && p.lp <= 30], ['Won a major in the last five years', mj], ['Won this one before', past], ['Prestige of 120', prestige(p) >= 120]],
+    best: [['Top 90 in the world', top(90)], ['Won on the Meridian Tour this year or last', won(1)], ['Top 60 on last year’s points list', p.lp && p.lp <= 60], ['Won this one before', past], ['Prestige of 80', prestige(p) >= 80]],
+    invite: [['Prestige of 150', prestige(p) >= 150], ['Top 25 in the world', top(25)], ['Won a major in the last five years', mj], ['Won this one before', past]],
+  }[e.keep];
+  if (!p.id) out.push(['A letter with your name on it', invited(C, e)]);
+  return out;
+}
+const letIn = (C, p, e) => waysIn(C, p, e).some((w) => w[1]);
 /** Can you play in it? '' if so, or why not. */
 export function barred(C, e) {
   const me = you(C);
   if (C.inv[`${C.year}:${e.id}`]) return '';
   if (e.big === 'final') return isIn(C, e).includes(me) ? '' : 'Top 30 on the points list only';
-  if (e.big === 'major' && me.w <= 50) return '';
+  if (e.keep) return letIn(C, me, e) ? '' : e.keep === 'invite' ? 'You haven’t been asked' : me.t === 'tour' ? 'You haven’t qualified' : 'Out of reach, for now';
   if (e.t === me.t) return '';
   return e.t === 'tour' ? 'Card or invitation needed' : e.t === 'minor' ? (me.t === 'am' ? 'Invitation needed' : 'You have a Meridian card') : 'Amateurs only';
 }
@@ -213,11 +243,19 @@ function fieldFor(C, e, r, mine) {
   let list;
   if (e.big === 'final') list = tableOf(C, 'tour').slice(0, 30).filter((p) => p.id);
   else {
-    const keen = e.big ? 0.99 : 0.74;
-    list = C.P.filter((p) => p.id && p.t === e.t && r() < keen);
+    // (the week before a major the best of them stay at home, whatever's on offer)
+    const keen = e.keep ? 0.99 : e.t === 'tour' ? 0.72 : 0.74;
+    list = C.P.filter((p) => p.id && p.t === e.t && r() < (e.kind === 'payday' && p.w <= 30 ? 0.35 : keen));
+    if (e.keep) {
+      const asked = list.filter((p) => letIn(C, p, e));
+      // (not enough with a way in: the next best make up the numbers)
+      const least = e.keep === 'invite' ? 50 : 84;
+      if (asked.length < least) asked.push(...list.filter((p) => !asked.includes(p)).sort((a, b) => a.w - b.w || overall(b.s) - overall(a.s)).slice(0, least - asked.length));
+      list = asked;
+    }
     if (e.t === 'tour') {
       // a few who've been asked along, and whoever's ranked high enough without a card
-      const more = C.P.filter((p) => p.id && p.t !== 'tour' && ((e.big === 'major' && p.w <= 50) || p.askd === `${C.year}:${e.id}`));
+      const more = C.P.filter((p) => p.id && p.t !== 'tour' && ((e.keep && p.w < 999 && letIn(C, p, e)) || p.askd === `${C.year}:${e.id}`));
       list.push(...more);
     }
     const most = (e.field || TOURS[e.t].field) - (mine ? 1 : 0);
@@ -272,6 +310,8 @@ function pay(C, e, list, holes = 18, r = () => roll(C)) {
       if (q.place <= 10) S.t10 = 1;
       if (q.place === 1 && e.t === 'tour') S.w = 1;
       if (q.place === 1 && e.big === 'major') S.mj = 1;
+      q.pg = e.prs * share(ptsShare) * (q.place > 30 ? 0.3 : 1);
+      p.pg = (p.pg || 0) + q.pg;
     }
     const x = q.x || makeUp(p.s, q.rounds, holes, r);
     for (const o of [p.S, p.K]) {
@@ -283,6 +323,7 @@ function pay(C, e, list, holes = 18, r = () => roll(C)) {
       if (e.t === 'minor') p.K.mw++;
       if (e.t === 'am') p.K.aw++;
       if (e.big === 'final') p.K.ch++;
+      if (e.big === 'major') p.mjY = C.year;
       p.lastWin = `${C.year}:${e.id}`;
     }
     p.ev.push([now, q.out ? 0 : Math.round(rankOf(e) * share(ptsShare) * 10) / 10]);
@@ -374,18 +415,43 @@ export function passWeek(C, quiet = false, busy = null) {
     }
   }
   for (const p of C.P) if (p.w < 999) p.K.hi = p.K.hi ? Math.min(p.K.hi, p.w) : p.w;
+  // (where you stood, every week of it: see timeline.js)
+  if (!quiet && you(C).w < 999) (C.rk ||= []).push([C.year, C.week - 1, you(C).w]);
   if (!quiet) turnPage(C, (s, more) => say(C, s, more));
+  if (!quiet) post(C);
+}
+/** The post: who's asked you, and who's sorry to say they haven't, a fortnight or so before. */
+function post(C) {
+  const me = you(C);
+  C.mail ||= [];
+  for (const e of EVENTS.tour) {
+    const at = `${C.year}:${e.id}`;
+    if (!['major', 'invite', 'best'].includes(e.keep) || e.w - C.week > 3 || e.w <= C.week || C.mail.some((m) => m.at === at)) continue;
+    const yes = !barred(C, e);
+    // (nobody writes to tell an amateur he's not in it)
+    if (!yes && me.t !== 'tour') continue;
+    C.mail.unshift({ at, ev: e.id, yes, y: C.year, w: C.week, fresh: 1 });
+    if (yes) say(C, `You’re in the field for ${/^The /.test(e.name) ? e.name : `the ${e.name}`}, week ${e.w}.`, { me: 1, big: true });
+  }
+  C.mail.splice(12);
 }
 /** Invitations: somebody running one of the big ones has noticed you (or one of the others). */
 function ask(C, r) {
   const me = you(C);
-  const soon = (t, n) => EVENTS[t].filter((e) => e.w > C.week && e.big !== 'final' && !C.inv[`${C.year}:${e.id}`]).slice(0, n);
+  const soon = (t, n) => EVENTS[t].filter((e) => e.w > C.week && !e.keep && !C.inv[`${C.year}:${e.id}`]).slice(0, n);
   for (const p of C.P) if (p.id && p.t === 'minor' && p.S.pts > 900 && r() < 0.05) p.askd = `${C.year}:${soon('tour', 3)[0]?.id}`;
   const last = C.log[0];
   if (!last || last.y !== C.year || last.w !== C.week || last.out) return;
   const list = [];
+  const won = last.place === 1;
+  // (the two that come with a promise: a major, next year)
+  const bid = won && { am6: 'tour5', minor13: 'tour12' }[last.ev];
+  if (bid) {
+    C.inv[`${C.year + 1}:${bid}`] = 1;
+    say(C, `Winning ${eventAt(last.ev).name} puts you in ${eventAt(bid).name} next year.`, { me: 1, big: true });
+  }
   if (me.t === 'am') {
-    if (last.big && last.place === 1) list.push(...MAJORS.filter((e) => e.w > C.week).slice(0, 2), ...soon('minor', 2).slice(0, 1));
+    if (last.big && won) list.push(...MAJORS.filter((e) => e.w > C.week).slice(0, 2), ...soon('minor', 2).slice(0, 1));
     else if (last.place === 1 || (last.place <= 3 && r() < 0.6)) list.push(from(r, soon('minor', 2)));
   } else if (me.t === 'minor') {
     if (last.place === 1 || (last.place <= 4 && r() < 0.45)) list.push(from(r, soon('tour', 3)));
@@ -402,16 +468,16 @@ export function enter(C, e) {
   const r = () => roll(C);
   const ids = fieldFor(C, e, r, true).map((p) => p.id);
   C.energy = clamp(C.energy - toll(C, e), 0, 100);
-  C.T = { career: 1, five: 1, ev: e.id, name: e.name, event: sizeOfDay(e), place: e.place, ids, seed: 1 + Math.floor(r() * 2e9), round: 1, rounds: TOURS[e.t].rounds, rs: ids.map(() => []), out: ids.map(() => 0), mine: [], cards: [], scores: [], sim: [], partner: null, see: C.see || 'quick', course: '', level: C.level, got: [] };
+  C.T = { career: 1, five: 1, ev: e.id, name: e.name, event: sizeOf(e), place: e.place, tone: e.tone, stands: standsAt(e), ids, seed: 1 + Math.floor(r() * 2e9), round: 1, rounds: TOURS[e.t].rounds, rs: ids.map(() => []), out: ids.map(() => 0), mine: [], cards: [], scores: [], sim: [], partner: null, see: C.see || 'quick', course: '', level: C.level, got: [] };
   nextRound(C);
   return C.T;
 }
-const sizeOfDay = (e) => (e.t === 'am' ? (e.big ? 'regular' : 'club') : e.t === 'minor' ? (e.big ? 'big' : 'regular') : e.big ? 'major' : 'big');
-const KEYS = { coast: ['coast', 'back', 'full'], desert: ['desert', 'desertBack', 'desertFull'], links: ['links', 'linksBack', 'linksFull'] };
+// (the front nine, the back and all of it, as they're called in course.js)
+const keysOf = (place) => (place === 'coast' ? ['coast', 'back', 'full'] : [place, `${place}Back`, `${place}Full`]);
 function nextRound(C) {
   const { T } = C;
   // (nine holes: the front one day and the back the next)
-  T.course = KEYS[T.place][C.holes === 18 ? 2 : (T.round - 1) % 2];
+  T.course = keysOf(T.place)[C.holes === 18 ? 2 : (T.round - 1) % 2];
   T.scores = [];
   T.hs = [];
   T.sim = [];
@@ -569,7 +635,7 @@ function finish(C, e, missed, got) {
     me.t = 'tour';
     say(C, `${me.n} wins on the ${TOURS.tour.name} and walks straight into a card.`, { me: 1, big: true });
   }
-  const res = { spon, by: spon ? SPONSORS[C.spon.id].name : '', ev: e.id, name: e.name, t: e.t, y: C.year, w: C.week, place: P, tied: mine.tied, out: mine.out, total: mine.total, rounds: T.mine, money: mine.money || 0, credit: mine.credit || 0, pts: me.t === e.t ? mine.pts || 0 : 0, big: !!e.big, off: !!off?.includes(0), won, field: list.length, top: list.slice(0, 5).map((q) => [q.p.id, q.p.n, q.total]), clash: clash.map((c) => [c.p.id, c.p.n, c.place, c.out, c.ahead]), ap: C.ap - before.ap, card: firstCard };
+  const res = { spon, by: spon ? SPONSORS[C.spon.id].name : '', ev: e.id, name: e.name, t: e.t, y: C.year, w: C.week, place: P, tied: mine.tied, out: mine.out, total: mine.total, rounds: T.mine, money: mine.money || 0, credit: mine.credit || 0, pts: me.t === e.t ? mine.pts || 0 : 0, pg: Math.round((mine.pg || 0) * 10) / 10, big: !!e.big, off: !!off?.includes(0), won, field: list.length, top: list.slice(0, 5).map((q) => [q.p.id, q.p.n, q.total]), clash: clash.map((c) => [c.p.id, c.p.n, c.place, c.out, c.ahead]), ap: C.ap - before.ap, card: firstCard };
   C.log.unshift(res);
   C.log.splice(60);
   C.T = null;
@@ -637,10 +703,13 @@ export function endSeason(C, quiet = false) {
     if (out.was !== me.t) say(C, me.t === 'tour' ? `${me.n} earns a ${TOURS.tour.name} card.` : `${me.n} loses his card.`.replace('his ', 'the '), { me: 1, big: true });
   }
   // everybody a year on
+  C.P.forEach((p) => (p.lp = 0));
+  tour.forEach((p, i) => (p.lp = i + 1));
   for (const [t, list] of [['tour', tour], ['minor', minor], ['am', am]]) list.forEach((p, i) => p.S.st && (p.Y ||= []).push([C.year, t, p.S.st, p.S.w || (t === 'tour' ? 0 : EVENTS[t].filter((e) => C.champs[e.id]?.[0]?.[0] === C.year && C.champs[e.id][0][1] === p.id).length), p.S.t10, p.S.money, i + 1, p.S.x?.[1] ? Math.round(7200 + (1800 * p.S.x[2]) / p.S.x[1]) / 100 : 0]));
   for (const p of C.P) {
     if (p.t === 'tour' || p.t === 'minor') p.K.yrs++;
     p.S = blankS();
+    p.pg = Math.round((p.pg || 0) * 8.6) / 10; // (people forget)
     p.g0 = legacy(p); // (so it can be said how far he's climbed this year)
   }
   C.year++;
@@ -690,13 +759,13 @@ export function endSeason(C, quiet = false) {
   }
   C.mean = C.P.filter((p) => p.t === 'tour').reduce((a, p) => a + overall(p.s), 0) / Math.max(1, C.P.filter((p) => p.t === 'tour').length);
   C.taken.names = new Set([...C.P, ...C.old].map((p) => p.n));
-  C.inv = {};
+  C.inv = Object.fromEntries(Object.entries(C.inv).filter(([k]) => +k.slice(0, 4) >= C.year));
   C.energy = 100;
   if (me && !quiet) {
     out.age = ageOf(C, me);
     if (me.t === 'minor') {
       // (a card or not, somebody always asks you to one of the big ones)
-      const e = from(r, EVENTS.tour.filter((q) => !q.big));
+      const e = from(r, EVENTS.tour.filter((q) => !q.keep));
       if (out.was === 'tour' || out.place <= 50) C.inv[`${C.year}:${e.id}`] = 1;
     }
   }
@@ -714,6 +783,19 @@ export function turnPro(C) {
   approach(C, () => roll(C), 'minor', fame(C), 2);
   say(C, `${me.n} turns professional and joins the ${TOURS.minor.name}.`, { me: 1, big: true });
 }
+/** Somebody typed it wrong: a new name or hometown, everywhere the old one was written down. */
+export function rename(C, name, home) {
+  const me = you(C);
+  const was = me.n;
+  if (name !== was) {
+    for (const n of C.news) n.s = n.s.split(was).join(name);
+    for (const list of Object.values(C.champs)) for (const c of list) if (c[1] === 0) c[2] = name;
+    C.taken.names?.add?.(name);
+  }
+  if (home !== me.h) for (const n of C.news) if (n.me) n.s = n.s.split(`of ${me.h} `).join(`of ${home} `);
+  me.n = name;
+  me.h = home;
+}
 export function retire(C) {
   const me = you(C);
   me.gone = C.year;
@@ -729,6 +811,11 @@ export function unpack(s) {
   const C = JSON.parse(s);
   if (C?.v !== 1) return null;
   C.taken = { names: new Set([...C.P, ...C.old].map((p) => p.n)), looks: new Set(C.P.map((p) => p.look)) };
+  // (from before there was prestige, or a list of who's won what major)
+  for (const p of C.P) {
+    p.pg ??= Math.round(legacy(p) * 0.9);
+    p.mjY ??= Math.max(0, ...MAJORS.flatMap((e) => (C.champs[e.id] || []).filter((c) => c[1] === p.id).map((c) => c[0]))) || undefined;
+  }
   return C;
 }
 export function loadCareer() {

@@ -3,6 +3,7 @@
 import { CUPS, cupAt, PLAYERS, standings, placeOf, toPar } from './field.js';
 import { STYLES } from './simulate.js';
 import { COURSES, PLACES, about } from './course.js';
+import { photo } from './atlas.js';
 
 const $ = (id) => document.getElementById(id);
 const ACROSS = 8; // (faces to a row in the picture of them all, see models/field.jpg)
@@ -35,15 +36,19 @@ export const goTo = (place) => (choice.place = place);
 export function pickOne(cup, at) {
   $('cupTitle').textContent = 'Tournaments';
   $('cupSub').textContent = 'You against 40 players. You can have one going at each.';
-  $('cupBody').innerHTML = `<div class="cup-pick">${Object.entries(CUPS)
+  const groups = [['The Four Majors', ['major']], ['The Big Weeks', ['flagship', 'final', 'invite', 'party', 'payday', 'people']], ['On the Tour', ['tour']]];
+  const under = Object.keys(CUPS).filter(at);
+  if (under.length) groups.unshift(['Under Way', under]);
+  $('cupBody').innerHTML = groups.map(([title, kinds]) => `<h4 class="cup-group">${title}</h4><div class="cup-pick">${Object.entries(CUPS)
+    .filter(([k, c]) => (title === 'Under Way' ? kinds.includes(k) : kinds.includes(c.kind) && !under.includes(k)))
     .map(([k, c]) => {
       const T = at(k);
       const holes = T && COURSES[T.course || 'coast'].holes;
       const now = T && (T.scores.length >= holes.length ? `Final · ${standing(T, holes).text}` : T.scores.length ? `${standing(T, holes).text} · Thru ${T.scores.length}` : 'Ready to tee off');
       const rec = cup.by[k];
-      return `<button data-cup="${k}"><span><b>${c.name}</b><small>${PLACES[k].name} · Par ${about(PLACES[k].full).par}</small><small>${c.note}</small></span><em>${now || (rec?.played ? (rec.won ? `Won ${rec.won}` : `Best ${nth(rec.best)}`) : '')}</em></button>`;
+      return `<button data-cup="${k}"><img src="${photo(k)}" alt="" loading="lazy"><span><b>${c.name}</b><small>${PLACES[k].name} · Par ${about(PLACES[k].full).par}</small><small>${c.note}</small></span><em>${now || (rec?.played ? (rec.won ? `Won ${rec.won}` : `Best ${nth(rec.best)}`) : '')}</em></button>`;
     })
-    .join('')}</div>`;
+    .join('')}</div>`).join('');
   $('cupNew').classList.add('hidden');
 }
 const deal = (keep) => {

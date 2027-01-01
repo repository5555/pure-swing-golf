@@ -2,6 +2,8 @@
 // (longest drive, longest carry, longest putt holed, closest approach) plus how many aces, eagles and
 // birdies you've made.
 
+import { PLACES } from './course.js';
+
 const KEY = 'pureSwing.bests';
 const ROUNDS_KEPT = 5;
 
@@ -100,8 +102,15 @@ const nice = (iso) => {
   return isNaN(d) ? iso : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 };
 
-const PLACE = { coast: 'Seastack Shores', desert: 'Ember Mesa', links: 'Gannet Links' };
-const WHERE = { coast: { front: 'coast', back: 'back', full: 'full' }, desert: { front: 'desert', back: 'desertBack', full: 'desertFull' }, links: { front: 'links', back: 'linksBack', full: 'linksFull' } };
+const PLACE = Object.fromEntries(Object.entries(PLACES).map(([k, p]) => [k, p.name]));
+const WHERE = Object.fromEntries(Object.entries(PLACES).map(([k, { front, back, full }]) => [k, { front, back, full }]));
+/** Those you've played. */
+const been = () => Object.keys(WHERE).filter((p) => data.by?.[p]?.count?.rounds || [...Object.values(WHERE[p]), ...(p === 'coast' ? ['demo'] : [])].some((c) => data.rounds[c]?.length));
+/** Your best round on any of these, as "69 (−3)". */
+export function bestOf(courses) {
+  const r = courses.map((c) => data.rounds[c]?.[0]).filter((r) => r && r.par > 60)[0] || courses.map((c) => data.rounds[c]?.[0]).filter(Boolean).sort((a, b) => a.score - a.par - b.score + b.par)[0];
+  return r ? `${r.score} (${toPar(r.score - r.par)})` : '';
+}
 const LONG = { front: 'Front Nine', back: 'Back Nine', full: 'All 18' };
 const placeOf = (course) => Object.keys(WHERE).find((p) => course === 'demo' ? p === 'coast' : Object.values(WHERE[p]).includes(course)) || 'coast';
 
@@ -110,7 +119,7 @@ const nth = (n) => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 
 /** The bests sheet's contents: everything together, or one of the courses. cups: how the tournaments have gone ({ coast: { played, won, best }, … }), with their names. */
 export function bestsHTML(cups = {}, career = null) {
   if (page === 'career' && !career) page = 'all';
-  const tabs = `<div class="b-tabs" role="tablist">${[['all', 'All'], ...Object.entries(PLACE), ...(career ? [['career', 'Career']] : [])].map(([k, n]) => `<button role="tab" aria-selected="${k === page}" data-bests="${k}">${n}</button>`).join('')}</div>`;
+  const tabs = `<div class="b-tabs" role="tablist">${[['all', 'All'], ...been().map((p) => [p, PLACE[p]]), ...(career ? [['career', 'Career']] : [])].map(([k, n]) => `<button role="tab" aria-selected="${k === page}" data-bests="${k}">${n}</button>`).join('')}</div>`;
   return tabs + (page === 'career' ? careers(career) : page === 'all' ? all(cups) : one(page, cups));
 }
 /** A tap on one of its tabs: true if it was. */
@@ -145,8 +154,9 @@ function all(cups) {
     return `<td>${r ? `<b>${r.score}</b> <small>${toPar(r.score - r.par)}</small>` : '<small>–</small>'}</td>`;
   };
   return `<h4>Best Rounds</h4><table class="b-grid"><thead><tr><th></th>${Object.values(LONG).map((n) => `<th>${n}</th>`).join('')}</tr></thead><tbody>${Object.entries(WHERE)
+    .filter(([p]) => been().includes(p) || p === 'coast')
     .map(([p, w]) => `<tr><th>${PLACE[p]}</th>${Object.values(w).map(best).join('')}</tr>`)
-    .join('')}</tbody></table>${recs(data.rec)}${counted(data.count)}<h4>Tournaments</h4>${Object.values(cups).map(cupLine).join('')}`;
+    .join('')}</tbody></table>${recs(data.rec)}${counted(data.count)}<h4>Tournaments</h4>${Object.values(cups).filter((c) => c.played).map(cupLine).join('') || '<p class="cup-past">None Played Yet</p>'}`;
 }
 function one(p, cups) {
   const mine = data.by?.[p] || { rec: {}, count: {} };

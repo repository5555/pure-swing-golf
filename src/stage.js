@@ -15,12 +15,26 @@ const KEPT = 2; // layer: the kept picture itself
 const quadVert = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
 // How muted the colours are (0 as they come … 1): less of them, the greens and blues most of all, and a touch less contrast in the brights.
-const MUTE = `uniform float uMute;
+// Then how dark, how much contrast, how warm (uTone), and the greens and the blues apart from the rest (uHue: −1 … 1).
+const MUTE = `uniform float uMute; uniform vec3 uTone; uniform vec2 uHue;
   vec3 mute(vec3 c) {
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     float rich = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
     c = mix(vec3(l), c, 1.0 - uMute * (0.38 + 0.5 * rich));
-    return mix(c, c * vec3(1.0, 0.985, 0.955) + vec3(0.012, 0.012, 0.014), uMute);
+    c = mix(c, c * vec3(1.0, 0.985, 0.955) + vec3(0.012, 0.012, 0.014), max(uMute, 0.0));
+    c = clamp(c, 0.0, 1.0);
+    if (uHue.x != 0.0) {
+      // (greens: older and yellower one way, deeper and bluer the other)
+      float g = smoothstep(0.0, 0.16, c.g - max(c.b, c.r * 0.94)) * abs(uHue.x);
+      c *= mix(vec3(1.0), uHue.x > 0.0 ? vec3(0.66, 0.9, 0.98) : vec3(1.2, 0.99, 0.72), g);
+    }
+    if (uHue.y != 0.0) {
+      float b = smoothstep(0.0, 0.18, c.b - max(c.r, c.g * 0.96)) * abs(uHue.y);
+      c = mix(c, uHue.y > 0.0 ? c * vec3(0.66, 0.84, 1.02) : mix(c, vec3(dot(c, vec3(0.25, 0.5, 0.25)) * 1.06), 0.7), b);
+    }
+    c = pow(c, vec3(uTone.x));
+    c = mix(vec3(0.44), c, uTone.y);
+    return c * (1.0 + uTone.z * vec3(0.09, 0.012, -0.12));
   }
 `;
 export class Stage {
@@ -57,9 +71,9 @@ export class Stage {
           c = clamp((c + (n + s + e + w) * k) / (1.0 + 4.0 * k), 0.0, 1.0);
         }
         if (uGlow > 0.0) c += (texture2D(tA, vUv).rgb * 0.6 + texture2D(tB, vUv).rgb * 0.9) * uGlow;
-        gl_FragColor = vec4(uMute > 0.0 ? mute(c) : c, 1.0);
+        gl_FragColor = vec4(mute(c), 1.0);
       }`,
-      { uMute: (this.muted = { value: 0 }), tMap: { value: null }, tA: { value: null }, tB: { value: null }, uPart: { value: new THREE.Vector2(1, 1) }, uPx: { value: new THREE.Vector2() }, uSharp: { value: 0 }, uGlow: { value: 0 } }
+      { ...(this.look = { uMute: { value: 0 }, uTone: { value: new THREE.Vector3(1, 1, 0) }, uHue: { value: new THREE.Vector2() } }), tMap: { value: null }, tA: { value: null }, tB: { value: null }, uPart: { value: new THREE.Vector2(1, 1) }, uPx: { value: new THREE.Vector2() }, uSharp: { value: 0 }, uGlow: { value: 0 } }
     );
     // the kept picture, put back with its depth, his shadow falling on it
     this.back = new THREE.Mesh(
@@ -100,7 +114,7 @@ export class Stage {
     this.back.visible = false;
     scene.add(this.back);
     // onto the screen as it is
-    this.plain = this.pass(MUTE + 'uniform sampler2D tMap; uniform vec4 uPart; void main() { vec3 c = texture2D(tMap, uPart.xy + vUv * uPart.zw).rgb; gl_FragColor = vec4(uMute > 0.0 ? mute(c) : c, 1.0); }', { uMute: this.muted, tMap: { value: null }, uPart: { value: new THREE.Vector4(0, 0, 1, 1) } });
+    this.plain = this.pass(MUTE + 'uniform sampler2D tMap; uniform vec4 uPart; void main() { vec3 c = texture2D(tMap, uPart.xy + vUv * uPart.zw).rgb; gl_FragColor = vec4(mute(c), 1.0); }', { ...this.look, tMap: { value: null }, uPart: { value: new THREE.Vector4(0, 0, 1, 1) } });
     this.P = new THREE.Matrix4();
     this.Pi = new THREE.Matrix4();
   }

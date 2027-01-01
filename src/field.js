@@ -4,13 +4,14 @@
 import { mulberry32 } from './util.js';
 import { faceOf } from './faces.js';
 import { LOGOS } from './logos.js';
+import { EVENTS, sizeOf, standsAt } from './career/calendar.js';
 
 /** What's played at each place (see PLACES in course.js), and how big a day it is there (see moment.js). None of them after a real one. */
-export const CUPS = {
-  coast: { name: 'The Inlet Cup', event: 'regular', note: 'A friendly week by the sea' },
-  desert: { name: 'The Ember Classic', event: 'big', note: 'A bigger crowd, and sand all round you' },
-  links: { name: 'The Gannet Shield', event: 'major', note: 'The big one: wind, pots and everybody watching' },
-};
+// (the same ones as in a career: the biggest of each place's)
+const KINDS = ['major', 'flagship', 'final', 'invite', 'party', 'payday', 'people', 'tour'];
+export const CUPS = { coast: { name: 'The Inlet Cup', event: 'regular', note: 'A friendly week by the sea', kind: 'tour', label: 'Tour Stop', tone: 'grand' } };
+for (const e of EVENTS.tour.slice().sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind)))
+  CUPS[e.place] ||= { name: e.name, event: e.kind === 'tour' || e.kind === 'people' ? 'regular' : sizeOf(e), note: e.says, kind: e.kind, label: e.label, tone: e.tone, stands: standsAt(e) };
 export const cupAt = (T) => CUPS[T?.place] || CUPS.coast;
 // name; how good he is (- better, about -1 to 1); then his looks: skin, hair, beard, hair colour, hat, hat colour, polo,
 // stripes, stripe colour, slacks, build
@@ -57,7 +58,7 @@ export const PLAYERS = [
   ['Vance Merrivale', 1.1, 'Tan', 'Short', 'None', 'Grey', 'None', 'White', 'Black', 'Chest', 'Red', 'Grey', 'Heavier'],
 ].map(([name, skill, skin, hair, beard, hairColor, hat, cap, shirt, stripes, stripe, slacks, build], i) => ({
   name, skill, build, short: name.split(' ').pop(), face: faceOf(mulberry32(i * 7 + 11)),
-  wear: { skin, hair, beard, hairColor, hat, cap, shirt, stripes, stripe, slacks, belt: i % 3 ? 'Black' : 'Brown', shoes: ['White', 'Black', 'White', 'Grey', 'Brown'][i % 5], glove: 'White', top: ['Polo', 'Polo', 'Polo', 'Quarter Zip', 'Polo', 'Open Zip', 'Vest'][i % 7], sleeve: ['White', 'Navy', 'Black'][i % 3], logo: Object.keys(LOGOS)[(i * 5 + 1) % Object.keys(LOGOS).length], ...[{ cut: '', shoe2: '', sole: '' }, { cut: 'Saddle', shoe2: '#8a5a36', sole: '' }, { cut: 'Heel', shoe2: '#3a5a8c', sole: '' }, { cut: 'Stripe', shoe2: '#ececec', sole: '#ececec' }][i % 4] },
+  wear: { eyes: ['Golden', 'Olive', 'Tan', 'Brown', 'Deep Brown'].includes(skin) ? ['Dark Brown', 'Brown'][i % 2] : ['Blue', 'Brown', 'Hazel', 'Green', 'Grey'][i % 5], skin, hair, beard, hairColor, hat, cap, shirt, stripes, stripe, slacks, belt: i % 3 ? 'Black' : 'Brown', shoes: ['White', 'Black', 'White', 'Grey', 'Brown'][i % 5], glove: 'White', top: ['Polo', 'Polo', 'Polo', 'Quarter Zip', 'Polo', 'Open Zip', 'Vest'][i % 7], sleeve: ['White', 'Navy', 'Black'][i % 3], logo: Object.keys(LOGOS)[(i * 5 + 1) % Object.keys(LOGOS).length], ...[{ cut: '', shoe2: '', sole: '' }, { cut: 'Saddle', shoe2: '#8a5a36', sole: '' }, { cut: 'Heel', shoe2: '#3a5a8c', sole: '' }, { cut: 'Stripe', shoe2: '#ececec', sole: '#ececec' }][i % 4] },
 }));
 
 /** How a round of nine comes out on average, over par: some have a good day, some a bad one. */

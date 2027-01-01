@@ -291,8 +291,7 @@ export class Head {
     const at = logoAt(name);
     const { uMark, uMarkAt, uMarkOn, uThread } = this.mark;
     if (!uMark.value) {
-      uMark.value = Head.sheet ||= new THREE.CanvasTexture(logoSheet());
-      uMark.value.anisotropy = 4;
+      uMark.value = Head.sheet ||= Object.assign(new THREE.CanvasTexture(logoSheet()), { anisotropy: 4 });
     }
     uMarkOn.value.set(hat === 'Visor' ? 1.7155 : 1.7245, hat === 'Visor' ? 0.03 : 0.047, at && hat !== 'None' ? 1 : 0);
     if (at) uMarkAt.value.set(...at, 0);

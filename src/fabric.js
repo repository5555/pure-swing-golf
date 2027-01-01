@@ -47,7 +47,18 @@ export const STRIPES = {
   Classic: [0.05, 0.32, 0.5, 1.497],
   Bold: [0.092, 0.5, 0.5, 1.48],
   Chest: [0.05, 0.62, 1.225, 1.375],
+  Micro: [0.011, 0.42, 0.5, 1.497],
+  Wide: [0.15, 0.5, 0.5, 1.497],
+  Hoop: [1, 1.2, 1.285, 1.335],
+  Yoke: [1, 1.2, 1.39, 1.6],
+  Tipped: [-1, 0, 0, 0], // (the collar in the second colour)
+  Windowpane: [-2, 0, 0, 0],
+  Argyle: [-3, 0, 0, 0],
 };
+// how wide his trousers are cut: towards (+) or away from (−) his leg below the knee; or off at the knee
+export const LEGS = { Regular: [0, 0], Tapered: [0.42, 0], Straight: [-0.3, 0], Shorts: [0, 1] };
+// his calf: how thick it is (m) from the knee down to the ankle
+const CALF = [0.060, 0.061, 0.0605, 0.056, 0.049, 0.042, 0.0375, 0.036];
 /** Where each point of the shirt comes in the stripes: its height on the body, but on a sleeve how far down the arm. */
 function heights(mesh) {
   const { position: P, skinIndex: I, skinWeight: W } = mesh.geometry.attributes;
@@ -261,6 +272,10 @@ export class Fabric {
     this.uSleeve = { value: new THREE.Color() };
     this.uTrim = { value: new THREE.Color() };
     this.uWrist = { value: 0.68 };
+    this.uLeg = { value: new THREE.Vector3(0, 0, 0.5) }; // (towards his leg, shorts or not, where they're cut off)
+    this.uBare = { value: new THREE.Color() };
+    this.uSock = { value: new THREE.Color() };
+    this.badge = { uMark: { value: null }, uMarkAt: { value: new THREE.Vector3() }, uMarkIn: { value: new THREE.Vector4() }, uInk: { value: new THREE.Color() } };
     this.uUnder = { value: new THREE.Color() }; // (the polo in the neck of an open zip)
     this.neck = null; // (the mesh of his head and neck, for a collar to stand round)
     this.arms = null;
@@ -276,11 +291,47 @@ export class Fabric {
 
   /** The cloth has its final shape (his build has been settled): find which way its threads run. */
   fitted() {
-    for (const mesh of this.meshes) directions(mesh.geometry);
+    for (const mesh of this.meshes) {
+      directions(mesh.geometry);
+      if (mesh.material.name === 'slacks') this.legs(mesh);
+    }
     if (!this.arms) return;
     this.tuck();
     this.due = { collar: true, joins: true };
     this.tailor();
+  }
+
+  /** For a closer cut, and for shorts: where each point of his trousers would be if it lay on his leg, and which way it would face. */
+  legs(mesh) {
+    const P = mesh.geometry.attributes.position;
+    const rest = (n) => new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[mesh.skeleton.bones.findIndex((b) => b.name === 'mixamorig' + n)].clone().invert());
+    const at = new Float32Array(P.count * 3);
+    const way = new Float32Array(P.count * 3);
+    const sides = ['Left', 'Right'].map((S) => [rest(S + 'Leg'), rest(S + 'Foot')]);
+    const [p, c, d] = [0, 0, 0].map(() => new THREE.Vector3());
+    this.uLeg.value.z = sides[0][0].y + 0.045;
+    for (let i = 0; i < P.count; i++) {
+      p.fromBufferAttribute(P, i);
+      const [knee, foot] = sides[p.x > 0 ? 0 : 1];
+      const t = (knee.y - p.y) / (knee.y - foot.y);
+      c.copy(knee).lerp(foot, Math.max(-0.2, t));
+      c.z -= 0.012 * Math.exp(-(((t - 0.3) / 0.25) ** 2)); // (his calf's behind his shin)
+      d.copy(p).sub(c).setY(0).normalize();
+      const k = Math.max(0, Math.min(0.999, t)) * (CALF.length - 1);
+      const r = CALF[Math.floor(k)] + (CALF[Math.ceil(k)] - CALF[Math.floor(k)]) * (k % 1);
+      d.toArray(way, i * 3);
+      at.set([c.x + d.x * r, p.y, c.z + d.z * r], i * 3);
+    }
+    mesh.geometry.setAttribute('aBare', new THREE.BufferAttribute(at, 3));
+    mesh.geometry.setAttribute('aBareN', new THREE.BufferAttribute(way, 3));
+  }
+  /** How his trousers are cut (a name in LEGS), the colour of his legs and his socks. */
+  cut(name, bare, sock) {
+    const [k, s] = LEGS[name] || LEGS.Regular;
+    this.uLeg.value.x = k;
+    this.uLeg.value.y = s;
+    this.uBare.value.copy(bare);
+    this.uSock.value.set(sock);
   }
 
   /**
@@ -770,7 +821,8 @@ export class Fabric {
       uniforms.uTop = this.uTop;
       uniforms.uSleeve = this.uSleeve;
       uniforms.uTrim = this.uTrim;
-    }
+      Object.assign(uniforms, this.badge);
+    } else Object.assign(uniforms, { uLeg: this.uLeg, uBare: this.uBare, uSock: this.uSock });
     const move = (sh) => {
       Object.assign(sh.uniforms, uniforms);
       if (striped)
@@ -780,16 +832,30 @@ export class Fabric {
           vTuck = aTuck.z;
           if ( aTuck.z > -0.5 ) transformed.yz += aTuck.xy * uTop.z;
           if ( uTop.x > 0.5 && aTuck.z < 0.0 && aTuck.z > -2.0 ) transformed = vec3( 0.0, 1.25, 0.0 ); // (a zip has its own collar: see collar)`);
+      if (!striped)
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nattribute vec3 aBare, aBareN;\nuniform vec3 uLeg;\nvarying vec3 vLeg;')
+          .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  objectNormal = normalize( mix( objectNormal, aBareN, uLeg.y * ( 1.0 - smoothstep( uLeg.z - 0.026, uLeg.z, position.y ) ) ) );')
+          .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vLeg = position;
+          float bare = uLeg.y * ( 1.0 - smoothstep( uLeg.z - 0.026, uLeg.z, position.y ) );
+          float low = smoothstep( uLeg.z + 0.08, uLeg.z - 0.2, position.y );
+          transformed = mix( transformed, aBare, max( bare, uLeg.x * low * ( 1.0 - 0.45 * smoothstep( 0.2, 0.09, position.y ) ) ) );
+          transformed += aBareN * 0.008 * uLeg.y * ( 1.0 - bare ) * smoothstep( uLeg.z + 0.16, uLeg.z, position.y );`);
       if (!part) return;
+      const still = striped ? '1.0 - uTop.z * max( 0.0, aTuck.z )' : '1.0 - bare';
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', `#include <common>
           attribute vec4 foldTop, foldFin;
           uniform vec2 uFold;
           uniform vec3 uHang[${HANGS.length}];`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-          transformed += ( foldTop.xyz * uFold.x + foldFin.xyz * uFold.y ) * ${MOVE.toFixed(3)}${striped ? ' * ( 1.0 - uTop.z * max( 0.0, aTuck.z ) )' : ''};`)
+          ${striped ? '' : 'float bare = uLeg.y * ( 1.0 - smoothstep( uLeg.z - 0.026, uLeg.z, position.y ) );'}
+          transformed += ( foldTop.xyz * uFold.x + foldFin.xyz * uFold.y ) * ${MOVE.toFixed(3)} * ( ${still} );`)
         .replace('#include <skinning_vertex>', `#include <skinning_vertex>
-          transformed += uHang[ int( foldFin.w * 127.0 + 0.5 ) ] * foldTop.w${striped ? ' * ( 1.0 - uTop.z * max( 0.0, aTuck.z ) )' : ''};`);
+          transformed += uHang[ int( foldFin.w * 127.0 + 0.5 ) ] * foldTop.w * ( ${still} );`);
+      // (said twice, when he has both)
+      if (!striped) sh.vertexShader = sh.vertexShader.replace('vLeg = position;\n          float bare = uLeg.y * ( 1.0 - smoothstep( uLeg.z - 0.026, uLeg.z, position.y ) );', 'vLeg = position;');
     };
     mat.onBeforeCompile = (sh) => {
       move(sh);
@@ -813,6 +879,26 @@ export class Fabric {
             band = mix( band, uStripe.y, smoothstep( 0.5, 1.4, soft ) );
             band *= smoothstep( uStripe.z - 0.001, uStripe.z + 0.001, vStripe ) * ( 1.0 - smoothstep( uStripe.w - 0.001, uStripe.w + 0.001, vStripe ) );
             diffuseColor.rgb = mix( diffuseColor.rgb, uStripeColor, band );
+          } else if ( uStripe.x < -2.5 ) {
+            // (diamonds down his front and back, with a fine line crossing them)
+            vec2 q = vec2( vRest.x / 0.09, vRest.y / 0.15 );
+            vec2 w = vec2( q.x + q.y, q.x - q.y );
+            vec2 s = fwidth( w ) + 0.02;
+            vec2 b = smoothstep( 0.5 - s, 0.5 + s, abs( fract( w ) - 0.5 ) * 2.0 );
+            diffuseColor.rgb = mix( diffuseColor.rgb, uStripeColor, b.x * b.y * 0.85 );
+            vec2 n = abs( fract( w + 0.25 ) - 0.5 );
+            diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.75 ), ( 1.0 - smoothstep( 0.012, 0.012 + s.x, min( n.x, n.y ) ) ) * 0.5 );
+          } else if ( uStripe.x < -1.5 ) {
+            vec2 q = vec2( vRest.x, vStripe ) / 0.045;
+            vec2 s = fwidth( q ) + 0.01;
+            vec2 n = abs( fract( q ) - 0.5 );
+            vec2 l = ( 1.0 - smoothstep( vec2( 0.025 ), 0.025 + s, n ) ) * clamp( 0.12 / s, 0.25, 1.0 );
+            diffuseColor.rgb = mix( diffuseColor.rgb, uStripeColor, max( l.x, l.y ) * 0.9 );
+          } else if ( uStripe.x < -0.5 && vTuck > -2.0 && vTuck < -0.5 ) diffuseColor.rgb = uStripeColor;
+          // (his maker's mark, over the heart)
+          if ( uMarkIn.w > 0.5 && vRest.z > 0.02 && vTuck > -0.5 ) {
+            vec2 spot = ( vRest.xy - uMarkIn.xy ) / uMarkIn.z + 0.5;
+            if ( spot.x > 0.0 && spot.x < 1.0 && spot.y > 0.0 && spot.y < 1.0 ) diffuseColor.rgb = mix( diffuseColor.rgb, uInk, smoothstep( 0.35, 0.65, texture2D( uMark, uMarkAt.xy + spot * uMarkAt.z ).r ) );
           }
           float cutAt = ${CUT};
           if ( uTop.x > 0.5 && vTuck > -2.0 && ( vTuck < -0.5 || ( abs( vRest.x ) < 0.15 && cutAt < 0.0 ) ) ) discard;
@@ -825,10 +911,15 @@ export class Fabric {
             float hole = across - 0.167 - 1.1 * max( 0.0, 1.315 - vRest.y ) - 0.25 * max( 0.0, vRest.y - 1.42 );
             float arm = smoothstep( - fine, fine, hole ) * uTop.y;
             if ( vTuck < 0.0 && vTuck > -2.0 ) arm = uTop.y; // (the collar of the polo under it)
+            // …and it's cut down to a point in front, and round the neck behind, with the polo in it
+            float vee = vRest.z > 0.0 ? across - 0.60 * max( 0.0, vRest.y - 1.335 ) - 0.002 : across - 7.0 * max( 0.0, vRest.y - 1.452 );
+            if ( vRest.y > ( vRest.z > 0.0 ? 1.335 : 1.452 ) ) arm = max( arm, ( 1.0 - smoothstep( - fine, fine, vee ) ) * uTop.y );
+            vec3 knit = diffuseColor.rgb;
             diffuseColor.rgb = mix( diffuseColor.rgb, uSleeve, arm );
-            diffuseColor.rgb = mix( diffuseColor.rgb, uTrim, uTop.y * step( -0.1, vTuck ) * ( 1.0 - smoothstep( 0.003, 0.003 + fine, abs( hole + 0.003 ) ) ) * 0.8 );
+            float rib = min( abs( hole + 0.006 ), vRest.y > 1.325 ? abs( vee - 0.006 ) : 1.0 );
+            diffuseColor.rgb = mix( diffuseColor.rgb, knit * 0.74, uTop.y * step( -0.1, vTuck ) * ( 1.0 - arm ) * ( 1.0 - smoothstep( 0.006, 0.006 + fine, rib ) ) );
             // a zip, from the collar a hand and a half down, and a stitched edge either side of it
-            float front = smoothstep( 0.02, 0.03, vRest.z ) * smoothstep( 1.325, 1.33, vRest.y );
+            float front = step( 0.5, uTop.x ) * smoothstep( 0.02, 0.03, vRest.z ) * smoothstep( 1.325, 1.33, vRest.y );
             if ( uTop.x > 1.5 && vTuck < -2.0 && across < 0.15 ) {
               if ( vTuck < -4.5 ) {
                 diffuseColor.rgb = uUnder;
@@ -847,13 +938,21 @@ export class Fabric {
           uniform sampler2D uWeave;
           uniform vec4 uCloth;
           uniform vec2 uFold;
+          ${striped ? 'uniform sampler2D uMark;\n          uniform vec3 uMarkAt, uInk;\n          uniform vec4 uMarkIn;' : 'uniform vec3 uLeg, uBare, uSock;\n          varying vec3 vLeg;'}
           ${part ? 'uniform sampler2D uCrease;' : ''}`)
         .replace('#include <map_fragment>', `#include <map_fragment>
           #ifdef LITE
-            const vec3 thread = vec3( 0.502, 0.502, 0.5 );
+            vec3 thread = vec3( 0.502, 0.502, 0.5 );
           #else
             vec3 thread = texture2D( uWeave, ${striped ? '( vTuck < -2.0 ? vSewn : vNormalMapUv )' : 'vNormalMapUv'} * uCloth.x ).xyz;
           #endif
+          ${striped ? 'const float barely = 0.0;' : `float barely = uLeg.y * step( vLeg.y, uLeg.z - 0.003 );
+          if ( uLeg.y > 0.5 ) {
+            float sock = 1.0 - smoothstep( 0.128, 0.130, vLeg.y );
+            diffuseColor.rgb *= 1.0 - 0.3 * ( 1.0 - barely ) * ( 1.0 - smoothstep( 0.0006, 0.0018, abs( vLeg.y - uLeg.z - 0.022 ) ) );
+            diffuseColor.rgb = mix( diffuseColor.rgb, mix( uBare * ( 1.0 - 0.45 * smoothstep( uLeg.z - 0.05, uLeg.z, vLeg.y ) ), uSock * ( 0.9 + 0.1 * sin( atan( vLeg.z, abs( vLeg.x ) - 0.1 ) * 60.0 ) ), sock ), barely );
+            thread = mix( thread, vec3( 0.502, 0.502, 0.5 ), barely );
+          }`}
           diffuseColor.rgb *= 1.0 + ( thread.z - 0.5 ) * 2.0 * uCloth.w;`)
         .replace('#include <normal_fragment_maps>', `
           vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
@@ -863,7 +962,7 @@ export class Fabric {
             mapN.z = sqrt( max( 0.05, 1.0 - dot( mapN.xy, mapN.xy ) ) );
           }` : ''}
           mapN.xy = ( mapN.xy + ( thread.xy - 0.502 ) * 2.0 * uCloth.y ) * normalScale;
-          normal = normalize( tbn * mapN );${striped ? `
+          normal = normalize( mix( tbn * mapN, normal, barely ) );${striped ? `
           float clothAt = step( vTuck, -2.0 ) * step( 0.2, abs( vRest.x ) );
           if ( clothAt > 0.0 ) {
             float vAlongArm = abs( vRest.x ) - uWrist;

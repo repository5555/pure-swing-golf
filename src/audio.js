@@ -495,7 +495,12 @@ export function rolling() {}
 export function heartbeat(hard) {
   if (!ac) return;
   const t = ac.currentTime;
-  for (const [dt, a] of [[0, 1], [0.19, 0.6]]) mode(t + dt, 62, 0.3 * hard * a, 0.07, { wet: 0, fEnd: 40 });
+  const loud = 0.3 * hard + 0.4 * hard ** 3;
+  const gap = 0.19 - 0.05 * hard;
+  for (const [dt, a] of [[0, 1], [gap, 0.6]]) {
+    mode(t + dt, 62, loud * a, 0.07 + 0.03 * hard, { wet: 0, fEnd: 40 });
+    if (hard > 0.5) mode(t + dt, 96, 0.14 * (hard - 0.5) * a, 0.05, { wet: 0, fEnd: 55 }); // (so a phone's little speaker has something to say)
+  }
 }
 
 /** Into the cup: a hollow plastic knock, then a few rattles. */
