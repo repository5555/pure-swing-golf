@@ -327,6 +327,55 @@ export function puttRoll(hole, ball, heading, v) {
 }
 
 /**
+ * How to hole this putt: { heading, d (how far it'd roll on the level: what the stroke has to send it), pts (its way there, [x, y]
+ * a little at a time), side (yards to the right of the hole you'd aim, less than 0: left) }, or null if it can't be worked out. Rolled
+ * out a few times over, each from what the last one missed by: to drop in at about a foot past.
+ */
+export function bestPutt(hole, ball) {
+  const { pin } = hole;
+  const D = Math.hypot(pin.x - ball.x, pin.y - ball.y);
+  if (D < 0.4) return null;
+  const ux = (pin.x - ball.x) / D;
+  const uy = (pin.y - ball.y) / D;
+  const to = Math.atan2(ux, -uy);
+  const T = buildTerrain(hole);
+  const roll = (heading, d) =>
+    simulateShot({
+      x: ball.x, y: ball.y, heading, speed: 0, launchDeg: 0, rollSpeed: puttSpeed(hole, ball, heading, d), surface: (x, y) => surfaceAt(hole, x, y),
+      pin: { x: 9999, y: 9999 }, slope: hole.slope, greenGrad: T.greenGrad, groundGrad: T.groundGrad, ground: groundFrom(hole, ball),
+    });
+  let heading = to;
+  let d = D + 0.4;
+  let best = null;
+  for (let n = 0; n < 14; n++) {
+    const s = roll(heading, d);
+    const along = (i) => (s.x[i] - ball.x) * ux + (s.y[i] - ball.y) * uy;
+    let i = 1;
+    while (i < s.x.length && along(i) < D) i++;
+    if (i >= s.x.length) {
+      d += Math.max(0.2, (D - along(s.x.length - 1)) * 0.9 + 0.2);
+      continue;
+    }
+    const k = (D - along(i - 1)) / Math.max(1e-6, along(i) - along(i - 1));
+    const x = s.x[i - 1] + (s.x[i] - s.x[i - 1]) * k;
+    const y = s.y[i - 1] + (s.y[i] - s.y[i - 1]) * k;
+    const side = (x - ball.x) * -uy + (y - ball.y) * ux; // (to the right of the hole)
+    const end = s.x.length - 1;
+    const past = Math.hypot(s.x[end] - x, s.y[end] - y);
+    const off = Math.abs(side) + Math.max(0, past - 0.7) * 0.15;
+    if (!best || off < best.off) {
+      const pts = [];
+      for (let j = 0; j < i; j++) pts.push([s.x[j], s.y[j]]);
+      best = { heading, d, side: Math.tan(heading - to) * D, pts: [...pts, [x, y]], off };
+    }
+    if (Math.abs(side) < 0.012 && Math.abs(past - 0.4) < 0.15) break;
+    heading -= Math.atan(side / D) * 0.9;
+    d += clamp(0.4 - past, -D * 0.3, 0.4) * 0.6;
+  }
+  return best;
+}
+
+/**
  * Part way down a sea cliff, a ball doesn't stay: which way it tumbles (towards the sea), or null anywhere else.
  * (On a ledge or a tuft it would stop where nobody could play it.)
  */

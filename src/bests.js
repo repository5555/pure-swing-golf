@@ -4,7 +4,7 @@
 
 const KEY = 'pureSwing.bests';
 const ROUNDS_KEPT = 5;
-const COURSE_NAMES = { demo: 'Seastack Shores, 3 Holes', coast: 'Seastack Shores Front Nine', back: 'Seastack Shores Back Nine', full: 'Seastack Shores, All 18', desert: 'Ember Mesa', links: 'Gannet Links', desert3: 'Ember Mesa, First 3 Holes', links3: 'Gannet Links, First 3 Holes' };
+const COURSE_NAMES = { demo: 'Seastack Shores, 3 Holes', coast: 'Seastack Shores Front Nine', back: 'Seastack Shores Back Nine', full: 'Seastack Shores, All 18', desert: 'Ember Mesa Front Nine', desertBack: 'Ember Mesa Back Nine', desertFull: 'Ember Mesa, All 18', links: 'Gannet Links Front Nine', linksBack: 'Gannet Links Back Nine', linksFull: 'Gannet Links, All 18', desert3: 'Ember Mesa, First 3 Holes', links3: 'Gannet Links, First 3 Holes' };
 
 const blank = () => ({ v: 1, rounds: { demo: [], coast: [], back: [], full: [] }, rec: {}, count: { ace: 0, eagle: 0, birdie: 0, rounds: 0 } });
 
@@ -85,12 +85,10 @@ const nice = (iso) => {
 /** The bests sheet's contents. */
 export function bestsHTML() {
   const rounds = Object.entries(COURSE_NAMES)
-    .filter(([k]) => !k.endsWith('3') || data.rounds[k]?.length)
+    .filter(([k]) => data.rounds[k]?.length) // (only the ones you've been round: there are a lot of them)
     .map(([k, name]) => {
       const list = data.rounds[k] || [];
-      const rows = list.length
-        ? list.map((r, i) => `<tr><td>${i + 1}</td><td><b>${r.score}</b> <small>${toPar(r.score - r.par)}</small></td><td>${nice(r.date)}</td></tr>`).join('')
-        : '<tr><td colspan="3" class="none">No rounds finished yet</td></tr>';
+      const rows = list.map((r, i) => `<tr><td>${i + 1}</td><td><b>${r.score}</b> <small>${toPar(r.score - r.par)}</small></td><td>${nice(r.date)}</td></tr>`).join('');
       return `<div class="b-course"><h3>${name}</h3><table>${rows}</table></div>`;
     })
     .join('');
@@ -105,5 +103,5 @@ export function bestsHTML() {
   ].join('');
   const c = data.count;
   const counts = `<div class="b-counts"><div><b>${c.ace}</b><span>Holes in One</span></div><div><b>${c.eagle}</b><span>Eagles</span></div><div><b>${c.birdie}</b><span>Birdies</span></div><div><b>${c.rounds}</b><span>Rounds</span></div></div>`;
-  return `<h4>Best Rounds</h4><div class="b-rounds">${rounds}</div><h4>Records</h4><div class="b-recs">${recs}</div>${counts}`;
+  return `<h4>Best Rounds</h4><div class="b-rounds">${rounds || '<div class="b-course"><table><tr><td class="none">No rounds finished yet</td></tr></table></div>'}</div><h4>Records</h4><div class="b-recs">${recs}</div>${counts}`;
 }

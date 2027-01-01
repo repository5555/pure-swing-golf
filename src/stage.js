@@ -260,6 +260,7 @@ export class Stage {
     const w = (this.w = full.x);
     const h = (this.h = full.y);
     for (const o of movers) o?.traverse((c) => c.layers.set(MOVES));
+    for (const o of loose) o?.layers.set(MOVES); // (never painted into the background)
     const auto = r.shadowMap.autoUpdate;
     r.shadowMap.autoUpdate = false;
     if (!this.have) this.paint(w, h, mirror, now);
@@ -285,6 +286,7 @@ export class Stage {
     this.shootPart((1 << MOVES) | (1 << KEPT), front, w, h, b);
     this.back.visible = false;
     for (const o of movers) o?.traverse((c) => c.layers.set(0));
+    for (const o of loose) o?.layers.set(0);
     // onto the screen: the course, what's loose over it, then the box with him in it
     const clear = r.autoClear;
     r.autoClear = false;
@@ -295,12 +297,19 @@ export class Stage {
     for (const o of loose) {
       if (!o?.visible) continue;
       o.layers.set(MOVES);
+      const D = o.material.uniforms?.tDepth; // (it's not to be drawn over what's in front of it)
+      if (D) {
+        D.value = this.sunlit.depthTexture;
+        o.material.uniforms.uKept.value = 1;
+        o.material.uniforms.uPx.value.set(1 / full.x, 1 / full.y);
+      }
       this.camera.layers.mask = 1 << MOVES;
       r.shadowMap.autoUpdate = false;
       r.render(o, this.camera);
       r.shadowMap.autoUpdate = auto;
       this.camera.layers.mask = 1;
       o.layers.set(0);
+      if (D) o.material.uniforms.uKept.value = 0;
     }
     P.tMap.value = front.texture;
     P.uPart.value.set(0, 0, b.w / front.width, b.h / front.height);

@@ -1,8 +1,8 @@
-import { HOLES, buildHole, buildRange, forgetHoles, surfaceAt, lieAt, LIE_NAMES, useCourse, currentCourse, COURSES, COURSE_NAME, about } from './course.js';
+import { HOLES, buildHole, buildRange, forgetHoles, surfaceAt, lieAt, LIE_NAMES, useCourse, currentCourse, COURSES, PLACES, about } from './course.js';
 import { offerRecord, holeDone as bestHole, roundDone, bestsHTML, clearBests } from './bests.js';
 import { Renderer } from './render.js';
 import { SwingPad, callName, shapeName, setDifficulty, mostPower, TUNING, METER } from './swing.js';
-import { SKILLS, PRESETS, HOT, padFor, reachFor, spinFor, scatterFor, spinLimit, strainOf, afterStrike, afterShot, practised, finished, grown } from './skills.js';
+import { SKILLS, PRESETS, HOT, padFor, reachFor, spinFor, scatterFor, spinLimit, strainOf, afterStrike, afterShot, practised, finished, grown, READS, shakes } from './skills.js';
 import { GEAR, START, geared } from './gear.js';
 import { STYLE } from './clubart.js';
 import { skillsPanel, openPanel, panelOpen, syncPanel } from './skillspanel.js';
@@ -10,7 +10,7 @@ import { coach, missed } from './coach.js';
 import { showMe, showMeOpen, hideShowMe } from './showme.js';
 import { Aimer } from './aim.js';
 import { makeBag, openBag, bagOpen, syncBag } from './bag.js';
-import { CLUBS, flightName, shapeFlight, createShot, advance, shotLanding, prepareClubs, expectedCarry, powerToCarry, powerToPutt, puttRoll, PUTT_MAX, elevationLoss, GOLFER } from './shot.js';
+import { CLUBS, flightName, shapeFlight, createShot, advance, shotLanding, prepareClubs, expectedCarry, powerToCarry, powerToPutt, puttRoll, PUTT_MAX, elevationLoss, bestPutt, GOLFER } from './shot.js';
 import * as hud from './hud.js';
 import * as sfx from './audio.js';
 import { LANDS } from './lands.js';
@@ -30,7 +30,7 @@ import { golfBallURL } from './ballart.js';
 import { Show } from './show.js';
 import { Partner, layOut } from './partner.js';
 import { PLAYERS, loadCup, saveCup, toPar } from './field.js';
-import { setUp, chosen, picked, board, face, standing, simTap, playStyle } from './tourney.js';
+import { setUp, pickOne, goTo, chosen, picked, board, face, standing, simTap, playStyle } from './tourney.js';
 import { simHole } from './simulate.js';
 import { HAND, acrossOf, handed, sideLetter } from './hand.js';
 import { asItFlies, greatOne, wideOne, before, cast, finishFor, onceDone } from './scenes.js';
@@ -69,7 +69,6 @@ const G = {
   trail: [],
   shot: null,
   landMark: null,
-  showSlope: false,
   timer: 0,
   after: null,
   sink: 1,
@@ -278,7 +277,7 @@ function feelResult(what) {
   const s = G.shotStart;
   if (!skillsNow() || !s || G.shot?.tapIn || G.mode === 'range') return;
   const p = G.hole.pin;
-  const it = { what, putt: !!G.shot?.putt, from: dist(s.x, s.y, p.x, p.y), left: distToPin(), under: G.hole.par - G.strokes, lie: G.lie };
+  const it = { what, putt: !!G.shot?.putt, from: dist(s.x, s.y, p.x, p.y), left: distToPin(), under: G.hole.par - G.strokes, lie: G.lie, read: !!G.read };
   feel(afterShot(G.skills.v, it));
   improve(finished({ ...it, short: it.from < 60 }));
 }
@@ -356,7 +355,11 @@ pad.flag = () => {
 function pinMark() {
   if (!G.hole?.pin || G.mode === 'range') return null;
   const d = distToPin();
-  if (G.club.putter) return { p: Math.pow(d / puttFull(), 1 / 1.4), label: `${d * 3 < 10 ? +(d * 3).toFixed(1) : Math.round(d * 3)}` };
+  if (G.club.putter) {
+    // (how far it is; or once you've read it, how far it plays, up or down the hill)
+    const y = G.read?.plays ?? d;
+    return { p: Math.pow(y / puttFull(), 1 / 1.4), label: `${y * 3 < 10 ? +(y * 3).toFixed(1) : Math.round(y * 3)}` };
+  }
   const most = expectedCarry(G.club, G.lie);
   return { p: powerFor(d + elevationLoss(G.club, pinUp()) * Math.min(1, d / Math.max(30, most)), most), label: `${Math.round(d)}` };
 }
@@ -530,12 +533,12 @@ function prepareShot() {
       G.aim = 0;
       setClub(0);
     } else setClub(G.clubIdx);
-    G.showSlope = false;
   } else {
     pickClub();
     autoAim();
-    G.showSlope = G.slopes && nearGreen();
   }
+  setRead(null);
+  G.more = moreToIt();
   updateSlope();
   fitPutt();
   // (close enough to hole it: the pin's out to begin with. The menu puts it back)
@@ -646,7 +649,6 @@ function takeShot(r) {
   G.state = 'moving';
   G.overview = false;
   G.trail = [{ x: G.ball.x, y: G.ball.y }];
-  G.showSlope = G.slopes && G.club.putter;
   pad.setEnabled(false);
   setOpts(false);
   hud.showReport(r, `${G.mode === 'range' ? 'Ball' : 'Shot'} ${G.strokes} · ${G.club.name}`, G.shot.launch, G.shot, G.club);
@@ -1404,7 +1406,7 @@ try {
 } catch {
   /* none kept, or storage blocked */
 }
-G.slopes = pref('pureSwing.slopes', '1', (v) => v === '0' || v === '1') === '1';
+G.nerves = pref('pureSwing.nerves', '1', (v) => v === '0' || v === '1') === '1';
 G.quick = pref('pureSwing.quickNext', '0', (v) => v === '1') === '1';
 {
   const t = pref('pureSwing.tips', '', (v) => v === '0' || v === '1'); // (never chosen: as the difficulty has it)
@@ -1539,7 +1541,7 @@ function applyPrefs() {
   renderer.trailColor = TRACERS[G.tracer];
   const tips = !G.tourney && (G.mode === 'range' ? tipsOn() : tipsWanted());
   syncTips();
-  syncSlopes();
+  syncNerves();
   $('optZone').value = G.zone;
   $('optZone').disabled = !!G.tourney;
   $('optTips').setAttribute('aria-checked', String(tips));
@@ -1634,12 +1636,41 @@ $('optSummary').addEventListener('click', () => {
   applyPrefs();
 });
 
+/** How well you read a green (0 to 100): your golfer's skill if they count, or else by the difficulty. In the zone you see a lot more. */
+const readWell = () => Math.min(100, (skillsNow() ? skilledWith().read : READS[TUNING.level] ?? 60) + (zoneNow() ? 30 : 0));
+function setRead(read) {
+  G.read = read;
+  shotView.setRead(read);
+  pad.drawnAt = 0;
+}
+/** What you make of this putt: worked out once, the first time you look. */
+function readPutt() {
+  const ball = { x: G.ball.x, y: G.ball.y };
+  const { pin } = G.hole;
+  if (G.read?.ball.x === ball.x && G.read.ball.y === ball.y) return;
+  const skill = readWell();
+  const best = bestPutt(G.hole, ball);
+  // (no good at it and there's nowhere in particular he'd aim; not bad, and he sees most of the break but not all of it)
+  const to = headingTo(ball.x, ball.y, pin.x, pin.y);
+  const sure = clamp(0.72 + (skill - 50) * 0.008, 0, 1) + (Math.random() - 0.5) * clamp((90 - skill) / 100, 0, 0.5);
+  const d = distToPin();
+  setRead({ ball, skill, best, plays: best ? d + (best.d - d) * Math.min(1, sure) : d, aim: best && skill >= 50 ? to + (best.heading - to) * sure : null });
+}
+/** The eye asks to be used till you've got the idea. */
+let eyed = +pref('pureSwing.eyed', '0', (v) => +v >= 0);
 // Read the green: crouch down behind the ball (drag to walk round the putt).
 function setReading(on) {
   if (on === G.reading) return;
   G.reading = on;
+  if (on) {
+    readPutt();
+    if (eyed < 3) savePref('pureSwing.eyed', String(++eyed));
+  }
   if (on) shotView.startRead();
-  else shotView.endRead();
+  else {
+    shotView.endRead();
+    if (eyed <= 2 && G.state === 'aim' && G.read?.aim != null) hud.toast('Aim at the White Dot', '', 2000);
+  }
   document.body.classList.toggle('reading', on);
   $('readBtn').classList.toggle('on', on);
   $('readBtn').setAttribute('aria-pressed', String(on));
@@ -1827,24 +1858,33 @@ function teeUpTick() {
 window.addEventListener('pointerdown', endTeeUp, true);
 $('pracBtn').addEventListener('click', () => practiceSwing());
 $('backBtn').addEventListener('click', () => practiceSwing());
-/** Which way the green slopes, shown by moving dots: on or off, from as far out as a pitch. */
-const nearGreen = () => G.mode !== 'range' && !!G.hole && (!!G.club?.putter || distToPin() < 60);
-function setSlopes(on) {
-  G.slopes = on;
-  savePref('pureSwing.slopes', on ? '1' : '0');
-  if (G.state === 'aim') G.showSlope = on && nearGreen();
-  syncSlopes();
+/** What this one shot adds to how tense it is: a putt (or a chip) to win it, or to stay in it. */
+function moreToIt() {
+  if (!G.tourney || !G.hole || distToPin() > 40) return 0;
+  const s = stakes(G.tourney, HOLES, G.strokes + 1);
+  return s.win ? 0.4 : s.lead ? 0.2 : G.club?.putter && G.strokes + 1 <= G.hole.par ? 0.08 : 0;
 }
-function syncSlopes() {
-  $('optSlope').setAttribute('aria-checked', String(G.slopes));
-  $('optSlope').querySelector('span').textContent = `Slope Dots: ${G.slopes ? 'On' : 'Off'}`;
+/** How much your hands are shaking over this one, 0 to 1. */
+const nervesNow = () =>
+  !G.nerves || G.state !== 'aim' || G.mode === 'range' || G.prac || !G.hole
+    ? 0
+    : shakes({ heat: G.moment?.heat, more: G.more, putt: !!G.club?.putter, level: TUNING.level, S: skillsNow() ? skilledWith() : null, conf: G.conf, zone: zoneNow() });
+function setNerves(on) {
+  G.nerves = on;
+  savePref('pureSwing.nerves', on ? '1' : '0');
+  syncNerves();
 }
-$('optSlope').addEventListener('click', () => setSlopes(!G.slopes));
+function syncNerves() {
+  $('optNerves').setAttribute('aria-checked', String(G.nerves));
+  $('optNerves').querySelector('span').textContent = `Nerves: ${G.nerves ? 'On' : 'Off'}`;
+}
+$('optNerves').addEventListener('click', () => setNerves(!G.nerves));
 $('mullBtn').addEventListener('click', mulligan);
 /** Buttons that come and go: read the green (lining up a putt), replay (until the next swing). */
 function updateButtons() {
   const putting = G.state === 'aim' && G.club?.putter && G.mode !== 'range' && !G.replay && G.view === '3d';
   $('readBtn').classList.toggle('hidden', !putting);
+  $('readBtn').classList.toggle('ask', !!putting && eyed < 3 && !G.read && !G.reading && distToPin() > 1.6);
   $('pracBtn').classList.toggle('hidden', !(G.state === 'aim' && G.club && !G.replay && !G.flyby && !G.teeing && G.view === '3d' && shotView.golfer.shown));
   $('pracName').textContent = G.prac === 'ready' ? 'Back to the Ball' : G.club?.putter ? 'Practice Stroke' : 'Practice Swing';
   $('backBtn').classList.toggle('hidden', G.prac !== 'ready');
@@ -2580,6 +2620,14 @@ function loop(now) {
   Object.assign(pad, { spin: G.spin, club: G.club, loftAdj: G.loftAdj, stance: G.club?.putter ? 0 : G.stance });
   aimer.draw(G.state === 'aim' && G.view === '3d' && !G.replay && !G.flyby && !G.teeing && !G.prac && !G.reading && !G.tap && !partner.on && !show.on && !!shotView.hole && pad.phase === 'idle' && !shotView.snapCamera);
   if (G.state === 'aim') pad.want = G.club?.putter || !G.hole || G.mode === 'range' ? 1 : G.aimPower;
+  {
+    const k = nervesNow();
+    pad.tremble(k, now, sfx.heartbeat);
+    if (k > 0.3 && !G.toldNerves) {
+      G.toldNerves = true;
+      hud.toast('Big Moment. Steady Hands!', 'warn', 2200);
+    }
+  }
   if (!shotView.away || now - G.awayAt < 700) pad.draw(now); // (once it's faded there's nothing to draw)
   requestAnimationFrame(loop);
 }
@@ -3112,33 +3160,38 @@ $('bestsClear').addEventListener('click', () => {
   clearBests();
   showBests();
 });
-// Seastack Shores: the front nine, the back nine or all eighteen
+// The three places to play, each of them the front nine, the back nine or all eighteen (and at Seastack Shores a quick three)
 {
-  const all = about('full');
-  $('coastNote').textContent = 'The Coast · Play 3, 9 or 18 Holes';
-  $('courseName').textContent = COURSE_NAME;
-  $('courseSub').textContent = `Eighteen holes on the coast · Par ${all.par} · ${all.yds.toLocaleString()} yards`;
-  for (const b of document.querySelectorAll('#coursePick [data-course]')) {
-    const { par, yds } = about(b.dataset.course);
-    b.querySelector('small').textContent = `Par ${par} · ${yds.toLocaleString()} Yds`;
+  const picks = [...document.querySelectorAll('#coursePick [data-course]')];
+  const open = (place) => {
+    const P = PLACES[place];
+    const all = about(P.full);
+    $('courseName').textContent = P.name;
+    $('courseSub').textContent = `Eighteen holes ${{ coast: 'on the coast', desert: 'in the desert', links: 'by the sea' }[place]} · Par ${all.par} · ${all.yds.toLocaleString()} yards`;
+    for (const b of picks) {
+      const part = b.dataset.part;
+      b.classList.toggle('hidden', part === 'demo' && place !== 'coast');
+      b.dataset.course = part === 'demo' ? 'demo' : P[part];
+      const { par, yds } = about(b.dataset.course);
+      b.querySelector('small').textContent = `Par ${par} · ${yds.toLocaleString()} Yds`;
+    }
+  };
+  open('coast');
+  for (const [place, P] of Object.entries(PLACES)) {
+    $(place + 'Btn').querySelector('small').textContent = `${P.kind} · Par ${about(P.full).par}`;
+    $(place + 'Btn').addEventListener('click', () => {
+      open(place);
+      $('course').classList.remove('hidden');
+    });
+  }
+  for (const b of picks) {
     b.addEventListener('click', () => {
       sfx.initAudio();
       getSet(true);
       whenReady(b, () => startCoast(b.dataset.course));
     });
   }
-  // the other two places to play: nine holes each
-  for (const id of ['desert', 'links']) {
-    const b = $(id + 'Btn');
-    const { par, holes } = about(id);
-    b.querySelector('small').textContent = `${id === 'desert' ? 'The Desert' : 'Seaside Links'} · ${holes} Holes · Par ${par}`;
-    b.addEventListener('click', () => {
-      sfx.initAudio();
-      whenReady(b, () => startCoast(id));
-    });
-  }
 }
-$('coastBtn').addEventListener('click', () => $('course').classList.remove('hidden'));
 $('courseBack').addEventListener('click', () => $('course').classList.add('hidden'));
 function startCoast(key = 'coast') {
   $('course').classList.add('hidden');
@@ -3153,11 +3206,30 @@ function startCoast(key = 'coast') {
 const cup = loadCup();
 // (begun when there were three levels: the hardest of those is Expert now)
 if (cup.now?.level === 'hard' && !cup.now.five) cup.now.level = 'expert';
+const cupAtPlace = (place) => ((cup.now?.place || 'coast') === place && cup.now) || cup.kept[place] || null;
+/** Over to the one at this place: whatever's under way anywhere else waits there. */
+function goCup(place) {
+  const T = cupAtPlace(place);
+  if (T !== cup.now || !T) {
+    if (cup.now) cup.kept[cup.now.place || 'coast'] = cup.now;
+    delete cup.kept[place];
+    // (you were in the middle of a hole of the other one: that's given up, and played again when you go back)
+    if (G.tourney && G.tourney !== T) {
+      G.tourney = G.mate = null;
+      $('resumeBtn').classList.add('hidden');
+    }
+    cup.now = T;
+    saveCup(cup);
+    showCupNow();
+  }
+  goTo(place);
+  openCup();
+}
 const cupCourse = () => (cup.now ? cup.now.course || 'coast' : picked().course);
 const cupOver = () => !!cup.now && cup.now.scores.length >= COURSES[cupCourse()].holes.length;
 /** What the start screen's button says. */
 function showCupNow() {
-  if (!cup.now) return void ($('tourneyNow').textContent = 'Against 40 Players');
+  if (!cup.now) return void ($('tourneyNow').textContent = 'One on Every Course');
   const was = currentCourse();
   useCourse(cupCourse());
   $('tourneyNow').textContent = `${standing(cup.now, HOLES).text} · ${cupOver() ? 'Final' : `Thru ${cup.now.scores.length}`}`;
@@ -3176,11 +3248,23 @@ function openCup(after) {
     setUp(cup, TUNING.level, HOLES);
     $('cup').dataset.page = 'new';
   }
+  $('cupGo').classList.remove('hidden');
+  $('cupBack').textContent = $('title').classList.contains('hidden') ? 'Main Menu' : 'Tournaments';
   if (!after) useCourse(was); // (the start screen's going round some hole or other)
   $('cup').classList.remove('hidden');
 }
-$('tourneyBtn').addEventListener('click', () => openCup());
+/** All three of them, to pick from. */
+function openCups() {
+  pickOne(cup, cupAtPlace);
+  $('cup').dataset.page = 'pick';
+  $('cupGo').classList.add('hidden');
+  $('cupBack').textContent = 'Main Menu';
+  $('cup').classList.remove('hidden');
+}
+$('tourneyBtn').addEventListener('click', openCups);
 $('cupBody').addEventListener('click', (e) => {
+  const to = e.target.closest('[data-cup]');
+  if (to) return goCup(to.dataset.cup);
   if ($('cup').dataset.page === 'board') {
     const n = simTap(e);
     if (n) simulate(n);
@@ -3206,6 +3290,7 @@ $('cupNew').addEventListener('click', () => {
 });
 $('cupBack').addEventListener('click', () => {
   if (simulate.on) return;
+  if ($('cup').dataset.page !== 'pick' && !$('title').classList.contains('hidden')) return openCups();
   $('cup').classList.add('hidden');
   if (!$('title').classList.contains('hidden')) return;
   G.state = 'title';
@@ -3278,9 +3363,11 @@ async function simulate(n) {
 /** It's all over: onto your record. */
 function cupDone() {
   const { me } = standing(cup.now, HOLES);
-  cup.played++;
-  if (me.place === 1) cup.won++;
-  cup.best = cup.best ? Math.min(cup.best, me.place) : me.place;
+  for (const r of [cup, (cup.by[cup.now.place || 'coast'] ||= { played: 0, won: 0, best: 0 })]) {
+    r.played++;
+    if (me.place === 1) r.won++;
+    r.best = r.best ? Math.min(r.best, me.place) : me.place;
+  }
 }
 async function playCup() {
   if (!cup.now) newCup();
@@ -3635,7 +3722,7 @@ async function getSet(ask) {
   }
   if (ask && isUpright()) $('turn').classList.remove('hidden');
 }
-for (const id of ['desertBtn', 'linksBtn', 'rangeBtn', 'skillsBtn', 'gearBtn', 'resumeBtn', 'cupGo']) $(id).addEventListener('click', () => getSet(true));
+for (const id of ['rangeBtn', 'skillsBtn', 'gearBtn', 'resumeBtn', 'cupGo']) $(id).addEventListener('click', () => getSet(true));
 for (const id of ['repNext', 'doneNext', 'fsBtn']) $(id).addEventListener('click', () => getSet(false));
 function setSideways(on) {
   sideways = on;

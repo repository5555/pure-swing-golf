@@ -1,10 +1,10 @@
 // How big a moment is this? Everything the gallery does hangs on it: how many have come, how worked up they are, how many have a
 // phone out, and what a putt going in is worth to them. A quiet round on your own gets a few people and a bit of clapping; a roar
 // has to be earned by something that matters.
-import { standings } from './field.js';
+import { standings, cupAt } from './field.js';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-/** What kind of day it is, 0 to 1. (There's only a round on your own and the Inlet Cup so far; the rest are for when there are more.) */
+/** What kind of day it is, 0 to 1. (Which of them each tournament is: CUPS in field.js.) */
 export const EVENTS = { casual: 0.04, club: 0.2, regular: 0.45, big: 0.65, major: 0.9 };
 
 /**
@@ -38,7 +38,7 @@ export function cupMoment(T, holes, { won = 0, form = 0 } = {}) {
   const mate = T.partner != null && rows.find((q) => q.i === T.partner);
   // (whoever you're out with, if the two of you are fighting it out)
   const rival = mate && T.scores.length > 1 && Math.abs(mate.score - me.score) <= 2 && back <= 3 ? 0.6 - 0.15 * Math.abs(mate.score - me.score) : 0;
-  return momentOf({ event: 'regular', hole: T.scores.length, holes: holes.length, back, fame: clamp(0.12 * won, 0, 0.85), rival, form });
+  return momentOf({ event: cupAt(T).event, hole: T.scores.length, holes: holes.length, back, fame: clamp(0.12 * won, 0, 0.85), rival, form });
 }
 
 /**

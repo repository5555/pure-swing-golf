@@ -91,6 +91,18 @@ function addSway(mat, glow = GLOW, own = false) {
       }
       #include <opaque_fragment>`
     );
+    // (seen from further off, the picture of a leaf gets thinner as it gets smaller, and the crown turns to specks: so it's filled back in by as much)
+    sh.fragmentShader = sh.fragmentShader.replace(
+      '#include <alphatest_fragment>',
+      `#if defined(USE_MAP) && defined(USE_ALPHATEST)
+      {
+        vec2 px = vMapUv * vec2(textureSize(map, 0));
+        vec2 dx = dFdx(px), dy = dFdy(px);
+        diffuseColor.a *= 1.0 + 0.28 * clamp(0.5 * log2(max(dot(dx, dx), dot(dy, dy))), 0.0, 4.0);
+      }
+      #endif
+      #include <alphatest_fragment>`
+    );
     // (cards of grass and brush: lit the same from either side, so none of them's a dark board)
     if (own) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;');
     sh.vertexShader = sh.vertexShader
@@ -185,7 +197,8 @@ function growType(type, tex) {
   // beside real grass)
   const leafCol = new THREE.Color(type.tint ?? o.leaves.tint);
   const hsl = leafCol.getHSL({});
-  leafCol.setHSL(hsl.h, hsl.s * 0.85, hsl.l * 0.86);
+  // (and bushes quieter still: they stood out like lamps)
+  leafCol.setHSL(hsl.h, hsl.s * (type.kind === 'bush' ? 0.6 : 0.85), hsl.l * (type.kind === 'bush' ? 0.36 : 0.82));
   const leaves = addSway(
     new THREE.MeshLambertMaterial({ map: tex.leaf[type.leaf], color: leafCol, side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: true, vertexColors: true })
   );

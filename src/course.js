@@ -426,8 +426,18 @@ export const COURSES = {
   coast: { name: `${COURSE_NAME}, Front Nine`, holes: EIGHTEEN.slice(0, 9) },
   back: { name: `${COURSE_NAME}, Back Nine`, holes: EIGHTEEN.slice(9) },
   full: { name: `${COURSE_NAME}, All 18`, holes: EIGHTEEN },
-  desert: { name: 'Ember Mesa', holes: numbered(LAND.desert) },
-  links: { name: 'Gannet Links', holes: numbered(LAND.links) },
+};
+for (const [land, name] of Object.entries({ desert: 'Ember Mesa', links: 'Gannet Links' })) {
+  const all = numbered(LAND[land]);
+  COURSES[land] = { name: `${name}, Front Nine`, holes: all.slice(0, 9) };
+  COURSES[land + 'Back'] = { name: `${name}, Back Nine`, holes: all.slice(9) };
+  COURSES[land + 'Full'] = { name: `${name}, All 18`, holes: all };
+}
+/** The three of them: what each is called, and its front nine, back nine and all eighteen. */
+export const PLACES = {
+  coast: { name: COURSE_NAME, kind: 'Pacific Coast', front: 'coast', back: 'back', full: 'full' },
+  desert: { name: 'Ember Mesa', kind: 'The Desert', front: 'desert', back: 'desertBack', full: 'desertFull' },
+  links: { name: 'Gannet Links', kind: 'Seaside Links', front: 'links', back: 'linksBack', full: 'linksFull' },
 };
 /** Its par and length. */
 export const about = (key) => ({ holes: COURSES[key].holes.length, par: COURSES[key].holes.reduce((a, h) => a + h.par, 0), yds: COURSES[key].holes.reduce((a, h) => a + Math.round(polylineLength(h.centerline)), 0) });

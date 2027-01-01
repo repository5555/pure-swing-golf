@@ -491,6 +491,13 @@ export function land(surface, speed = 10) {
 /** A rolling ball makes next to no sound on grass: kept (and silent) for its callers. */
 export function rolling() {}
 
+/** Your own heart, when it matters: two soft thumps, low down. hard: 0 to 1. */
+export function heartbeat(hard) {
+  if (!ac) return;
+  const t = ac.currentTime;
+  for (const [dt, a] of [[0, 1], [0.19, 0.6]]) mode(t + dt, 62, 0.3 * hard * a, 0.07, { wet: 0, fEnd: 40 });
+}
+
 /** Into the cup: a hollow plastic knock, then a few rattles. */
 export function cup() {
   if (!ac) return;

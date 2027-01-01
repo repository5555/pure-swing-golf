@@ -11,12 +11,13 @@ export const SKILLS = [
   { id: 'craft', name: 'Shot Making', does: 'Change loft and stance without the ball shrinking' },
   { id: 'short', name: 'Short Game', does: 'Bigger ball on chips, pitches and sand shots' },
   { id: 'putt', name: 'Putting', does: 'Bigger ball and more forgiving on putts' },
-  { id: 'nerve', name: 'Nerve', does: 'Bad shots hurt your confidence less' },
+  { id: 'read', name: 'Green Reading', does: 'More dots, finer breaks and more of the line when you read a putt' },
+  { id: 'nerve', name: 'Nerve', does: 'Steadier hands when it’s tense, and bad shots hurt less' },
 ];
 export const PRESETS = {
-  rookie: ['Rookie', { power: 25, strike: 20, steady: 15, shape: 15, spin: 10, craft: 15, short: 20, putt: 25, nerve: 20 }],
-  club: ['Club Player', { power: 50, strike: 50, steady: 50, shape: 50, spin: 50, craft: 50, short: 50, putt: 50, nerve: 50 }],
-  pro: ['Tour Pro', { power: 85, strike: 88, steady: 90, shape: 88, spin: 90, craft: 88, short: 88, putt: 85, nerve: 85 }],
+  rookie: ['Rookie', { power: 25, strike: 20, steady: 15, shape: 15, spin: 10, craft: 15, short: 20, putt: 25, read: 20, nerve: 20 }],
+  club: ['Club Player', { power: 50, strike: 50, steady: 50, shape: 50, spin: 50, craft: 50, short: 50, putt: 50, read: 50, nerve: 50 }],
+  pro: ['Tour Pro', { power: 85, strike: 88, steady: 90, shape: 88, spin: 90, craft: 88, short: 88, putt: 85, read: 88, nerve: 85 }],
 };
 /** In the zone from here up, till your confidence is back below the second. */
 export const HOT = [90, 78];
@@ -55,9 +56,22 @@ export function padFor(S, conf, { putter = false, short = false, strain = 0, zon
     luck: scale(hold, 1.5, 1, 0.5) * scale(c, 1.35, 1, 0.75) * (1 + 0.7 * k),
     warnAt: 0.85 + push,
     redAt: 1 + push,
-    gate: scale(S.shape, 0.66, 1, 1.35), // how wide the gate to swing through is, and the mark past the ball
+    gate: scale(S.shape, 0.8, 1, 1.25), // how wide the gate to swing through is, and the mark past the ball
+    tight: scale(S.shape, 0.36, 0.66, 1.05) / scale(S.shape, 0.8, 1, 1.25), // …and how narrow they are for a draw or a fade
     strain: k,
   };
+}
+/** How well he reads a green, and how steady his hands are when it's tense, for each level: when his skills don't count. */
+export const READS = { beginner: 92, easy: 78, medium: 62, hard: 42, expert: 24 };
+const SHAKY = { beginner: 0.3, easy: 0.5, medium: 0.75, hard: 0.95, expert: 1.15 };
+/**
+ * How much his hands shake, 0 to 1. heat: how much this hole means (see moment.js); more: what this one shot adds to that (to win it, say);
+ * S, conf: his skills and confidence, if they count. In the zone they don't shake at all.
+ */
+export function shakes({ heat = 0, more = 0, putt = false, level = 'medium', S = null, conf = 50, zone = false }) {
+  if (zone) return 0;
+  const tense = heat + more + (S ? clamp((38 - conf) / 38, 0, 1) * 0.45 : 0);
+  return clamp(((tense - 0.3) / 0.6) * (S ? scale(S.nerve, 1.3, 0.75, 0.2) : SHAKY[level] ?? 0.75) * (putt ? 1.2 : 1), 0, 1);
 }
 export const reachFor = (S) => scale(S.power, 0.82, 1, 1.15);
 
@@ -71,7 +85,7 @@ export function practised(r, { short, strain = 0, spin = 0, conf = 50 }) {
   if (!pure && r.contactLabel !== 'Solid') return {};
   const k = pure ? 1 : 0.4;
   const g = {};
-  if (r.zone === 'in' && Math.abs(r.bend) > 0.15) g.shape = 1.3 * k;
+  if (r.did && Math.abs(r.bend) > 0.15) g.shape = 1.3 * k;
   if (short) g.short = 0.6 * k;
   else g.strike = pure ? 0.8 : 0;
   if (!short && r.rawPower >= r.warnAt) {
@@ -83,8 +97,9 @@ export function practised(r, { short, strain = 0, spin = 0, conf = 50 }) {
   if (conf < 40 && pure) g.nerve = 1;
   return g;
 }
-export function finished({ what, putt, from, left, short, under = 0 }) {
+export function finished({ what, putt, from, left, short, under = 0, read = false }) {
   const g = {};
+  if (putt && read && from > 2.5 && (what === 'holed' || left < 0.7)) g.read = Math.min(1.6, 0.5 + from * 0.08);
   if (putt && what === 'holed' && from > 1.6) g.putt = Math.min(1.8, 0.4 + from * 0.12);
   else if (putt && what === 'rest' && from > 8 && left < 1) g.putt = 0.6;
   else if (!putt && short && (what === 'holed' || left < 3)) g.short = what === 'holed' ? 3 : left < 1.3 ? 1.6 : 0.9;

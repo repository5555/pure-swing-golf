@@ -57,6 +57,8 @@ export const TUNING = {
   // fan: [how far off the mark still counts, as far out to the side as makes any sense], degrees.
   fan: null,
   gate: 0.28, // half the width of the gate, as a share of the ground there is beside the ball
+  tight: 0.7, // …and how much narrower both are for a draw or a fade: those have to be earned
+  hitR: 21, // how big the ball counts as for the strike (it stops growing on the screen well before it stops getting easier to hit)
   commit: 11, // how far (degrees) your line can turn at the ball and still count as straight through it
   strain: 0, // …and how much of a stretch the set-up is, 0–1
 };
@@ -91,14 +93,18 @@ export function sizePad(w, h) {
 export function setDifficulty(level, zone = false, K = null) {
   lastSet = [level, zone, K];
   const L = LEVELS[level] ? LEVELS[level] : LEVELS.medium;
-  const ball = clamp(L.ball * (zone ? 1.5 : 1) * (K?.ball ?? 1) * PAD.k, 9 * PAD.k, Math.min((zone ? 44 : 40) * PAD.k, PAD.w * 0.25));
+  // (past a fair size the ball only grows a little more: any bigger and there's no room left to swing. What's easier is the strike.)
+  const full = L.ball * (zone ? 1.4 : 1) * (K?.ball ?? 1);
+  const ball = Math.min((full < 21 ? Math.max(9, full) : Math.min(24, 21 + (full - 21) * 0.15)) * PAD.k, PAD.w * 0.175);
+  const hitR = ball + 0.55 * (Math.min(full, 40) * PAD.k - ball);
   const tol = L.tol * (K?.tol ?? 1);
-  const size = ball / BASE.ballR; // strike zones scale with the ball you can see
+  const size = hitR / BASE.ballR;
   Object.assign(TUNING, BASE, {
     level: LEVELS[level] ? level : 'medium',
     zone,
     pull: zone ? 0.5 : 0,
     ballR: ball,
+    hitR,
     addressRadius: BASE.addressRadius * PAD.k,
     commit: BASE.commit * tol,
     tempoTolerance: BASE.tempoTolerance * tol,
@@ -117,6 +123,7 @@ export function setDifficulty(level, zone = false, K = null) {
     // (the harder the level, the narrower the gate and the mark; the better the golfer, the wider)
     fan: [clamp(L.exit * (K?.gate ?? 1) * (zone ? 1.2 : 1), 7, 26), 46],
     gate: clamp(L.gate * (K?.gate ?? 1) * (zone ? 1.25 : 1), 0.13, 0.52),
+    tight: (K?.tight ?? BASE.tight) * (zone ? 0.9 : 1),
     ...(K && { warnAt: K.warnAt, redAt: K.redAt, strain: K.strain }),
   });
 }
@@ -127,9 +134,16 @@ export const mostPower = () => TUNING.redAt + 0.08;
 export const riskOf = (power, paceLn = 0) => TUNING.risk * (clamp((power - TUNING.warnAt) / 0.15, 0, 1) * 0.2 + clamp((power - TUNING.redAt) / 0.12, 0, 1) * 0.3 + clamp((paceLn - 0.08) / 0.5, 0, 1) * 0.2);
 
 /** How far below the ball the gate is: a good way back, but not past where a swing that only needs to go a little way starts from (want: how hard it's to be hit). */
-export const gateFor = (lmax, want = 1, br = 20) => Math.max(br * 2.4, lmax * Math.min(0.54, 0.64 * want));
+export const gateFor = (lmax, want = 1, br = 20) => Math.max(br * 2.6, lmax * Math.min(0.7, 0.77 * want));
+/** Half the width of the gate (px) and of the mark (degrees) for a shot called that big: a draw or a fade's are narrower, the more so the bigger it is. */
+export const gateHalf = (g, call) => {
+  if (!call) return g.half * TUNING.gate;
+  const room = Math.min(g.half, 0.5 * g.half + 37); // (a wide pad doesn't make it that much wider)
+  return Math.max(0.085 * room, room * TUNING.gate * TUNING.tight * (1 - 0.18 * Math.abs(call)));
+};
+export const markHalf = (call) => (call ? Math.max(4, TUNING.fan[0] * TUNING.tight * (1 - 0.12 * Math.abs(call))) : TUNING.fan?.[0] || 15);
 /** …and where a swing that went back L is judged by it: there, if it went back that far. */
-const gateAt = (g, L) => (L > (g.gate ?? 0.54 * g.lmax) * 1.08 ? g.gate ?? 0.54 * g.lmax : 0.68 * L);
+const gateAt = (g, L) => (L > (g.gate ?? 0.6 * g.lmax) * 1.08 ? g.gate ?? 0.6 * g.lmax : 0.72 * L);
 /** How far above the middle of the ball the way out's judged. */
 const outAt = (g) => Math.min(g.ballY - 14, g.br * 2.1);
 
@@ -205,7 +219,7 @@ export function analyzeSwing(samples, impact, geo, putter, out = null, call = 0)
   maxDev = Math.min(maxDev, maxHeld, maxArc);
   sumDev = Math.min(sumDev, sumHeld, sumArc);
   // How closely it kept to the dotted line, 0 … 1 (a draw or a fade leans steadily away from it: that's not held against it).
-  const lineScore = clamp(1 - (sumDev / spanY / T.ballR - 0.07) / 0.25, 0, 1);
+  const lineScore = clamp(1 - (sumDev / spanY / T.hitR - 0.07) / 0.25, 0, 1);
   const straightErr = maxDev / Math.max(L, 30);
   const straightScore = score(straightErr, T.straightTolerance, 0.22 * T.spanScale);
 
@@ -252,11 +266,11 @@ export function analyzeSwing(samples, impact, geo, putter, out = null, call = 0)
     const half = geo.half ?? ballX;
     const dG = gateAt(geo, L);
     const xG = at(ballY + dG);
-    gateOff = (xG - P.x(ballY + dG)) / (half * T.gate);
+    gateOff = (xG - P.x(ballY + dG)) / gateHalf({ half }, call);
     const inLean = leanOf(geo, arcX(ballY + dG) - xG, dG);
     const u = outAt(geo);
     out2 = leanOf(geo, Math.tan((clamp(out.a, -80, 80) * Math.PI) / 180) * u, -u);
-    exitOff = (out2 - P.lean) / z0;
+    exitOff = (out2 - P.lean) / markHalf(call);
     came = Math.abs(inLean) > z0 * 0.7 ? Math.sign(inLean) : 0;
     went = Math.abs(out2) > z0 ? Math.sign(out2) : 0;
     const past = Math.max(0, Math.abs(out2) - z1);
@@ -311,7 +325,9 @@ export function analyzeSwing(samples, impact, geo, putter, out = null, call = 0)
 
   // swung too hard, it's dragged across to his own side
   const pull = putter ? 0 : -(Math.max(0, paceLn - T.bendFrom) * 5 + overswing * 22 * T.overswingPenalty) * T.aim;
-  let startDeg = 0.8 * face + 0.2 * path + twist + pull;
+  // called a draw or a fade and came down wide of its gate: it sets off to that side
+  const off = call ? Math.sign(gateOff) * clamp(0.5 + (Math.abs(gateOff) - 1) * 1.2, 0, 2.5) * (Math.abs(gateOff) > 1) * 1.6 * T.missPenalty : 0;
+  let startDeg = 0.8 * face + 0.2 * path + twist + pull + off;
   let curveDeg = putter ? 0 : face - path + gear;
   if (shank) {
     const k = clamp((strikeOff - shankAt) / Math.max(0.05, 1 - shankAt), 0, 1);
@@ -333,8 +349,10 @@ export function analyzeSwing(samples, impact, geo, putter, out = null, call = 0)
   // (it's all in how you go through the ball: in one straight line, and at the right speed)
   const W = putter ? [0.38, 0.32, 0.3, 0] : [0.24, 0.16, 0.3, 0.3];
   // (wide of the gate or the mark it's not caught quite as cleanly)
-  const wide = (v) => clamp((Math.abs(v) - 1) / 0.8, 0, 1);
-  const gateCost = T.missPenalty * (0.16 * wide(gateOff) + 0.1 * wide(exitOff));
+  const wide = (v) => (Math.abs(v) <= 1 ? 0 : clamp((call ? 0.45 : 0) + (Math.abs(v) - 1) / (call ? 1.1 : 0.8), 0, 1));
+  // (a draw or a fade that misses them is a worse miss than a straight one that does)
+  const brave = call ? 2 : 1;
+  const gateCost = T.missPenalty * brave * (0.16 * wide(gateOff) + 0.1 * wide(exitOff));
   let contact = clamp(tempoScore * W[0] + straightScore * W[1] + paceScore * W[2] + commitScore * W[3] - overCost - gateCost - 0.3 * wild - (putter ? 0 : T.missPenalty * (0.3 * clamp((paceLn - 0.5 * T.spanScale ** 0.5) / 0.35, 0, 1) + 0.24 * clamp((-paceLn - 0.6 * T.spanScale ** 0.5) / 0.4, 0, 1))), 0, 1); // (snatched at, it's topped; given up on, it's fat)
   contact *= 1 - 0.38 * T.missPenalty * strikeOff * strikeOff;
   const slowed = !putter && out?.fade < 0.45; // (gave up on it at the ball)
@@ -485,6 +503,8 @@ export class SwingPad {
     this.phase = 'idle';
     this.samples = [];
     this.follow = [];
+    this.sway = [0, 0]; // (px: see tremble)
+    this.nerves = 0;
     this.lie = null; // { key, name, cost, bad, slope, land }: what it's lying on (see hud.setLie)
     this.club = null;
     this.spin = 0;
@@ -540,7 +560,42 @@ export class SwingPad {
   }
 
   local(e) {
-    return { x: HAND.left ? this.rect.right - e.clientX : e.clientX - this.rect.left, y: e.clientY - this.rect.top, t: e.timeStamp / 1000 };
+    return { x: (HAND.left ? this.rect.right - e.clientX : e.clientX - this.rect.left) - this.sway[0], y: e.clientY - this.rect.top - this.sway[1], t: e.timeStamp / 1000 };
+  }
+
+  /**
+   * Nerves (k: 0 none, 1 as bad as they get): what he's looking at won't keep still. The ball, the line and the club sway a few pixels, with a
+   * little thump to every heartbeat, and the marks for how far breathe on their own. It's not only for show: your finger's where it is, and
+   * it's the ball that's moved. beat(how hard) is called for each heartbeat.
+   */
+  tremble(k, now, beat) {
+    if (!this.enabled || this.spinOpen || this.phase === 'through' || this.phase === 'done') k = 0;
+    this.nerves += (k - this.nerves) * 0.06;
+    const n = this.nerves;
+    if (n < 0.02) {
+      if (!this.shaking) return;
+      this.shaking = false;
+      this.sway = [0, 0];
+      for (const c of this.el.querySelectorAll('canvas')) c.style.translate = '';
+      return;
+    }
+    this.shaking = true;
+    const t = now / 1000;
+    const s = n * clamp(this.w / 150, 0.8, 1.5);
+    const every = 0.95 - 0.3 * n;
+    this.pulse = (this.pulse || 0) + Math.min(0.1, t - (this.beatT || t)) / every;
+    this.beatT = t;
+    if (this.pulse >= 1) {
+      this.pulse %= 1;
+      beat?.(n);
+    }
+    const u = this.pulse * every;
+    const thump = Math.exp(-((u - 0.05) ** 2) / 0.0012) + 0.55 * Math.exp(-((u - 0.24) ** 2) / 0.0016); // (lub-dub)
+    const x = s * (2.1 * Math.sin(t * 1.9) + 1.3 * Math.sin(t * 4.7 + 1) + 0.5 * Math.sin(t * 12.3 + 2));
+    const y = s * (this.isPutter ? 1.8 : 1) * (1.5 * Math.sin(t * 1.4 + 0.6) + 0.7 * Math.sin(t * 5.3) + 1.5 * thump);
+    this.sway = [x, y];
+    const sx = (HAND.left ? -x : x).toFixed(2);
+    for (const c of this.el.querySelectorAll('canvas')) c.style.translate = `${sx}px ${(y + (c === this.under.ink.c ? s * 2.4 * Math.sin(t * 2.3) : 0)).toFixed(2)}px`;
   }
 
   setEnabled(on) {
@@ -620,7 +675,7 @@ export class SwingPad {
     if (TUNING.pull && !(fan && p.y < g.ballY)) {
       // in the zone: drawn in toward the line, the more so the nearer it is (out to one side for a draw or a fade, it's left alone)
       const d = p.x - (fan ? this.callPath(g).x(p.y) : g.arcX(p.y));
-      p.x -= d * TUNING.pull * Math.exp(-((d / (1.1 * g.br)) ** 2));
+      p.x -= d * TUNING.pull * (fan && this.shape ? 0.3 : 1) * Math.exp(-((d / (1.1 * TUNING.hitR)) ** 2));
     }
     if (this.phase === 'through') {
       this.follow.push(p);
@@ -681,6 +736,8 @@ export class SwingPad {
           navigator.vibrate?.(this.isPutter ? 8 : result.contactLabel === 'Pure' ? 16 : result.contact < 0.72 || result.shank ? [10, 40, 24] : 12);
           this.handlers.onSwing?.(result);
         };
+        // (the shakes: a putt sets off the way the ball was drifting as it was hit. Wait for it to come still)
+        if (this.isPutter && this.shaking) result.startDeg += (this.sway[0] / clamp(this.w / 150, 0.8, 1.5)) * 0.16;
         if (!TUNING.fan || this.isPutter) return hit();
         // which zone it goes out through: a couple of hundredths of a second more, or wherever it was headed if you let go first
         this.lastResult = result;
@@ -953,14 +1010,14 @@ export class SwingPad {
 
   /** The way to swing for the shot that's been called, or a straight one: where the line is at y, how far down the gate is and how wide, and the mark past the ball. */
   callPath(g) {
-    const key = [this.shape, g.ballX, g.ballY, g.br, g.lmax, g.gate, TUNING.gate, TUNING.fan?.join(), METER.straight].join();
+    const key = [this.shape, g.ballX, g.ballY, g.br, g.lmax, g.gate, TUNING.gate, TUNING.tight, TUNING.fan?.join(), METER.straight].join();
     if (this.path?.key === key) return this.path;
     const P = callLine(g, this.shape || 0);
     const r = Math.min(g.ballY - 12, g.br * 3.3);
     // (the line's gone round a little more by the time it's out at the mark)
     let out = P.lean;
     for (let i = 0; i < 4; i++) out = deg(Math.atan((Math.sign(P.lean) * (P.t * r * Math.cos((out * Math.PI) / 180) + (P.t * r * Math.cos((out * Math.PI) / 180)) ** 2 / (4 * P.W))) / (r * Math.cos((out * Math.PI) / 180))));
-    return (this.path = { key, ...P, out, gate: g.gate, room: g.half * TUNING.gate, turn: (TUNING.fan?.[0] || 15) * 0.9, r });
+    return (this.path = { key, ...P, out, gate: g.gate, room: gateHalf(g, this.shape), turn: markHalf(this.shape) * 0.9, r });
   }
   /** One side of the gate, or both (k), and the way out: as thin as can be. */
   drawGate(ctx, g, P) {
@@ -1521,7 +1578,7 @@ export class SwingPad {
     const fan = !!TUNING.fan && !this.isPutter;
     const ticks = this.ticks();
     const flag = this.flag();
-    this.layer('ink', JSON.stringify([ticks, flag, this.lie, this.isPutter, this.shape, active, g.br, g.ballY, g.gate, TUNING.gate, this.want, HAND.left, V.key, fan && TUNING.fan, popping]), (x) => {
+    this.layer('ink', JSON.stringify([ticks, flag, this.lie, this.isPutter, this.shape, active, g.br, g.ballY, g.gate, TUNING.gate, TUNING.tight, this.want, HAND.left, V.key, fan && TUNING.fan, popping]), (x) => {
       this.drawTicks(x, g, ticks, flag);
       if (!active && !popping) this.drawLieName(x);
       if (fan && !popping) this.drawCall(x, g);

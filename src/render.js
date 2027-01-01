@@ -758,7 +758,6 @@ export class Renderer {
     };
 
     this.drawTeeMarkers(ctx, px);
-    if (G.showSlope) this.drawSlope(ctx, now, px);
     this.drawCup(ctx, px);
     if (G.landMark) this.drawLandMark(ctx, G.landMark, now, px);
     if (G.state === 'aim') this.drawAim(ctx, G, now, px);
@@ -855,43 +854,6 @@ export class Renderer {
     }
     ctx.closePath();
     ctx.fill();
-  }
-
-  /** Chevrons drifting downhill across the green, following its local slope (steeper = brighter, longer). */
-  drawSlope(ctx, now, px) {
-    const h = this.hole;
-    const grad = h.terrain?.greenGrad;
-    if (!grad || !h.green) return;
-    const g = h.green;
-    const step = 2.6;
-    const phase = ((now / 1000) * 0.9) % 1;
-    ctx.save();
-    ctx.clip(h.greenPath);
-    ctx.lineWidth = 1.5 * px;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    const span = Math.max(g.rx, g.ry) + 3;
-    for (let v = -span; v <= span; v += step) {
-      for (let u = -span; u <= span; u += step) {
-        const x = g.cx + u;
-        const y = g.cy + v;
-        const gr = grad(x, y);
-        const m = Math.hypot(gr.x, gr.y);
-        if (m < 0.004) continue;
-        const a = Math.atan2(-gr.y, -gr.x); // downhill
-        const d = (phase - 0.5) * step * 0.7;
-        const cx = x + Math.cos(a) * d;
-        const cy = y + Math.sin(a) * d;
-        const l = 0.45 + Math.min(0.6, m * 14);
-        ctx.strokeStyle = `rgba(255,255,255,${(0.18 + Math.min(0.4, m * 9)) * Math.sin(Math.PI * phase)})`;
-        ctx.beginPath();
-        ctx.moveTo(cx - Math.cos(a - 0.6) * l, cy - Math.sin(a - 0.6) * l);
-        ctx.lineTo(cx, cy);
-        ctx.lineTo(cx - Math.cos(a + 0.6) * l, cy - Math.sin(a + 0.6) * l);
-        ctx.stroke();
-      }
-    }
-    ctx.restore();
   }
 
   drawAim(ctx, G, now, px) {

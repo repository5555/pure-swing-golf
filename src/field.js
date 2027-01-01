@@ -1,9 +1,15 @@
-// The tournament at Seastack Shores (nine holes or eighteen): who's in it, what they shoot and how it stands. Forty made-up players, none of them
+// The tournaments, one at each place (nine holes or eighteen): who's in it, what they shoot and how it stands. Forty made-up players, none of them
 // after anybody real. Their scores for the whole round are drawn when it begins (from the one seed, so it's the same round
 // when it's picked up again) and come out as you play; how good they are goes by the difficulty.
 import { mulberry32 } from './util.js';
 
-export const CUP = 'The Inlet Cup';
+/** What's played at each place (see PLACES in course.js), and how big a day it is there (see moment.js). None of them after a real one. */
+export const CUPS = {
+  coast: { name: 'The Inlet Cup', event: 'regular', note: 'A friendly week by the sea' },
+  desert: { name: 'The Ember Classic', event: 'big', note: 'A bigger crowd, and sand all round you' },
+  links: { name: 'The Gannet Shield', event: 'major', note: 'The big one: wind, pots and everybody watching' },
+};
+export const cupAt = (T) => CUPS[T?.place] || CUPS.coast;
 // name; how good he is (- better, about -1 to 1); then his looks: skin, hair, beard, hair colour, hat, hat colour, polo,
 // stripes, stripe colour, slacks, build
 export const PLAYERS = [
@@ -99,16 +105,22 @@ export function standings(T, holes, you = 'You') {
 }
 export const placeOf = (q) => (q.place == null ? '–' : (q.tied ? 'T' : '') + q.place);
 
-// kept in this browser: the one being played (or just finished), and how you've done in them
+// kept in this browser: the one being played (or just finished), the ones left part way at the other places (kept), and how
+// you've done: in all of them, and in each (by)
 const KEY = 'pureSwing.tourney';
 export function loadCup() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
-    if (d?.v === 1) return d;
+    if (d?.v === 1) {
+      // (from when there was only the one)
+      d.kept ||= {};
+      d.by ||= d.played ? { coast: { played: d.played, won: d.won, best: d.best } } : {};
+      return d;
+    }
   } catch {
     /* none yet, or storage blocked */
   }
-  return { v: 1, now: null, played: 0, won: 0, best: 0 };
+  return { v: 1, now: null, played: 0, won: 0, best: 0, kept: {}, by: {} };
 }
 export function saveCup(cup) {
   try {

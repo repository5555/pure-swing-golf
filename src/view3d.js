@@ -23,6 +23,7 @@ import { SKIES } from './skies.js';
 import { LANDS, boulders } from './lands.js';
 import { openGround, surfaceAt as courseAt } from './course.js';
 import { Gallery } from './crowd.js';
+import { Birds } from './birds.js';
 import { loadTreeKit, plantForest, mapTrees, setTreeSun } from './trees.js';
 import { GrassField } from './grass.js';
 import { LEVELS, ORDER, graphicsChip, guessLevel, slower } from './quality.js';
@@ -181,7 +182,7 @@ function cupSoilTexture() {
   return soilTex;
 }
 
-// Dots flowing downhill over the green, so you can read its slope in 3D. Each fades in, drifts
+// Dots flowing downhill over the green: what you make of it when you crouch down to read it (the better at it, the more of them). Each fades in, drifts
 // one grid step down the fall line (faster where it's steeper) and fades out; the colour says how steep.
 const slopeDotMat = new THREE.ShaderMaterial({
   transparent: true,
@@ -190,6 +191,7 @@ const slopeDotMat = new THREE.ShaderMaterial({
   vertexShader: `
     attribute vec3 color;
     attribute float fade;
+    attribute float big;
     uniform float uScale;
     uniform float uSize;
     varying vec3 vC;
@@ -198,7 +200,7 @@ const slopeDotMat = new THREE.ShaderMaterial({
       vC = color;
       vF = fade;
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
-      gl_PointSize = clamp(uSize * uScale / -mv.z, 2.0, 13.0);
+      gl_PointSize = big * clamp(uSize * uScale / -mv.z, 2.0, 13.0);
       gl_Position = projectionMatrix * mv;
     }`,
   fragmentShader: `
@@ -215,6 +217,9 @@ const fwd3 = (h) => new THREE.Vector3(Math.sin(h), 0, -Math.cos(h));
 const right3 = (h) => new THREE.Vector3(Math.cos(h), 0, Math.sin(h));
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+/** The most dots along a putt's way to the hole. */
+const LINE_DOTS = 90;
 
 /** The flag's cloth: yellow with a faint weave, a stitched hem and the hole number. */
 function flagTexture(num, cloth = '#f3c531', ink = '#1d2a4a') {
@@ -1207,7 +1212,8 @@ function oceanMaterial() {
           uDeep: { value: new THREE.Color('#0a2430') },
           uMid: { value: new THREE.Color('#123b46') },
           uShallow: { value: new THREE.Color('#3c7f76') },
-          uWind: { value: 8 }, // mph: whitecaps out at sea when it blows
+          uWind: { value: 8 },
+          uFarSea: { value: new THREE.Vector3(0.66, 0.735, 0.79) }, // mph: whitecaps out at sea when it blows
         },
       ]),
       uTop: { value: SKY_TOP },
@@ -1229,7 +1235,7 @@ function oceanMaterial() {
         #include <fog_vertex>
       }`,
     fragmentShader: `
-      uniform float uTime; uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uMid; uniform vec3 uShallow; uniform float uSkyReady; uniform float uWind;
+      uniform vec3 uFarSea; uniform float uTime; uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uMid; uniform vec3 uShallow; uniform float uSkyReady; uniform float uWind;
       varying vec3 vW;
       varying float vDepth;
       ${SKY_LOOKUP}
@@ -1264,7 +1270,8 @@ function oceanMaterial() {
         gl_FragColor = vec4(col, smoothstep(-0.02, 0.12, d) * max(mix(0.45, 0.97, smoothstep(0.15, 4.5, d)), foam * 0.9));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
-        #include <fog_fragment>
+        // (out at the edge the sea's a shade darker than the sky behind it, as it is: not a white band)
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor * uFarSea, smoothstep(fogNear, fogFar, vFogDepth) * 0.9);
       }
       #else
       void main() {
@@ -1329,7 +1336,8 @@ function oceanMaterial() {
         gl_FragColor = vec4(col, a * max(clear, foam * 0.9) * (1.0 - far * 0.0));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
-        #include <fog_fragment>
+        // (out at the edge the sea's a shade darker than the sky behind it, as it is: not a white band)
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor * uFarSea, smoothstep(fogNear, fogFar, vFogDepth) * 0.9);
       }
       #endif`,
   }));
@@ -1501,123 +1509,6 @@ function tiled(mesh, n) {
 }
 
 export const GROUND_TUNE = { PHOTO, SURF };
-
-/**
- * Seabirds, now and then, on the coast: a small flock (or a lone gull) gliding across, well away from you,
- * wings flapping a few beats then held in a glide. One small instanced mesh; nothing to do with play.
- */
-class Seabirds {
-  constructor(parent) {
-    const geo = new THREE.BufferGeometry();
-    // a gull from below: body, and two swept, bent wings (x: span, z: nose forward)
-    // each wing: root (front, back), elbow raised a little (front, back), a swept-back pointed tip
-    const v = [];
-    const ix = [];
-    for (const sx of [1, -1]) {
-      const o = v.length / 3;
-      v.push(0.07 * sx, 0, 0.13, 0.07 * sx, 0, -0.13, 0.58 * sx, 0.09, 0.05, 0.54 * sx, 0.08, -0.14, 1.12 * sx, -0.03, -0.3);
-      ix.push(o, o + 2, o + 3, o, o + 3, o + 1, o + 2, o + 4, o + 3);
-    }
-    // the body, nose to tail
-    const b = v.length / 3;
-    v.push(0, 0, 0.42, 0.07, 0, 0.13, -0.07, 0, 0.13, 0, 0, -0.42, 0.07, 0, -0.13, -0.07, 0, -0.13);
-    ix.push(b, b + 1, b + 2, b + 1, b + 4, b + 2, b + 2, b + 4, b + 5, b + 4, b + 3, b + 5);
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
-    geo.setIndex(ix);
-    this.n = 9;
-    const phase = new Float32Array(this.n);
-    for (let i = 0; i < this.n; i++) phase[i] = Math.random() * 6.28;
-    geo.setAttribute('phase', new THREE.InstancedBufferAttribute(phase, 1));
-    this.mat = new THREE.ShaderMaterial({
-      side: THREE.DoubleSide,
-      fog: true,
-      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 }, uCol: { value: new THREE.Color('#9a9ea3') } }]),
-      vertexShader: `
-        attribute float phase;
-        uniform float uTime;
-        varying float vShade;
-        #include <fog_pars_vertex>
-        void main() {
-          vec3 p = position;
-          // a few beats, then a glide
-          float beat = sin(uTime * 9.0 + phase) * smoothstep(0.2, 0.6, sin(uTime * 0.7 + phase * 3.0));
-          p.y += beat * abs(p.x) * 0.55;
-          // grey from below, the wing tips darker (a gull against the sky)
-          vShade = 1.0 - 0.45 * smoothstep(0.7, 1.1, abs(p.x));
-          vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
-          gl_Position = projectionMatrix * mvPosition;
-          #include <fog_vertex>
-        }`,
-      fragmentShader: `
-        uniform vec3 uCol;
-        varying float vShade;
-        #include <fog_pars_fragment>
-        void main() {
-          gl_FragColor = vec4(uCol * vShade, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-          #include <fog_fragment>
-        }`,
-    });
-    this.mesh = new THREE.InstancedMesh(geo, this.mat, this.n);
-    this.mesh.count = 0;
-    this.mesh.frustumCulled = false;
-    parent.add(this.mesh);
-    this.flock = null;
-    this.next = 8 + Math.random() * 20;
-    this.m = new THREE.Matrix4();
-    this.q = new THREE.Quaternion();
-    this.e = new THREE.Euler();
-    this.v = new THREE.Vector3();
-    this.sc = new THREE.Vector3();
-  }
-
-  /** cam: the camera's position, look: its direction, seaward: a direction out to sea (x, z) or null. */
-  update(dt, t, cam, look, seaward) {
-    this.mat.uniforms.uTime.value = t;
-    if (!this.flock) {
-      this.mesh.count = 0;
-      if (!seaward) return;
-      this.next -= dt;
-      if (this.next > 0) return;
-      this.next = 25 + Math.random() * 45;
-      // across the view, well off: along the shore, out over the sea or the cliffs
-      const lx = look.x;
-      const lz = look.z;
-      const l = Math.hypot(lx, lz) || 1;
-      const dist = 60 + Math.random() * 110;
-      const side = Math.random() < 0.5 ? -1 : 1;
-      const cx = cam.x + (lx / l) * dist + seaward[0] * 40;
-      const cz = cam.z + (lz / l) * dist + seaward[1] * 40;
-      const dx = (-lz / l) * side;
-      const dz = (lx / l) * side;
-      const count = Math.random() < 0.3 ? 1 : 3 + Math.floor(Math.random() * 6);
-      const birds = [];
-      for (let i = 0; i < count; i++) birds.push({ ox: (Math.random() - 0.5) * 14 - i * dx * 3, oz: (Math.random() - 0.5) * 14 - i * dz * 3, oy: (Math.random() - 0.5) * 5 });
-      this.flock = { x: cx - dx * 160, z: cz - dz * 160, y: cam.y + 12 + Math.random() * 20, dx, dz, speed: 9 + Math.random() * 4, life: 34, birds, wob: Math.random() * 6 };
-    }
-    const f = this.flock;
-    f.life -= dt;
-    f.x += f.dx * f.speed * dt;
-    f.z += f.dz * f.speed * dt;
-    if (f.life <= 0) {
-      this.flock = null;
-      this.mesh.count = 0;
-      return;
-    }
-    const yaw = Math.atan2(f.dx, f.dz);
-    f.birds.forEach((b, i) => {
-      const bank = Math.sin(t * 0.5 + i + f.wob) * 0.25;
-      this.v.set(f.x + b.ox, f.y + b.oy + Math.sin(t * 0.8 + i) * 1.2, f.z + b.oz);
-      this.e.set(0, yaw, bank);
-      this.q.setFromEuler(this.e);
-      this.sc.setScalar(1.1);
-      this.mesh.setMatrixAt(i, this.m.compose(this.v, this.q, this.sc));
-    });
-    this.mesh.count = f.birds.length;
-    this.mesh.instanceMatrix.needsUpdate = true;
-  }
-}
 
 /**
  * Times of day: each its own photo sky (and so the sun's height), the sun's bearing (az, degrees on the map: 180 is
@@ -2704,7 +2595,7 @@ export class ShotView {
     this.waterBodies.push({ mesh, mat, level, sphere: mesh.geometry.boundingSphere, seen: false });
   }
 
-  /** The green's slope as flowing dots (only shown when putting). */
+  /** The green's slope as flowing dots, every one of them: which you get to see is down to how well you read it (see setRead). */
   buildSlope(hole) {
     this.slope = null;
     const grad = this.terrain.greenGrad;
@@ -2726,32 +2617,93 @@ export class ShotView {
         const col = t < 0.5 ? [0.55 + t * 1.9, 0.85 + t * 0.2, 1 - t * 1.7] : [1, 0.95 - (t - 0.5) * 1.3, 0.15];
         const jx = (Math.random() - 0.5) * STEP * 0.6;
         const jy = (Math.random() - 0.5) * STEP * 0.6;
-        cells.push({ x: x + jx, y: y + jy, dx: -gr.x / m, dy: -gr.y / m, rate: Math.min(1.1, 0.12 + m * 22), ph: Math.random(), col });
+        cells.push({ pct, rank: Math.random(), x: x + jx, y: y + jy, dx: -gr.x / m, dy: -gr.y / m, rate: Math.min(1.1, 0.12 + m * 22), ph: Math.random(), col });
       }
     }
-    const n = cells.length;
+    const n = cells.length + LINE_DOTS + 1; // (…then the ones along its way to the hole, and the spot to aim at)
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(n * 3);
     const fade = new Float32Array(n);
     const col = new Float32Array(n * 3);
-    cells.forEach((c, i) => col.set(c.col, i * 3));
+    const big = new Float32Array(n).fill(1);
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('fade', new THREE.BufferAttribute(fade, 1));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('big', new THREE.BufferAttribute(big, 1));
+    geo.setDrawRange(0, 0);
     const mat = slopeDotMat.clone();
+    mat.uniforms.uAlpha.value = 1;
     const pts = new THREE.Points(geo, mat);
     pts.frustumCulled = false;
     pts.renderOrder = 5;
     this.holeGroup.add(pts);
-    this.slope = { mesh: pts, mat, cells, pos, fade, alpha: 0 };
+    this.slope = { mesh: pts, mat, cells, pos, fade, alpha: 0, mark: 0, seen: [], line: [], read: null };
+  }
+
+  /**
+   * What he makes of the green. read: { ball, skill (0–100), best (how to hole it: see bestPutt), aim (the heading he'd send it on) } or
+   * null. The worse at it, the fewer dots, and only where it's steep; the better, the more of the line it'll roll along.
+   */
+  setRead(read) {
+    const sl = this.slope;
+    if (!sl) return;
+    sl.read = read;
+    sl.seen = [];
+    sl.line = [];
+    if (!read) return void (sl.alpha = sl.mark = 0);
+    const { ball, skill: s, best } = read;
+    const { pin } = this.hole;
+    const D = Math.hypot(pin.x - ball.x, pin.y - ball.y) || 1;
+    const ux = (pin.x - ball.x) / D;
+    const uy = (pin.y - ball.y) / D;
+    const many = s < 50 ? 0.1 + 0.3 * (s / 50) : 0.4 + 0.6 * ((s - 50) / 50);
+    const least = Math.max(0, 2.3 - s * 0.028); // (% slope: gentler than that and he doesn't notice)
+    const wide = 1.3 + 0.24 * D;
+    for (const c of sl.cells) {
+      const t = (c.x - ball.x) * ux + (c.y - ball.y) * uy;
+      const o = Math.abs((c.x - ball.x) * -uy + (c.y - ball.y) * ux);
+      // (only the ground it might cross, thinning out to either side)
+      const near = (1 - Math.max(0, o / wide - 0.5) * 2) * (t < 0 ? 1 + t : t > D + 1 ? 1 - (t - D - 1) / 1.5 : 1);
+      if (near > 0 && c.pct > least && c.rank < many * Math.min(1, near * 1.6)) sl.seen.push(c);
+    }
+    if (best) {
+      const share = clamp01((s - 42) / 48);
+      const gap = Math.max(0.32, D / 40);
+      let run = 0;
+      let next = 0.3;
+      let all = 0;
+      const P = best.pts;
+      for (let i = 1; i < P.length; i++) all += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+      for (let i = 1; i < P.length && sl.line.length < LINE_DOTS; i++) {
+        const l = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+        while (l > 0 && next <= run + l && next < all * share - 0.1 && sl.line.length < LINE_DOTS) {
+          const k = (next - run) / l;
+          sl.line.push({ x: P[i - 1][0] + (P[i][0] - P[i - 1][0]) * k, y: P[i - 1][1] + (P[i][1] - P[i - 1][1]) * k, s: next, end: share >= 1 ? 1 : clamp01((all * share - next) / (all * share * 0.35)) });
+          next += gap;
+        }
+        run += l;
+      }
+    }
+    sl.spot = read.aim == null ? null : { x: ball.x + Math.sin(read.aim) * D, y: ball.y - Math.cos(read.aim) * D };
+    const at = sl.mesh.geometry.attributes;
+    sl.seen.forEach((c, i) => {
+      at.color.array.set(c.col, i * 3);
+      at.big.array[i] = 1;
+    });
+    for (let i = sl.seen.length; i < sl.seen.length + sl.line.length + 1; i++) {
+      at.color.array.set([1, 1, 1], i * 3);
+      at.big.array[i] = i === sl.seen.length + sl.line.length ? 1.7 : 1.1;
+    }
+    at.color.needsUpdate = at.big.needsUpdate = true;
+    sl.mesh.geometry.setDrawRange(0, sl.seen.length + sl.line.length + (sl.spot ? 1 : 0));
   }
 
   /** Move the slope dots along (dt in seconds). */
   flowSlope(dt, lift) {
     const sl = this.slope;
-    const { cells, pos, fade } = sl;
-    for (let i = 0; i < cells.length; i++) {
-      const c = cells[i];
+    const { seen, line, spot, pos, fade } = sl;
+    for (let i = 0; i < seen.length; i++) {
+      const c = seen[i];
       c.ph = (c.ph + dt * c.rate) % 1;
       const d = c.ph * 0.7;
       const x = c.x + c.dx * d;
@@ -2759,8 +2711,18 @@ export class ShotView {
       pos[i * 3] = x;
       pos[i * 3 + 1] = this.hAt(x, y) + lift; // about a dot's radius up, so the turf doesn't cut it in half
       pos[i * 3 + 2] = y;
-      fade[i] = Math.hypot(x - this.hole.pin.x, y - this.hole.pin.y) < 0.2 ? 0 : Math.sin(Math.PI * c.ph);
+      fade[i] = Math.hypot(x - this.hole.pin.x, y - this.hole.pin.y) < 0.2 ? 0 : Math.sin(Math.PI * c.ph) * sl.alpha * 0.85;
     }
+    // its way to the hole, a ripple running along it at about the pace of the ball
+    sl.t = (sl.t || 0) + dt;
+    const put = (i, x, y, a) => {
+      pos[i * 3] = x;
+      pos[i * 3 + 1] = this.hAt(x, y) + lift;
+      pos[i * 3 + 2] = y;
+      fade[i] = a;
+    };
+    line.forEach((q, k) => put(seen.length + k, q.x, q.y, sl.alpha * q.end * (0.5 + 0.5 * Math.max(0, Math.cos(q.s * 1.5 - sl.t * 4.5)) ** 2)));
+    if (spot) put(seen.length + line.length, spot.x, spot.y, sl.mark);
     sl.mesh.geometry.attributes.position.needsUpdate = true;
     sl.mesh.geometry.attributes.fade.needsUpdate = true;
   }
@@ -3240,12 +3202,12 @@ export class ShotView {
     const rnd = mulberry32(hole.seed * 41 + 5);
     const layers = LANDS[hole.land]?.ridges || [
       { r: 720, lo: 45, hi: 120, haze: 0.3, col: 0x2a5236 },
-      { r: 1050, lo: 95, hi: 230, haze: 0.5, col: 0x3a5a58 },
+      { r: 1050, lo: 95, hi: 230, haze: 0.3, col: 0x1d5560 },
     ];
     for (const L of layers) {
       const onLand = hole.world && !hole.land;
       if (onLand && L.r < 900) continue; // (the property's own hills stand in for the nearer ridge)
-      const seg = 220;
+      const seg = L.mesa ? 220 : 420;
       const ph = [rnd() * 9, rnd() * 9, rnd() * 9];
       const v = [];
       const col = [];
@@ -3284,11 +3246,20 @@ export class ShotView {
           }
           continue;
         }
-        v.push(x, -30, z, x, y, z);
-        col.push(base.r, base.g, base.b, top.r, top.g, top.b);
-        if (i < seg) {
-          const k = i * 2;
-          idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+        // (wooded hills, one shoulder behind another: spurs running down them, the near side of each a little darker, and thicker air low down)
+        const rough = (q) => 0.5 * Math.sin(a * 11 + ph[0] + q) + 0.3 * Math.sin(a * 29 + ph[1] - q * 2) + 0.2 * Math.sin(a * 61 + ph[2] + q * 3);
+        if (y > -20) y += (y + 30) * 0.07 * rough(0) + (rnd() - 0.5) * 2.2;
+        const rows = 7;
+        for (let q = 0; q <= rows; q++) {
+          const up = q / rows;
+          v.push(x, -30 + (y + 30) * up, z);
+          const spur = 1 + 0.13 * rough((1 - up) * 2.6) * (0.35 + up * 0.65) + (rnd() - 0.5) * 0.05;
+          const hz = 0.34 * (1 - up) ** 1.4;
+          for (const c of ['r', 'g', 'b']) col.push((base[c] + (top[c] - base[c]) * up) * spur * (1 - hz) + SKY_HORIZON[c] * hz * 0.9);
+          if (i < seg && q < rows) {
+            const k = i * (rows + 1) + q;
+            idx.push(k, k + 1, k + rows + 1, k + 1, k + rows + 2, k + rows + 1);
+          }
         }
       }
       const g = new THREE.BufferGeometry();
@@ -4021,7 +3992,7 @@ export class ShotView {
   startRead() {
     this.mode = 'read';
     this.readYaw = 0;
-    this.readUp = 0.5; // crouched behind the ball; drag down to get right onto the turf
+    this.readUp = 0.85; // crouched behind the ball; drag down to get right onto the turf
   }
   endRead() {
     if (this.mode === 'read') this.mode = 'address';
@@ -4589,9 +4560,13 @@ export class ShotView {
       this.ocean.material.uniforms.uWind.value = G.wind?.mph ?? 8;
     }
     if (this.hole?.world) { // (by the sea)
-      this.birds ??= new Seabirds(this.scene);
-      this.birds.update(Math.min(0.1, dt || 0.016), now / 1000, this.camPos, this.camera.getWorldDirection(this.lookDir ??= new THREE.Vector3()), this.seaward);
-    } else if (this.birds) this.birds.mesh.count = 0;
+      this.birds ??= new Birds(this.scene);
+      if (this.birds.hole !== this.hole) {
+        this.birds.hole = this.hole;
+        this.birds.reset();
+      }
+      this.birds.update(Math.min(0.1, dt || 0.016), now / 1000, this.camPos, this.camera.getWorldDirection(this.lookDir ??= new THREE.Vector3()), this.plan ? null : this.seaward, this.ocean?.position.y ?? 0);
+    } else if (this.birds) this.birds.mesh.visible = false;
     this.grass?.update(now / 1000, G.wind?.vx || 0, G.wind?.vy || 0);
     this.forest?.update(this.camPos, this.camera.getWorldDirection(this.lookDir ??= new THREE.Vector3()), airT, G.wind?.vx || 0, G.wind?.vy || 0, SUN_DIR);
     // Zoom in a little as the ball flies away.
@@ -4641,19 +4616,17 @@ export class ShotView {
     this.ball.scale.setScalar(Math.max(1, minPx / (2 * BALL_R * pxPerUnit)));
 
 
-    // Slope dots: shown while lining up and rolling a putt (brighter and bigger when reading the green).
+    // Reading the green: the dots, while you're down there looking; and the spot he'd aim at, which stays till you've hit it.
     if (this.slope) {
       // (only while you're lining one up yourself: never when it's your partner's putt, in a cutscene, a replay, a tap-in or behind the menu)
       const film = this._title || this.guest || this.onGolfer || !!fb || !!G.tap || !!G.replay;
-      // (for a chip or a pitch as well, as far as 60 yards out, unless they're switched off)
-      const away = Math.hypot(b.x - this.hole.pin.x, b.y - this.hole.pin.y);
-      const want = G.slopes !== false && (G.club.putter || away < 60) && G.state === 'aim' && !film ? (this.mode === 'read' ? 1 : 0.85) : 0;
       const sl = this.slope;
-      if (film) sl.alpha = 0;
-      sl.alpha += (want - sl.alpha) * Math.min(1, dt * 4);
-      sl.mesh.visible = sl.alpha > 0.01;
-      sl.mat.uniforms.uAlpha.value = sl.alpha;
-      const size = this.mode === 'read' ? 0.065 : 0.08 * (G.club.putter ? 1 : Math.min(2.2, Math.max(1, away / 14)));
+      const on = !!sl.read && G.club.putter && G.state === 'aim' && !film;
+      if (film) sl.alpha = sl.mark = 0;
+      sl.alpha += ((on && this.mode === 'read' ? 1 : 0) - sl.alpha) * Math.min(1, dt * (this.mode === 'read' ? 3 : 1.6));
+      sl.mark += ((on ? 0.95 : 0) - sl.mark) * Math.min(1, dt * 5);
+      sl.mesh.visible = sl.alpha > 0.01 || sl.mark > 0.01;
+      const size = this.mode === 'read' ? 0.065 : 0.08;
       sl.mat.uniforms.uSize.value = size;
       sl.mat.uniforms.uScale.value = (this.stage.h || this.renderer.domElement.height) / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
       if (sl.mesh.visible) this.flowSlope(dt, size * 0.5);
@@ -4799,7 +4772,7 @@ export class ShotView {
     S.draw({
       movers: this.movers(),
       around: this.around(),
-      loose: [this.slope?.mesh],
+      loose: [this.birds?.mesh, this.slope?.mesh],
       brisk: this.onGolfer && this.trail.visible,
       keepable: this.keepable && (!this.trail.visible || this.onGolfer) && !this.ghosts?.length && !this.fx.moving.some((o) => o.visible && o.count !== 0),
       freshen: this.freshen,

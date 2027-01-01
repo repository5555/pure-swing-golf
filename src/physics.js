@@ -33,7 +33,7 @@ export const PHYS = {
   sampleDt: 1 / 60,
   cupR: 0.05398, // m — a regulation 4¼ in cup (as drawn)
   cupCaptureSpeed: 1.55, // m/s through the middle of the cup
-  slopeScale: 0.22, // hole data slope (yd/s²) → real accel scale (keeps the old break-to-pace ratio)
+  slopeScale: 0.28, // hole data slope (yd/s²) → real accel scale: how much putts break
   // A fast ball along the ground skips and hops through the grass and sheds speed far quicker than a
   // gentle roll: above skidSpeed the rolling resistance climbs with the square of the excess speed.
   skidSpeed: 8, // m/s
