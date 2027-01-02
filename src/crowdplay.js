@@ -46,6 +46,7 @@ export class CrowdPlay {
   /** Quiet as he swings; talking again once it's away. A putt that matters: not a word from the moment he's over it. */
   hush(on, watching = on, putt = false) {
     this.g.watching = watching;
+    this.g.hushed = on; // (and the marshal's paddle goes up)
     // (and the phones come out: the bigger the moment, the more of them)
     this.g.film = 0.05 + 0.5 * this.heat;
     // (and with a putt that matters, hands are clasped: nobody can stand it)

@@ -19,6 +19,7 @@ function setup() {
   if (R) return R;
   const canvas = document.createElement('canvas');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+  renderer.debug.checkShaderErrors = false; // (asking after each one holds everything up)
   renderer.setClearColor(0x000000, 0);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.1;
@@ -206,6 +207,48 @@ function stamp([back, ink, mark, word], wide = 2.6) {
 export const STYLE = { putter: 'blade', driver: null, wood: null, iron: null, putt: null };
 /** Which of all that a club's drawn from, as a few letters. */
 export const styleOf = (club) => (club?.putter ? (STYLE.putt ? STYLE.putt.id : '') : club?.wood || club?.id === 'DR' ? (club.id === 'DR' ? STYLE.driver : STYLE.wood)?.id || '' : STYLE.iron?.id || '');
+/**
+ * What the dearest of them are made from. folded: steel folded over and over, its layers showing as lines on water; star: iron that fell out of the
+ * sky, all crossing splinters; burl: the knotted foot of a walnut. Each gives 0 (dark) to 1 at a spot (both about 0 to 1 across the club).
+ */
+const wob = (x, y) => Math.sin(x * 9.1 + 2.3 * Math.sin(y * 7.3 + 1.1)) + Math.sin(y * 11.7 + 2.1 * Math.sin(x * 5.9 + 4.2)) + 0.5 * Math.sin((x + y) * 17.3 + 1.7 * Math.sin((x - y) * 13.1));
+const GRAIN = {
+  folded: (x, y) => 0.5 + 0.5 * Math.sin((y * 2.2 + 0.32 * wob(x * 0.9, y * 0.9)) * 34),
+  star: (x, y) => {
+    let v = 0.5;
+    for (const [a, k] of [[0.35, 31], [1.4, 27], [2.44, 35]]) {
+      const u = x * Math.cos(a) + y * Math.sin(a);
+      const w = y * Math.cos(a) - x * Math.sin(a);
+      const n = Math.floor(u * k);
+      const r = Math.abs(Math.sin(n * 91.7 + a * 50) * 437.5) % 1;
+      const along = Math.abs(Math.sin(Math.floor(w * 5 + r * 9) * 37.1 + n * 7.7 + a) * 91.3) % 1;
+      if (along > 0.42) v = 0.15 + 0.85 * r;
+    }
+    return v;
+  },
+  burl: (x, y) => {
+    const q = wob(x * 0.62 + 0.4, y * 0.62);
+    return Math.max(0, Math.min(1, 0.5 + 0.34 * Math.sin(q * 7.5) + 0.2 * Math.sin(q * 23 + x * 9) + 0.12 * Math.sin(x * 190 + 6 * q)));
+  },
+};
+const grainMaps = {};
+/** …as a picture to go over a metal part. */
+function grainMap(kind) {
+  if (!GRAIN[kind]) return null;
+  return (grainMaps[kind] ??= (() => {
+    const t = canvasTex((ctx, w, h) => {
+      const img = ctx.createImageData(w, h);
+      for (let i = 0; i < w * h; i++) {
+        const v = (kind === 'folded' ? 0.36 + 0.64 * GRAIN[kind]((i % w) / w, Math.floor(i / w) / h) ** 0.8 : 0.5 + 0.5 * GRAIN[kind]((i % w) / w, Math.floor(i / w) / h)) * 255;
+        img.data.set([v, v, v, 255], i * 4);
+      }
+      ctx.putImageData(img, 0, 0);
+    }, 512, 512);
+    t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping;
+    t.anisotropy = 8;
+    return t;
+  })());
+}
 const painted = (mat, c, more) => {
   if (c) mat.color.set(c);
   return Object.assign(mat, more);
@@ -368,7 +411,10 @@ function woodHead(p) {
         const at = paint(x, z);
         const k = W.design === 'fade' ? Math.max(0, Math.min(1, z * 1.25 - 0.1)) ** 1.4 : Math.max(0, Math.min(1, at * 130 + 0.5));
         const j = W.line && W.design !== 'fade' ? Math.max(0, Math.min(1, (0.02 - Math.abs(at + 0.052)) * 130 + 0.5)) : 0;
-        put(i, mix.copy(c0).lerp(c1, k).lerp(c2, j));
+        mix.copy(c0);
+        // (wood with its figure in it, or splinters of sky iron)
+        if (W.grain) mix.multiplyScalar(0.3 + 1.1 * GRAIN[W.grain](x * 0.5 + 0.5, z));
+        put(i, mix.lerp(c1, k).lerp(c2, j));
       }
       cx.putImageData(img, 0, 0);
       crownArt = new THREE.CanvasTexture(cv);
@@ -469,7 +515,7 @@ function ironHead(wedge, fine) {
   const F = STYLE.iron;
   const B = (!wedge && BACKS[F?.back]) || null;
   if (B?.big) out.forEach((q) => ((q[0] = 4 + (q[0] - 4) * B.big), (q[1] *= B.big)));
-  const steel = painted(wedge ? MAT.raw() : MAT.forged(), F?.finish, F?.gloss ? { roughness: 0.16 } : {});
+  const steel = painted(wedge ? MAT.raw() : MAT.forged(), F?.finish, { ...(F?.gloss ? { roughness: 0.16 } : {}), ...(F?.grain ? { map: grainMap(F.grain), roughness: 0.27 } : {}) });
   steel.side = THREE.DoubleSide;
   const up = (a, b, v) => {
     const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
@@ -587,7 +633,8 @@ const slab = (x0, x1, z0, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
 const PUTTERS = {
   // a blade: a thin front, a scooped flange with two lines in it, and weight out at both ends
   blade(g, P) {
-    const m = painted(MAT.steel(), P?.main);
+    const m = painted(MAT.steel(), P?.main, P?.grain ? { map: grainMap(P.grain).clone() } : {});
+    if (m.map) m.map.repeat.set(1 / 60, 1 / 60); // (its corners are numbered in millimetres)
     g.add(cut(slab(-46, 56, -30, 0), 0, 7, m));
     g.add(cut(slab(-46, 56, -8.5, 0), 0, 24, m, { ease: 1.2 }));
     for (const s of [-1, 1]) {
@@ -1033,4 +1080,10 @@ function makeHead3D(club, kind) {
     hosel: shaft.userData.base.clone().applyMatrix4(S),
     sweet: new THREE.Vector3(fc.x, BALL_R, 0).applyMatrix4(S),
   };
+}
+
+/** For the film of the strike (see strike.js): the studio, out in the sun, with this club's head (its own shaft on it), a ball and how to lean it back. */
+export function strikeSet(club) {
+  const r = setup();
+  return { renderer: r.renderer, out: outdoors(r), head: headFor(club), ball: ballMesh(), pose };
 }

@@ -117,7 +117,7 @@ const STOPS = [
     ['Phone, Tablet or Computer', 'optFeel', 'Say what you’re playing on. If the swing feels slow or jumpy, slide <b>Responsiveness</b> till it feels right.'],
     ['Swing View', 'optTilt', 'Look <b>straight down</b> on the ball, or tip the view back to see it from <b>behind</b>. 45 is a good place to start.'],
     ['The Picture', 'optRich', 'Make it darker, softer or richer, and the grass and sky more or less green and blue. There’s a button to put it all back.'],
-    ['The Gallery', 'optReal', 'How many people come to watch, how real the nearest ones are, and how <b>wild</b> they go. Turn it down if the game runs slowly.'],
+    ['The Gallery', 'optGallery', 'How many people come to watch, how real the nearest ones are, and how <b>wild</b> they go. Turn it down if the game runs slowly.'],
     ['Nerves', 'optNerves', 'Turn the shakes <b>off</b>, or slide this to feel how bad they can get.'],
     ['Cameras and Tracer', 'optCam', 'Watch your shots from behind, from the side, even from <b>inside the ball</b>. And pick the color of the line it leaves.'],
   ].map(([title, id, say]) => ({ title, at: 'stay', say, menu: true, run: (K) => K.option(id) })),
@@ -125,7 +125,7 @@ const STOPS = [
     title: 'That’s the Tour',
     at: 'tee',
     club: 'DR',
-    say: 'There are <b>22 courses</b>, a tournament on each, and a whole <b>career</b> to play, from unknown kid to number one. The range is a good place to warm up.',
+    say: 'There are <b>40 courses</b>, a tournament on each, and a whole <b>career</b> to play, from unknown kid to number one. The range is a good place to warm up.',
     end: true,
   },
 ];

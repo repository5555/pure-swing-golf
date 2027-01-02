@@ -2,40 +2,8 @@
 // kept as a picture. Every one's our own design, after the tournament it's for.
 import * as THREE from 'three';
 import { clubStudio } from '../clubart.js';
-
-const V2 = (x, y) => new THREE.Vector2(x, y);
-/** A turned piece: [radius, height] points joined up smoothly (a third number keeps that corner sharp). */
-const turned = (pts, seg = 64) => {
-  const out = [];
-  let run = [];
-  const end = () => {
-    if (run.length > 2) out.push(...new THREE.SplineCurve(run).getPoints(run.length * 7));
-    else out.push(...run);
-    run = [];
-  };
-  for (const [x, y, sharp] of pts) {
-    run.push(V2(Math.max(0.0001, x), y));
-    if (sharp) {
-      end();
-      run.push(V2(Math.max(0.0001, x), y));
-    }
-  }
-  end();
-  return new THREE.LatheGeometry(out.filter((p, i) => !i || p.distanceTo(out[i - 1]) > 1e-5), seg);
-};
-const cut = (draw, depth, bevel = 0.012) => {
-  const s = new THREE.Shape();
-  draw(s);
-  const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 4, curveSegments: 24 });
-  g.translate(0, 0, -depth / 2);
-  return g;
-};
-const tube = (pts, r, seg = 40) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), seg, r, 12);
-const at = (g, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
-  const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz)).setPosition(x, y, z);
-  return g.applyMatrix4(m);
-};
-const STEM = [[0.2, 0], [0.2, 0.02, 1], [0.17, 0.05], [0.07, 0.1], [0.04, 0.17]];
+import { turned, cut, tube, at, STEM } from './cupbits.js';
+import { GRAND, MORE_KINDS } from './cups2.js';
 
 /** Each kind: a list of [what it's made of (m the metal, a the other metal, g glass, s stone, w wood), shape]. It stands on y = 0, about 1 tall. */
 const KINDS = {
@@ -154,18 +122,27 @@ const KINDS = {
   ],
 };
 
+Object.assign(KINDS, MORE_KINDS);
+const grand = (e) => (e.big === 'major' || e.big === 'final') && GRAND[e.cup];
+
 const METALS = { gold: '#e9bd5c', silver: '#cfd4d8', bronze: '#b27a48', steel: '#8f979d' };
 // what each tour gives: the metal, the other one it's trimmed with, and how much of the tournament's own colour is in it
-const TIERS = { major: ['gold', 'silver', 0.16], tour: ['silver', 'gold', 0.42], minor: ['bronze', 'steel', 0.34], am: ['steel', 'bronze', 0.42] };
+const TIERS = { grand: ['gold', 'silver', 0.05], year: ['gold', 'silver', 0.1], major: ['gold', 'silver', 0.16], tour: ['silver', 'gold', 0.42], minor: ['bronze', 'steel', 0.34], am: ['steel', 'bronze', 0.42] };
+// (what glows, and how: [glass, light, how bright])
+const LIT = { lamp: [0xffe3a0, 0xffb63a, 0.9], lantern: [0xffe3a0, 0xff9f3a, 1], sun: [0xffd27a, 0xff8a1e, 0.8], crown: [0xaef5dc, 0x2fd6a0, 0.6], midnight: [0xffd89a, 0xff8a2a, 0.9], palm: [0x6fd6dc, 0x1f9fb0, 0.3], swan: [0x9cc4d8, 0x2f6f90, 0.2], crystal: [0xe4f4fa, 0x5a9ab8, 0.18], moon: [0xfff0c0, 0xffd060, 0.8], block: [0x7fdcf0, 0x1f9fc0, 0.4], tower: [0xa8c8f4, 0x2f62b8, 0.3], compass: [0xffe6b0, 0xffb040, 0.6] };
 let M = null;
 const mats = (e, dim) => {
-  if (dim) return (M ||= Object.fromEntries(Object.entries({ m: [0x3c332b, 0.55, 0.42], a: [0x4b4034, 0.5, 0.4], g: [0x3c332b, 0.3, 0.3], s: [0x342d26, 0, 0.9], w: [0x261c14, 0, 0.7], p: [0x3a3028, 0.3, 0.6] }).map(([k, [color, metalness, roughness]]) => [k, new THREE.MeshStandardMaterial({ color, metalness, roughness, side: 2, envMapIntensity: 0.5 })])));
-  const [a, b, mix] = TIERS[e.big === 'major' ? 'major' : e.t];
+  if (dim) return (M ||= Object.fromEntries(Object.entries({ m: [0x3c332b, 0.55, 0.42], a: [0x4b4034, 0.5, 0.4], g: [0x3c332b, 0.3, 0.3], s: [0x342d26, 0, 0.9], w: [0x261c14, 0, 0.7], p: [0x3a3028, 0.3, 0.6], e: [0x3f352b, 0.3, 0.45], k: [0x241d18, 0.1, 0.4], i: [0x564a3c, 0.1, 0.5], c: [0x40352a, 0.5, 0.45], d: [0x2c2520, 0.4, 0.5], v: [0x2b221c, 0, 0.95], r: [0x3d3028, 0.2, 0.25], b: [0x3d3028, 0.2, 0.25], j: [0x29241d, 0.1, 0.4] }).map(([k, [color, metalness, roughness]]) => [k, new THREE.MeshStandardMaterial({ color, metalness, roughness, side: 2, envMapIntensity: 0.5 })])));
+  const [a, b, mix] = TIERS[grand(e) ? 'grand' : e.big === 'major' ? 'major' : e.t];
   const t = new THREE.Color(e.tint);
   const metal = (k, x, rough) => new THREE.MeshPhysicalMaterial({ color: new THREE.Color(METALS[k]).lerp(t, x), metalness: 1, roughness: rough, clearcoat: 0.4, clearcoatRoughness: 0.15, side: 2 });
+  const gloss = (color, more = {}) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.22, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.06, side: 2, ...more });
+  const stone = (color) => gloss(color, { metalness: 0.35, roughness: 0.04, emissive: color, emissiveIntensity: 0.22, flatShading: true });
   return {
+    e: gloss(t.clone().multiplyScalar(0.62), { metalness: 0.35 }), k: gloss(0x17181b), i: gloss(0xf3ece0, { sheen: 0.4, roughness: 0.3 }), c: metal('bronze', 0.25, 0.3), d: new THREE.MeshPhysicalMaterial({ color: 0x4a3626, metalness: 0.85, roughness: 0.4, clearcoat: 0.3, side: 2 }),
+    v: new THREE.MeshPhysicalMaterial({ color: 0x2b1550, roughness: 0.95, sheen: 1, sheenColor: new THREE.Color(0x7a55c8), sheenRoughness: 0.4, side: 2 }), r: stone(0xc01830), b: stone(0x1f4fd0), j: gloss(0x14483a),
     m: metal(a, mix, 0.2), a: metal(b, 0, 0.26),
-    g: new THREE.MeshPhysicalMaterial({ color: e.cup === 'lamp' ? 0xffe3a0 : t, emissive: e.cup === 'lamp' ? 0xffb63a : t, emissiveIntensity: e.cup === 'lamp' ? 0.9 : 0.25, roughness: 0.08, metalness: 0, clearcoat: 1 }),
+    g: new THREE.MeshPhysicalMaterial({ color: LIT[e.cup]?.[0] ?? t, emissive: LIT[e.cup]?.[1] ?? t, emissiveIntensity: LIT[e.cup]?.[2] ?? 0.25, roughness: 0.08, metalness: 0, clearcoat: 1 }),
     s: new THREE.MeshStandardMaterial({ color: t.clone().multiplyScalar(0.3), roughness: 0.9, metalness: 0.05, flatShading: true }),
     w: new THREE.MeshPhysicalMaterial({ color: 0x3a1f12, roughness: 0.38, clearcoat: 0.7, clearcoatRoughness: 0.2 }),
   };
@@ -195,11 +172,19 @@ function build(e, dim) {
   const g = new THREE.Group();
   const mt = mats(e, dim);
   const on = new THREE.Group();
-  for (const [k, geo] of (KINDS[e.cup] || KINDS.cup)(e.big)) on.add(new THREE.Mesh(geo, mt[k]));
+  const great = grand(e);
+  for (const [k, geo] of (great || KINDS[e.cup] || KINDS.cup)(e.big)) on.add(new THREE.Mesh(geo, mt[k] || mt.m));
+  {
+    // (its own middle over the middle of the plinth, however far it leans: then they all stand straight on a shelf, and turn true)
+    const b = new THREE.Box3().setFromObject(on);
+    const foot = on.children.reduce((lo, m) => (m.geometry.computeBoundingBox(), m.geometry.boundingBox.min.y < lo.boundingBox.min.y - 0.004 ? m.geometry : lo), on.children[0].geometry).boundingBox;
+    const w = (b.max.x - b.min.x) / 2;
+    on.position.x = -THREE.MathUtils.clamp((b.min.x + b.max.x) / 2, -w * 0.5, w * 0.5) * 0.75 - ((foot.min.x + foot.max.x) / 2) * 0.25;
+  }
   // the plinth: one step, and another for a major
-  const P = e.big === 'major' ? 0.2 : 0.15;
+  const P = great ? 0.24 : e.big === 'major' ? 0.2 : 0.15;
   const wide = new THREE.Box3().setFromObject(on).getSize(new THREE.Vector3());
-  const r = Math.min(0.42, Math.max(0.27, wide.x * 0.4));
+  const r = great ? 0.5 : Math.min(0.42, Math.max(0.27, wide.x * 0.4));
   const wood = mt.w;
   g.add(new THREE.Mesh(cut((s) => { s.moveTo(-r, 0); s.lineTo(r, 0); s.lineTo(r, P); s.lineTo(-r, P); }, r * 1.3, 0.014), wood));
   if (e.big === 'major') g.add(new THREE.Mesh(at(cut((s) => { s.moveTo(-r - 0.06, 0); s.lineTo(r + 0.06, 0); s.lineTo(r + 0.06, 0.05); s.lineTo(-r - 0.06, 0.05); }, r * 1.3 + 0.12, 0.014), 0, -0.07, 0), wood));
@@ -231,7 +216,7 @@ function lamps(renderer) {
     return m;
   };
   box(12, 8, 12, 0, 0, 0, '#57504a', 1);
-  box(7, 3.4, 0.1, 0.8, 0.9, 5.9, '#d8cbb8', 1.15); // (what the flat ones see, facing you)
+  box(11.6, 3.6, 0.1, 0, 0.9, 5.9, '#d8cbb8', 1.15); // (what the flat ones see, facing you)
   box(9, 1.6, 0.1, 0, -2.2, 5.9, '#8d6a48', 0.9);
   box(12, 0.1, 12, 0, -3.9, 0, '#4a3322', 0.9);
   box(0.1, 5, 1.6, -5.5, 0.8, 2, '#fff3e0', 11);

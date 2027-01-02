@@ -35,6 +35,8 @@ const SHAPES = {
   crown: (m, e, l) => `<path d="M20 74 14 30l18 15L50 16l18 29 18-15-6 44z" fill="${m}"/><path d="M20 74h60v9H20z" fill="${e}"/><circle cx="50" cy="14" r="5" fill="${l}"/><circle cx="13" cy="28" r="4" fill="${l}"/><circle cx="87" cy="28" r="4" fill="${l}"/><circle cx="50" cy="58" r="5" fill="#b3262b"/><circle cx="34" cy="62" r="3.500" fill="#2d6f8f"/><circle cx="66" cy="62" r="3.500" fill="#2d6f8f"/>`,
   globe: (m, e, l) => `<path d="M40 84c0-7 6-7 6-14h8c0 7 6 7 6 14z" fill="${e}"/><circle cx="50" cy="41" r="28" fill="#123a52"/><path d="M50 13v56M50 13c-12 8-17 17-17 28s5 20 17 28M50 13c12 8 17 17 17 28s-5 20-17 28M22 41h56M26 27c15 5 33 5 48 0M26 55c15-5 33-5 48 0" fill="none" stroke="${m}" stroke-width="2.400"/><path d="M17 52a34 34 0 0 0 66 0" fill="none" stroke="${m}" stroke-width="4.500"/><path d="M31 29c3-5 7-8 11-10" stroke="${l}" stroke-width="3" stroke-linecap="round" fill="none"/>`,
 };
+/** Is there a little drawing of this one? (the rest are photographed: see cups.js) */
+export const hasDrawing = (e) => !!SHAPES[e.cup];
 /** A tournament's trophy. dim: one you haven't won. */
 export function trophy(e, size = 90, dim = false) {
   const id = `tg${n++}`;

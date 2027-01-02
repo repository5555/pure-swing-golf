@@ -36,6 +36,14 @@ const real = (from) => [[0, from], [20, from + 20]];
 /** How a swing ends, for each size of it: from the moment it's struck (hit: when that is in the recording). */
 const finish = (rec, hit, ease = [0.12, 0.5]) => ({ rec, live: true, ease, time: real(hit), len: 99, finish: true });
 
+/** Standing about: to and fro through a quiet part of a recording, slowly, never stopping dead. */
+const linger = (rec, a, b, slow = 1.6) => {
+  const time = [];
+  const w = (2.6 / ((b - a) * slow)) * 0.72;
+  for (let t = 0; t <= 90; t += 0.2) time.push([t, (a + b) / 2 + ((b - a) / 2) * (0.82 * Math.sin(t * w) + 0.18 * Math.sin(t * w * 1.63 + 1))]);
+  return { pre: true, rec, time, len: 1e9 };
+};
+
 export const ACTS = {
   // ── before a shot ──
   // comes in, sets his ball up on its tee, and walks round behind it to look down the line
@@ -50,6 +58,11 @@ export const ACTS = {
   // walks in from behind the ball and takes his stance
   setup: { pre: true, rec: 'setup', time: real(1.2), settle: 6.4, len: 4, mid: 2.4 },
   setup2: { pre: true, rec: 'setup2', time: real(1.2), settle: 5.4, len: 3.4, mid: 2 },
+  // down on his haunches where his ball came down, working the turf back in with his repair tool, then up again
+  mend: {
+    pre: true, rec: 'teeup', yaw: -90, time: [[0, 1.1], [1.1, 2.3], [1.5, 2.6], [1.85, 2.5], [2.2, 2.62], [2.55, 2.52], [2.9, 2.62], [3.2, 2.6], [5.2, 4.6]], reach: 2.6, len: 4.5, mends: [1.6, 3.1], grab: 0.01, stow: 4.2,
+    tee: [[0, 0], [0.9, 0], [1.4, 1], [3.15, 1], [3.7, 0]], fist: [[0, 0.7], [4, 0.7]],
+  },
   // crouches behind his ball to read the putt
   read: { pre: true, rec: 'read', time: real(1.4), settle: 10.9, len: 4.4, mid: 2 },
   // …or holds the putter up in front of him and lines it up
@@ -108,4 +121,15 @@ export const ACTS = {
   miss: { rec: 'miss', time: real(1.5), len: 6 },
   // sinks right down
   crouch: { rec: 'crouch', time: real(1.1), len: 5.8 },
+
+  // ── a caddie, and you listening to him (see caddie.js and confab.js) ──
+  restHip: linger('post', 7.9, 9.3),
+  restEasy: linger('post2', 6.7, 8.3),
+  restQuiet: linger('bad', 7.7, 8.9),
+  listen: linger('post2', 6.8, 8.2, 1.3),
+  stroll: { pre: true, rec: 'walk', time: real(0), len: 5 },
+  // his hand going as he explains; an arm out down the line: there; both hands: what can you do?
+  tell: { pre: true, rec: 'bad', time: [[0, 5.35], [2.1, 7.35], [2.5, 7.55], [5, 5.6], [7.1, 7.4], [7.6, 7.6], [60, 7.8]], len: 7.6 },
+  point: { pre: true, rec: 'plumb', time: [[0, 0.5], [0.95, 1.45], [4.6, 3.2], [5.5, 4.9], [6.7, 6.2], [60, 6.4]], len: 6.7, finger: [[0, 0], [0.5, 0], [0.95, 1], [5.2, 1], [6.1, 0]] },
+  shrug: { pre: true, rec: 'bad1', time: [[0, 5.6], [2.1, 7.7], [60, 7.9]], len: 2.1 },
 };

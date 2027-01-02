@@ -3,6 +3,7 @@
 // Usage: node tools/stamp.mjs
 import fs from 'node:fs';
 import path from 'node:path';
+import { registerHooks } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -12,6 +13,8 @@ const speeds = path.join(root, 'src', 'speeds.js');
 if (!fs.existsSync(speeds)) fs.writeFileSync(speeds, 'export const SPEEDS = {};\n');
 // (the course's outlines are tried on a canvas in the page: not needed for this)
 globalThis.document ??= { createElement: () => ({ getContext: () => ({}) }) };
+// (nor is anything drawn: what asks for the 3D library is given an empty one)
+registerHooks({ resolve: (name, ctx, next) => (name === 'three' ? { url: 'data:text/javascript,export default null', shortCircuit: true } : next(name, ctx)) });
 const { CLUBS, makeTable } = await import('../src/shot.js');
 const rows = CLUBS.filter((c) => !c.putter).map((c) => `  '${c.id}': ${JSON.stringify(makeTable(c))},`);
 fs.writeFileSync(speeds, `// Made by tools/stamp.mjs from the clubs and the ball's physics: don't edit.\nexport const SPEEDS = {\n${rows.join('\n')}\n};\n`);

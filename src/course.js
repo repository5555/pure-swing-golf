@@ -9,6 +9,7 @@ import {
   fairwayPoints,
   bunkerPoints,
   distToPolyline,
+  distToSegment,
   polylineLength,
   dist,
   smoothLine,
@@ -16,6 +17,8 @@ import {
 import { LANDS, landHoles, linksWorld, plant, dress, undergrowth } from './lands.js';
 import { DESIGNS } from './courses.js';
 import { PINS } from './pins.js';
+import { landmarkOf, hides } from './places.js';
+import { kept, planting } from './grounds.js';
 import { draw } from './designs.js';
 import { makeFrame, oceanLocal, watersLocal, worldAt, coastDist, waterNear } from './world.js';
 
@@ -410,7 +413,7 @@ function localize(def) {
     shelf: def.shelf,
     bunkers: bunkers.map((b) => ({ ...b, cx: sh([b.cx, b.cy])[0], cy: sh([b.cx, b.cy])[1] })),
     // (a pond is given like a bunker: s, o, rx, ry, rot)
-    water: (def.ponds || []).map(([sv, o, rx, ry, rot, more], i) => ({ cx: sh(at(sv, o))[0], cy: sh(at(sv, o))[1], rx, ry, rot, seed: def.seed + 41 + i, ...more })),
+    water: (def.ponds || []).map(([sv, o, rx, ry, rot, more], i) => ({ cx: sh(at(sv, o))[0], cy: sh(at(sv, o))[1], rx, ry, rot, seed: def.seed + 41 + i, bays: more?.island ? 0 : 0.34, ...more })),
   };
   if (g.tier) hole.green.tier = g.tier;
   if (def.beds) hole.beds = true;
@@ -650,7 +653,7 @@ function build(def, index, key = index) {
   // Ponds are blobs; a river is a winding band along its line (its ends out in the woods). A river
   // also carries its smooth centre line and half width, and a middle point and reach like a pond's.
   hole.water = hole.water.map((w) => {
-    if (!w.river) return w;
+    if (!w.river) return { ...w };
     const line = smoothLine(w.river, 4);
     const hw = Math.max(...w.width) / 2;
     const xs = line.map((p) => p[0]);
@@ -659,11 +662,29 @@ function build(def, index, key = index) {
     const mid = line.reduce((b, p) => (dist(p[0], p[1], def.bounds.w / 2, def.bounds.h / 2) < dist(b[0], b[1], def.bounds.w / 2, def.bounds.h / 2) ? p : b));
     return { ...w, line, hw, cx: mid[0], cy: mid[1], rx: (Math.max(...xs) - Math.min(...xs)) / 2, ry: (Math.max(...ys) - Math.min(...ys)) / 2 + hw, rot: 0 };
   });
+  // (a pond a stream all but touches is one the stream runs into: it's moved up to it, and there's no wall between them)
+  for (const w of hole.water) {
+    if (w.river || w.island || def.frame) continue;
+    const edge = blobPoints(w);
+    let [gap, by, to] = [Infinity, null, null];
+    for (const q of hole.water) if (q.line) for (const p of edge) for (const l of q.line) {
+      const d = dist(p[0], p[1], l[0], l[1]) - q.hw;
+      if (d < gap) [gap, by, to] = [d, p, [l, q]];
+    }
+    if (gap > 7) continue;
+    w.joins = hole.water.indexOf(to[1]);
+    delete w.wall;
+    const push = gap + Math.min(3, to[1].hw * 0.6);
+    const l = dist(w.cx, w.cy, ...to[0]) || 1;
+    if (push > 0) [w.cx, w.cy] = [w.cx + ((to[0][0] - w.cx) / l) * push, w.cy + ((to[0][1] - w.cy) / l) * push];
+  }
   hole.walls = []; // where timber or stone holds a pond in: { pts: round its edge, kind, pond }
+  hole.waterEdges = []; // (and every pond's edge, as points: none for a stream)
   hole.waterPaths = hole.water.map((w, i) => {
     if (w.river) return null;
     const edge = blobPoints(w);
     const path = smoothClosedPath(edge);
+    hole.waterEdges[i] = { pts: closedPoints(edge), walled: !!(w.wall || w.island), island: !!w.island };
     const kind = w.wall || (w.island && 'wood');
     if (kind) hole.walls.push({ pts: closedPoints(edge), kind, pond: i });
     if (w.island) {
@@ -717,11 +738,56 @@ function build(def, index, key = index) {
     return b;
   }).filter(Boolean);
   hitCtx.lineWidth = 6;
-  hole.bunkerPaths = hole.bunkers.map((b) => {
+  const sizeOf = (b) => {
     let k = 1.4;
     while (k > 0.8 && !clearOf(bunkerPoints(b, k))) k -= 0.05;
-    return smoothClosedPath(bunkerPoints(b, k));
-  });
+    return bunkerPoints(b, k);
+  };
+  // No two bunkers run into each other: there's always a strip of turf you could walk between them. The later one's moved off, if
+  // there's room for it there; if there isn't, both are made smaller; and if that's no good, it goes.
+  const TURF = 4.5;
+  const gap = (P, Q) => {
+    let d = Infinity;
+    for (const [A, B] of [[P, Q], [Q, P]])
+      for (const [x, y] of A) {
+        let inn = false;
+        for (let i = 0, j = B.length - 1; i < B.length; j = i++) {
+          d = Math.min(d, distToSegment(x, y, B[j][0], B[j][1], B[i][0], B[i][1]));
+          if (B[i][1] > y !== B[j][1] > y && x < ((B[j][0] - B[i][0]) * (y - B[i][1])) / (B[j][1] - B[i][1]) + B[i][0]) inn = !inn;
+        }
+        if (inn) return -1;
+      }
+    return d;
+  };
+  const edges = [];
+  const laid = [];
+  for (const b of hole.bunkers) {
+    let P = sizeOf(b);
+    let ok = true;
+    for (let n = 0; n < 60; n++) {
+      const j = edges.findIndex((Q) => gap(P, Q) < TURF);
+      ok = j < 0;
+      if (ok) break;
+      const o = laid[j];
+      const l = Math.hypot(b.cx - o.cx, b.cy - o.cy) || 1;
+      const was = [b.cx, b.cy];
+      if (n < 26 && !hole.coastDist) {
+        b.cx += (b.cx - o.cx || 1) / l;
+        b.cy += (b.cy - o.cy) / l;
+        if (onGreen(bunkerPoints(b, 1.1)) || !clearOf(bunkerPoints(b, 1))) [b.cx, b.cy] = was;
+      }
+      if (b.cx === was[0] && b.cy === was[1]) {
+        for (const q of [b, o]) if (Math.min(q.rx, q.ry) > 2.6) [q.rx, q.ry] = [q.rx * 0.95, q.ry * 0.95];
+        edges[j] = sizeOf(o);
+      }
+      P = sizeOf(b);
+    }
+    if (!ok && edges.some((Q) => gap(P, Q) < TURF * 0.6)) continue;
+    laid.push(b);
+    edges.push(P);
+  }
+  hole.bunkers = laid;
+  hole.bunkerPaths = edges.map((P) => smoothClosedPath(P));
   const t = def.tee;
   hole.teePath = new Path2D();
   hole.teePath.roundRect(t.x - t.w / 2, t.y - t.h / 2, t.w, t.h, 2.5);
@@ -732,9 +798,15 @@ function build(def, index, key = index) {
   hole.greenBox = { x: g.cx - r, y: g.cy - r, w: r * 2, h: r * 2 };
   hole.bridges = (def.bridges || []).map((b) => spanOf(hole, b)).filter(Boolean);
   const C = LANDS[def.land];
+  hole.landmark = landmarkOf(hole);
   if (C?.trees) {
     hole.trees = generateTrees(hole).map((t) => dress(t, hole));
     hole.scrub = undergrowth(hole, (x, y, r) => openGround(hole, x, y, r), hole.trees);
+    // (a building's grounds: nothing wild in them, and its own beds and trees)
+    if (hole.landmark) {
+      hole.scrub = hole.scrub.filter((t) => !kept(hole, t.x, t.y)).concat(planting(hole));
+      hole.trees = hole.trees.filter((t) => !kept(hole, t.x, t.y, 2));
+    }
   } else if (def.land) Object.assign(hole, plant(hole, (x, y, r) => openGround(hole, x, y, r)));
   else hole.trees = generateTrees(hole);
   cache.set(key, hole);
@@ -865,6 +937,7 @@ function inRim(hole, x, y) {
 export function openGround(hole, x, y, r) {
   const { w, h } = hole.bounds;
   if (hole.stands && inStand(hole, x, y, r + 1)) return false;
+  if (hides(hole, x, y, r)) return false;
   if (x < -30 || y < -30 || x > w + 30 || y > h + 30) return true;
   if (hole.rim && inRim(hole, x, y)) return false;
   if (dist(x, y, hole.tee.x, hole.tee.y) < 9 + r) return false;
@@ -978,6 +1051,7 @@ function generateTrees(hole) {
   const thick = (x, y) => (C?.grove ? Math.min(1, Math.max(0, (valueNoise(x / 38, y / 38, hole.seed + 19) - 0.42) * 5)) * (wood + 0.35) : wood);
 
   const fits = (x, y, r, inside) => {
+    if (hides(hole, x, y, r)) return false;
     if (C) {
       if (rnd() > thick(x, y)) return false;
       if (inStand(hole, x, y, r + 1.5)) return false;

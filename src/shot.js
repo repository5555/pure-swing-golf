@@ -64,9 +64,18 @@ export const LIES = {
   bunker: { carry: 0.62, spin: 0.7, launch: 0, scatter: 1.2 },
 };
 const SAND_SHOT = { carry: 0.86, spin: 0.85, launch: 0, scatter: 0.6 }; // sand wedge out of a bunker
+/**
+ * Splashed out of a bunker by the green: the face laid open, and the club into the sand a couple of inches behind the ball, which
+ * rides out on what it throws up. It takes a big swing to go a short way, up steeply, and the ball's hardly been touched.
+ */
+export const SPLASH = { SW: { id: 'SW splash', carry: 38, launch: 47, spin: 5200 }, LW: { id: 'LW splash', carry: 30, launch: 53, spin: 5400 } };
+export const SAND_IN = 2; // how far behind the ball the club should go in, in inches
+const splashOf = (club, lie) => (GOLFER.splash && lie === 'bunker' && SPLASH[club.id]) || null;
 const WOOD_PENALTY = { fairway: 0.94, fringe: 0.92, green: 0.92, firstcut: 0.9, rough: 0.85, deep: 0.7, bunker: 0.75, waste: 0.82 };
 
 export function lieEffect(club, lie) {
+  const S = splashOf(club, lie);
+  if (S) return { ...SAND_SHOT, carry: S.carry / club.carry, scatter: 0.45 };
   const e = lie === 'bunker' && club.sand ? SAND_SHOT : LIES[lie] || LIES.fairway;
   // Woods are built to sweep off a tee: off the deck (and worse, out of grass or sand) they lose more.
   const wood = club.wood || 0;
@@ -76,7 +85,7 @@ export function lieEffect(club, lie) {
 
 /** How far your golfer hits it, next to the game's own distances (the Power skill). Longest clubs most; a wedge hardly at all. */
 // (reachFor: (club) => how far, 1 as the game has it; spin: off the irons; scatter: how much grass and sand throw it off)
-export const GOLFER = { reachFor: null, spin: 1, scatter: 1 };
+export const GOLFER = { splash: false, reachFor: null, spin: 1, scatter: 1 };
 const REACH = { DR: 1, '2W': 0.96, '3W': 0.92, '5I': 0.75, '6I': 0.69, '7I': 0.62, '8I': 0.55, '9I': 0.48, PW: 0.4, SW: 0.3, LW: 0.26 };
 const reachOf = (club) => (GOLFER.reachFor ? 1 + (GOLFER.reachFor(club) - 1) * (REACH[club.id] ?? 0.5) : 1);
 
@@ -205,6 +214,7 @@ function treeTest(hole, ball) {
  * slope: the lie's slope; curveDeg: face-to-path curve after the lie's scatter; rand: the dice (flyers).
  */
 export function fullLaunch({ club, lie, swing, spin = 0, loft = 0, slope = null, curveDeg = swing.curveDeg, rand = Math.random }) {
+  if (swing.splash && lie === 'bunker' && SPLASH[club.id]) return splashLaunch(SPLASH[club.id], club, swing, slope, curveDeg);
   const le = lieEffect(club, lie);
   const flyer = !!le.flyer && rand() < le.flyer;
   const target = powerToCarry(club, swing.power) * le.carry * (le.comp ?? 1) * swing.paceMult;
@@ -275,6 +285,37 @@ export function fullLaunch({ club, lie, swing, spin = 0, loft = 0, slope = null,
   const axisDeg = clamp(curveDeg * 2.2 * club.curveK, -45, 45);
   const speed = speedTable(club).full * f;
   return { speed, launchDeg: launch, spinRpm, axisDeg, h0: lie === 'tee' ? 0.03 : 0, flyer };
+}
+
+/** …and for a splash shot: it all hangs on how far behind the ball the club went in (swing.entry, in inches). */
+function splashLaunch(S, club, swing, slope, curveDeg) {
+  const target = S.carry * reachOf(club) * Math.pow(Math.max(0, swing.power), 1.08) * swing.paceMult;
+  const e = swing.entry ?? SAND_IN;
+  let f = speedFracFor(S, target);
+  let launch = S.launch;
+  let spinRpm = S.spin * Math.pow(Math.min(1, Math.max(0.15, f)), 0.9);
+  if (e < 0.9) {
+    // the ball before the sand: out low and hot, over the green if nothing stops it
+    const k = clamp((0.9 - e) / 0.9, 0, 1);
+    launch -= 18 + 22 * k;
+    f *= 1.2 + 0.45 * k;
+    spinRpm *= 0.55;
+  } else if (e < SAND_IN) {
+    // less sand between them: it comes out quicker, and bites
+    const k = (SAND_IN - e) / 1.1;
+    f *= 1 + 0.1 * k;
+    launch -= 5 * k;
+    spinRpm *= 1 + 0.25 * k;
+  } else {
+    // more of it: softer and shorter, with nothing on it, so it runs
+    const k = clamp((e - SAND_IN - 0.3) / 2.6, 0, 1);
+    f *= 1 - 0.62 * Math.pow(k, 1.1);
+    spinRpm *= 1 - 0.75 * k;
+  }
+  if (slope) {
+    launch = Math.max(4, launch + slope.along * 0.3);
+  }
+  return { speed: speedTable(S).full * f, launchDeg: clamp(launch, 4, 66), spinRpm: spinRpm * GOLFER.spin, axisDeg: clamp(curveDeg * 1.1, -20, 20), h0: 0, flyer: false };
 }
 
 /**
@@ -496,6 +537,15 @@ export function shotLanding(s) {
 
 const TERMINAL = new Set(['water', 'ob', 'holed', 'rest']);
 
+/** Where it is at t seconds (and on, past the moment it's holed, to where it comes to rest in the bottom of the cup). */
+export function ballAt(sim, time, from = 0) {
+  const { t: T, x, y, z } = sim;
+  let i = from;
+  while (i < T.length - 2 && T[i + 1] <= time) i++;
+  const j = Math.min(i + 1, T.length - 1);
+  const u = T[j] > T[i] ? clamp((time - T[i]) / (T[j] - T[i]), 0, 1) : 1;
+  return { x: lerp(x[i], x[j], u), y: lerp(y[i], y[j], u), z: lerp(z[i], z[j], u), i };
+}
 /**
  * Advance playback by dt. Returns an event name when something happens:
  * 'tree' | 'land' | 'bounce' | 'water' | 'ob' | 'lip' | 'holed' | 'rest' | null
@@ -527,10 +577,12 @@ export function advance(s, dt) {
   }
   if (TERMINAL.has(ev.type)) {
     s.phase = 'done';
-    s.x = x[x.length - 1];
-    s.y = y[y.length - 1];
-    // (a ball that went in after riding the rim is already part way down)
-    s.z = ev.type === 'holed' ? Math.min(0, z[z.length - 1]) : 0;
+    // (in the hole it's still rattling about down there: see dropInCup in main.js)
+    if (ev.type !== 'holed') {
+      s.x = x[x.length - 1];
+      s.y = y[y.length - 1];
+      s.z = 0;
+    }
   }
   return ev.type;
 }

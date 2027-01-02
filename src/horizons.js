@@ -1,0 +1,48 @@
+// What's on each country's horizon (drawn by backdrop.js). Yards and colours:
+//   hills: [low, high] of the nearer wooded hills · soft: how worn they are (0 round, 1 sharp) · peaks: [low, high, how far off] of what's behind them
+//   kind: worn (mountains), mesa, pillars, city · sharp: 1 alpine, 0.4 old and round · snow: how high up it starts · line: the tree line; trees: how thick; crown: how wide a tree
+//   hero: the one it's known for { kind: horn | cone (a volcano) | butte | dome, h, r (how far off), w (half as wide as it is at the foot) }
+//   mist: 0 clear … 1 thick in the valleys · clear: how far you can see · high: how high the haze goes · fall: [colour, how many] of trees that have turned
+export const FAR = {
+  coast: { hills: [14, 92], peaks: [60, 300, 3300], sharp: 0.9, snow: 380, line: 230, mist: 0.6, clear: 4600, hero: { kind: 'cone', h: 690, r: 5400, w: 2300 } },
+  desert: { kind: 'mesa', hills: [6, 62], peaks: [20, 330, 3000], trees: 0, grassy: 0.25, grass: '#9a8a58', rock: '#b06a44', rock2: '#d09a6c', mist: 0.25, clear: 6500, hero: { kind: 'butte', h: 420, r: 2900, w: 620 } },
+  links: { hills: [4, 52], peaks: [30, 190, 3800], sharp: 0.45, soft: 0.1, trees: 0.25, line: 90, grassy: 1, grass: '#7d8a50', mist: 0.55 },
+  heron: { round: true, hills: [5, 24], soft: 0, trees: 1, line: 200, crown: 12, wood: '#35552f', mist: 0.5 },
+  ever: { hills: [22, 78], peaks: [50, 190, 3600], sharp: 0.3, soft: 0.1, line: 500, wood: '#234227', wood2: '#3b6136', crown: 10, mist: 0.6 },
+  tern: { round: true, hills: [30, 150], soft: 0.9, peaks: [90, 560, 3000], sharp: 1, trees: 0.95, line: 900, crown: 13, wood: '#28502a', wood2: '#4a7a38', grass: '#4f7d3a', rock: '#4a4540', rock2: '#3a3a36', mist: 0.55, hero: { kind: 'cone', h: 640, r: 4300, w: 1900 } },
+  conch: { round: true, hills: [3, 30], soft: 0, line: 200, crown: 12, wood: '#3f6a36', wood2: '#5c8644', mist: 0.45 },
+  alpine: { hills: [40, 190], soft: 0.55, peaks: [190, 860, 3100], sharp: 1, snow: 480, line: 330, crown: 7, trees: 0.95, wood: '#1f3a29', wood2: '#2d4a33', fall: ['#c8922e', 0.14], rock: '#85837f', rock2: '#5f5f63', grass: '#7c8450', mist: 0.5, clear: 7500, hero: { kind: 'horn', h: 1180, r: 4000, w: 1150 } },
+  cider: { round: true, hills: [24, 96], soft: 0.15, peaks: [60, 240, 3500], sharp: 0.35, line: 600, crown: 11, wood: '#8a4f22', wood2: '#5d6a30', fall: ['#b0421f', 0.35], mist: 0.55 },
+  heath: { round: true, hills: [14, 72], soft: 0.1, trees: 0.6, line: 200, grassy: 1, grass: '#75664e', peaks: [30, 130, 3600], sharp: 0.3, mist: 0.6 },
+  whistle: { hills: [10, 60], soft: 0.1, trees: 0.8, line: 200, mist: 0.55 },
+  prairie: { hills: [6, 46], soft: 0, trees: 0.15, line: 120, grassy: 1, grass: '#a3985a', mist: 0.4 },
+  moss: { round: true, hills: [4, 24], soft: 0, line: 200, crown: 12, mist: 0.65 },
+  wex: { round: true, hills: [18, 74], soft: 0.1, line: 300, crown: 10, peaks: [30, 130, 3600], sharp: 0.3, mist: 0.6 },
+  sands: { hills: [10, 62], soft: 0.1, trees: 0.55, line: 140, grassy: 1, grass: '#8c8a56', mist: 0.55 },
+  gorge: { round: true, hills: [40, 170], soft: 0.9, peaks: [120, 620, 2900], sharp: 1, line: 1200, crown: 13, wood: '#1e4a28', wood2: '#3c7036', grass: '#47753a', rock: '#57534a', rock2: '#413f3a', mist: 0.9 },
+  kitsune: { hills: [34, 140], soft: 0.5, peaks: [80, 330, 3100], sharp: 0.9, line: 330, crown: 9, wood: '#2a4f38', wood2: '#4f7048', fall: ['#c26a5a', 0.05], snow: 430, mist: 0.8, hero: { kind: 'cone', h: 1000, r: 5000, w: 2600 } },
+  olivar: { round: true, hills: [26, 120], soft: 0.5, peaks: [90, 540, 3200], sharp: 0.95, trees: 0.4, line: 200, crown: 8, wood: '#4c5a34', wood2: '#667042', grassy: 0.7, grass: '#a0925c', rock: '#b0a796', rock2: '#8d8474', mist: 0.4, clear: 7000 },
+  skellan: { hills: [14, 110], soft: 0.4, peaks: [50, 360, 3400], sharp: 0.85, trees: 0.12, line: 80, grassy: 1, grass: '#5f7644', rock: '#66645f', rock2: '#4b4a48', mist: 0.8 },
+  loon: { hills: [18, 62], soft: 0.1, line: 400, crown: 8, peaks: [30, 130, 3500], sharp: 0.35, mist: 0.65 },
+  cormorant: { hills: [20, 120], soft: 0.35, trees: 0.5, line: 220, grassy: 1, grass: '#8e8a54', peaks: [60, 300, 3400], sharp: 0.6, mist: 0.8 },
+  thunder: { kind: 'mesa', hills: [8, 70], peaks: [30, 420, 2800], trees: 0.15, line: 90, grassy: 0.35, grass: '#8f8552', rock: '#a5563a', rock2: '#c98862', mist: 0.3, clear: 6500, hero: { kind: 'butte', h: 560, r: 2900, w: 760 } },
+  pecan: { round: true, hills: [6, 36], soft: 0, line: 200, crown: 12, trees: 0.7, wood: '#46623a', wood2: '#647c48', grassy: 1, grass: '#8c8c56', mist: 0.55 },
+  raven: { hills: [50, 240], soft: 0.6, peaks: [220, 820, 2800], sharp: 0.85, snow: 560, line: 620, crown: 8, trees: 0.95, wood: '#234636', wood2: '#38593f', rock: '#74777b', rock2: '#55595f', grass: '#5d7a44', mist: 0.8, clear: 6400 },
+  luna: { hills: [14, 130], soft: 0.5, peaks: [170, 760, 2900], sharp: 0.9, trees: 0, grassy: 0.15, grass: '#a08a66', rock: '#96785c', rock2: '#75604e', mist: 0.35, clear: 7200 },
+  kloof: { kind: 'mesa', hills: [14, 90], peaks: [30, 360, 2800], trees: 0.3, line: 130, crown: 9, grassy: 0.7, grass: '#a8955a', rock: '#a8603c', rock2: '#c98a5c', mist: 0.4, clear: 6000, hero: { kind: 'butte', h: 430, r: 2700, w: 1100 } },
+  valcigale: { round: true, hills: [20, 110], soft: 0.5, peaks: [90, 420, 3000], sharp: 0.85, trees: 0.45, line: 190, crown: 8, wood: '#4c5c38', wood2: '#6a7448', grassy: 0.6, grass: '#9c9060', rock: '#cfc8b8', rock2: '#a8a294', mist: 0.45, clear: 7000, hero: { kind: 'dome', h: 620, r: 4200, w: 1900 } },
+  longcloud: { round: true, hills: [30, 170], soft: 0.8, peaks: [110, 620, 3300], sharp: 1, snow: 430, trees: 0.25, line: 160, grassy: 1, grass: '#5f8442', rock: '#77766e', rock2: '#5b5c5a', mist: 0.7, clear: 6500, hero: { kind: 'cone', h: 820, r: 5000, w: 2300 } },
+  limpkin: { round: true, hills: [3, 18], soft: 0, line: 200, crown: 13, wood: '#3a5c38', wood2: '#557842', mist: 0.65 },
+  bluecut: { kind: 'mesa', hills: [10, 50], soft: 0.3, line: 400, crown: 10, trees: 0.6, wood: '#3f6236', wood2: '#5c7c44', grassy: 1, grass: '#6f8c50', rock: '#e2dccb', rock2: '#c6bfac', peaks: [20, 190, 1500], mist: 0.35, hero: { kind: 'butte', h: 200, r: 1250, w: 620 } },
+  millrace: { round: true, hills: [14, 64], soft: 0, line: 300, crown: 13, wood: '#34582f', wood2: '#52743f', mist: 0.6 },
+  bellecygne: { round: true, hills: [10, 46], soft: 0, line: 200, crown: 12, wood: '#3a5c34', wood2: '#56763f', mist: 0.6 },
+  fogmantle: { hills: [40, 150], soft: 0.3, line: 500, crown: 11, trees: 1, wood: '#1f3f2a', wood2: '#33553a', peaks: [60, 220, 3000], sharp: 0.4, mist: 1, clear: 2600 },
+  sombra: { hills: [40, 190], soft: 0.5, peaks: [90, 340, 2900], sharp: 0.55, trees: 0.22, line: 260, crown: 8, grassy: 1, grass: '#8c8254', wood: '#56623a', wood2: '#6c7448', rock: '#8f8160', rock2: '#70654c', mist: 0.7 },
+  jade: { round: true, hills: [40, 190], soft: 0.5, peaks: [110, 400, 3000], sharp: 0.55, trees: 1, line: 700, crown: 10, wood: '#30553a', wood2: '#4a6c46', rock: '#7c7e78', rock2: '#5f635e', mist: 0.95 },
+  corrie: { hills: [34, 190], soft: 0.5, peaks: [130, 560, 3000], sharp: 0.6, snow: 900, trees: 0.2, line: 120, grassy: 1, grass: '#77606f', rock: '#6c6866', rock2: '#504e50', mist: 0.85, hero: { kind: 'horn', h: 700, r: 3200, w: 1250 } },
+  fetlock: { round: true, hills: [10, 56], soft: 0, line: 200, crown: 13, trees: 0.5, grassy: 1, grass: '#4f8a48', wood: '#37603a', wood2: '#4f7844', mist: 0.55 },
+  quailvine: { round: true, hills: [30, 150], soft: 0.25, peaks: [70, 320, 3200], sharp: 0.45, trees: 0.28, line: 260, crown: 10, grassy: 1, grass: '#b89c56', wood: '#4c5e34', wood2: '#62723e', rock: '#8c8468', rock2: '#6f6a54', mist: 0.65 },
+  ironwharf: { round: true, hills: [2, 26], soft: 0, line: 200, crown: 12, trees: 0.5, grassy: 1, grass: '#66784e', wood: '#4c6444', wood2: '#62784c', mist: 0.7 },
+  tarn: { hills: [40, 180], soft: 0.5, peaks: [200, 840, 2900], sharp: 0.9, snow: 560, line: 480, crown: 8, trees: 0.9, wood: '#2f4f3a', wood2: '#4a6644', rock: '#8f8f8d', rock2: '#6b6d70', grass: '#6d7a50', mist: 0.45, clear: 7200 },
+};
+export const farOf = (land) => FAR[land] || FAR.coast;

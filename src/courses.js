@@ -3,10 +3,11 @@
 //   kind, where: for the lists · about: what you're getting yourself into · sig: the hole people travel for (its number, and why)
 //   style: fw half the fairway's width, green how big, break how much they tilt (1 is usual), out / gs how many bunkers out there and by
 //   the green, sand what sort, wall what holds its ponds in
+import { MORE } from './courses2.js';
 export const DESIGNS = {
   heron: {
     name: 'Heronwater', kind: 'Florida Stadium', where: 'on the Florida coast', seed: 1100, tier: 'flagship',
-    about: 'Mown like a carpet and built for a crowd. Water on fifteen holes, all of it held in by old timber, with the seats right on top of the finish.',
+    about: 'Mown like a carpet and built for a crowd. Water on fifteen holes, all of it held in by old timber, with a grand finish in front of full stands.',
     sig: [15, 'A green on its own island, and nowhere at all to miss.'],
     style: { fw: 17, clear: 30, green: [15.5, 13], break: 1.05, out: 3, gs: 3, sand: 'flash', wall: 'wood', tee: 2 },
     holes: [
@@ -110,7 +111,7 @@ export const DESIGNS = {
   },
   alpine: {
     name: 'Larkspur Summit', kind: 'High Mountain', where: 'high in the mountains', seed: 1900, tier: 'regular',
-    about: 'Tees on the edge of everything, snow on the peaks, and the ball hanging in the thin air for ever. Club down. Then club down again.',
+    about: 'Tees on the edge of everything, snow on the peaks, and the ball hanging in the thin air for ever. Take less club and trust it.',
     sig: [7, 'Seventy feet straight down to a green beside the tarn. Pick a cloud and aim at it.'],
     style: { fw: 20, clear: 32, green: [15, 13], break: 1.15, out: 2, gs: 3, sand: 'flash', tee: 5 },
     holes: [
@@ -214,7 +215,7 @@ export const DESIGNS = {
   },
   prairie: {
     name: 'Long Grass', kind: 'The Great Plains', where: 'out on the open plains', seed: 2700, tier: 'people',
-    about: 'Nothing but sky. Enormous rumpled fairways, tawny grass to your waist, blown-out sand, and a wind that started in Canada.',
+    about: 'Nothing but sky. Enormous rumpled fairways, tawny grass to your waist, blown-out sand, and a wind that never quite stops.',
     sig: [9, 'From the top of the ridge you can see three counties. The fairway splits round a crater the size of a barn.'],
     style: { fw: 30, clear: 40, green: [19, 16], break: 1.3, contour: 1.5, out: 3, gs: 3, sand: 'ragged', tee: 3 },
     holes: [
@@ -240,7 +241,7 @@ export const DESIGNS = {
   },
   moss: {
     name: 'Mossgate Sound', kind: 'Lowcountry Marsh', where: 'on a tidal marsh', seed: 2900, tier: 'classic',
-    about: 'Live oaks hung with moss, gold marsh to the horizon, and tiny greens. Precision over power, and bring your sunglasses for the finish.',
+    about: 'Live oaks hung with moss, gold marsh to the horizon, and tiny greens. Precision over power, with a finish straight into the evening sun.',
     sig: [18, 'The marsh all the way down the left, the last of the sun in your eyes, and nowhere to hide.'],
     style: { fw: 16, clear: 28, green: [13, 11.5], break: 0.95, out: 2, gs: 3, sand: 'flash', wall: 'wood', tee: 1.5 },
     holes: [
@@ -266,7 +267,7 @@ export const DESIGNS = {
   },
   wex: {
     name: 'Old Wexcombe', kind: 'Grand Old Championship', where: 'behind a very tall hedge', seed: 3100, tier: 'grand',
-    about: 'Founded by people who thought golf had got too easy. Deep bunkers, ankle-deep rough, a tie in the dining room, and no mulligans, ever.',
+    about: 'A proud old club with a hard old course. Deep bunkers, thick rough, and greens that only accept a proper shot.',
     sig: [13, 'Nothing but a huge tilted green and nine bunkers. They say nobody has ever been glad to play it.'],
     style: { fw: 14, clear: 27, green: [16, 14], break: 1.5, contour: 1.25, out: 4, gs: 4, sand: 'big', wall: 'stone', tee: 1.5 },
     holes: [
@@ -318,7 +319,7 @@ export const DESIGNS = {
   },
   gorge: {
     name: 'Toucan Gorge', kind: 'Rainforest', where: 'deep in the rainforest', seed: 3500, tier: 'people',
-    about: 'Warm mist, giant leaves, creeks everywhere and a jungle that keeps anything you hit into it. The loudest galleries in golf.',
+    about: 'Warm mist, giant leaves, creeks everywhere and a jungle that keeps anything you hit into it. The galleries come out in thousands.',
     sig: [11, 'Down through the canopy and over the gorge. You hear the water before you see it.'],
     style: { fw: 20, clear: 29, green: [15.5, 13.5], break: 1.1, out: 2, gs: 2, sand: 'flash', wall: 'stone', tee: 4 },
     holes: [
@@ -370,7 +371,7 @@ export const DESIGNS = {
   },
   olivar: {
     name: 'Olivar Alto', kind: 'Spanish Hillside', where: 'in the hills of southern Spain', seed: 3900, tier: 'regular',
-    about: 'Silver olives, black cypress and white walls, all of it running downhill to the sea. It looks like a holiday. It plays like an exam.',
+    about: 'Silver olives, black cypress and white walls, all of it running downhill to the sea. Beautiful to look at, and a real test to play.',
     sig: [16, 'Two lone cypresses mark the line. The green hangs off the hill with the whole valley under it.'],
     style: { fw: 17, clear: 30, green: [14.5, 13], break: 1.3, out: 2, gs: 3, sand: 'flash', wall: 'stone', tee: 4 },
     holes: [
@@ -396,7 +397,7 @@ export const DESIGNS = {
   },
   skellan: {
     name: 'Skellan Head', kind: 'Irish Clifftop', where: 'on a wild Atlantic headland', seed: 4100, tier: 'classic',
-    about: 'The edge of the world, with flags on it. Cliffs down one side, weather down the other, and a welcome at the end of it.',
+    about: 'Golf at the edge of the map. Cliffs down one side, weather down the other, and a welcome at the end of it.',
     sig: [12, 'Around the edge of the cove with the cliff falling away beneath the whole of the left side.'],
     style: { fw: 22, clear: 34, green: [16, 14], break: 1.1, contour: 1.2, out: 3, gs: 3, sand: 'pot', tee: 4 },
     holes: [
@@ -422,7 +423,7 @@ export const DESIGNS = {
   },
   loon: {
     name: 'Loonsong Lakes', kind: 'Northern Lakes', where: 'in the northern lake country', seed: 4300, tier: 'people',
-    about: 'Birch, dark spruce and a lake round every corner. Cool mornings, long evenings, and everybody brought the family.',
+    about: 'Birch, dark spruce and a lake round every corner. Cool mornings, long evenings, and some of the prettiest walks on tour.',
     sig: [4, 'Straight across the corner of the lake, as much of it as you dare.'],
     style: { fw: 20, clear: 30, green: [15.5, 13.5], break: 1, out: 2, gs: 3, sand: 'flash', tee: 2.5 },
     holes: [
@@ -474,7 +475,7 @@ export const DESIGNS = {
   },
   thunder: {
     name: 'Thunder Flats', kind: 'Desert Stadium', where: 'in the Arizona desert', seed: 4700, tier: 'people',
-    about: 'The biggest party in golf. Cactus, lakes, drivable fours, and one short hole with twenty thousand people wrapped right round it.',
+    about: 'Desert golf on the biggest stage. Cactus, lakes, drivable par fours, and one short hole inside a stadium of twenty thousand.',
     sig: [15, 'They boo if you miss the green. They throw everything in the air if you hit it close.'],
     style: { fw: 21, clear: 33, green: [16, 13.5], break: 0.95, out: 3, gs: 3, sand: 'big', wall: 'wood', tee: 3 },
     holes: [
@@ -498,4 +499,5 @@ export const DESIGNS = {
       ['Encore', 4, 444, 'L22', 'capeL stand'],
     ],
   },
+  ...MORE,
 };

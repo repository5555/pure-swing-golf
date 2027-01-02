@@ -16,7 +16,7 @@ export const LANDS = {
     wind: 9,
     paint: { forestFloor: '#bd9068', rough: '#6f9546', deep: '#628a3f', firstCut: '#6d9f49', fairway: '#76ae50', tee: '#7cb353', bank: '#8f7a52' },
     waste: ['#c39a70', '#b5835a', '#cfae84', '#a8764f'],
-    fog: [260, 1500],
+    fog: [260, 2600],
     rock: [1.85, 0.98, 0.64], // the bare rock, next to the coast's grey
     bare: '#bb8d63',
     ridges: [
@@ -29,7 +29,7 @@ export const LANDS = {
     calm: 5, // (never stiller than this)
     firm: true, // the ground's hard and dry: the ball runs
     paint: { forestFloor: '#8f8f50', rough: '#7f8c48', deep: '#93934f', firstCut: '#7f9c4b', fairway: '#83aa52', tee: '#86ad54', fringe: '#7fa84c', green: '#8cbb59', bank: '#7b7a44' },
-    fog: [170, 1150],
+    fog: [170, 1700],
     ridges: [{ r: 1050, lo: 0, hi: 62, haze: 0.6, col: 0x5c6f52, mesa: 0 }],
   },
 };
@@ -560,10 +560,10 @@ export function linksWorld(def) {
 }
 
 /** The desert beyond the hole: an open plain, then tables of red rock standing up out of it. */
-export function desertHills(x, y, out, s) {
+export function desertHills(x, y, out, s, flat) {
   if (out <= 0) return 0;
   const plain = smooth(0, 130, out) * (1 + 9 * fbm(x / 150, y / 150, s + 13));
-  if (out < 70) return plain;
+  if (out < 70 || flat) return plain;
   // (kept well back from the hole: they end in a face of their own, rather than sloping away to nothing)
   const M = (a, b) => fbm(a / 185, b / 185, s + 71, 2);
   const m = M(x, y) - 0.3 * (1 - smooth(70, 250, out));
@@ -571,9 +571,9 @@ export function desertHills(x, y, out, s) {
   // how far in from the edge of the table this is, in yards (- outside it): every face comes out as steep as the next
   const e = 9;
   const g = Math.max(0.0016, Math.hypot(M(x + e, y) - M(x - e, y), M(x, y + e) - M(x, y - e)) / (2 * e));
-  const d = (m - 0.55) / g + (fbm(x / 26, y / 26, s + 97, 2) - 0.5) * 30;
+  const d = (m - 0.61) / g + (fbm(x / 26, y / 26, s + 97, 2) - 0.5) * 30;
   if (d < -52) return plain;
-  const top = 26 + 60 * fbm(x / 330, y / 330, s + 83, 2);
+  const top = 20 + 46 * fbm(x / 330, y / 330, s + 83, 2);
   // (a skirt of fallen rock, a sheer face, a ledge, another face, and a nearly level top)
   const skirt = Math.pow(smooth(-60, 4, d), 1.5) * 0.3;
   return plain + top * (skirt + smooth(0, 9, d) * 0.38 + smooth(9, 26, d) * 0.04 + smooth(26, 34, d) * 0.24 + smooth(34, 140, d) * 0.05);
@@ -598,19 +598,20 @@ export function plant(hole, open) {
   };
   const off = (x, y) => distToPolyline(x, y, hole.centerline);
   // how steep the hills are there: nothing grows up a rock face
-  const hill = (x, y) => desertHills(x, y, Math.hypot(Math.max(0, -x, x - w), Math.max(0, -y, y - h)), (hole.seed || 1) * 7 + 3);
+  const hill = (x, y) => desertHills(x, y, Math.hypot(Math.max(0, -x, x - w), Math.max(0, -y, y - h)), (hole.seed || 1) * 7 + 3, LANDS[hole.land].flat);
   const steep = (x, y) => (x > -70 && y > -70 && x < w + 70 && y < h + 70 ? 0 : Math.hypot(hill(x + 3, y) - hill(x - 3, y), hill(x, y + 3) - hill(x, y - 3)) / 6);
   const free = (x, y, room, list) => !list.some((t) => Math.abs(t.x - x) < room && Math.abs(t.y - y) < room && dist(t.x, t.y, x, y) < room);
   if (arid(hole.land)) {
     // name, how common, how tall (yd, from and to), how wide next to that
-    const BIG = [['saguaro', 5, 3.6, 7.4, 0.16], ['saguaro2', 4, 3.2, 6.4, 0.2], ['saguaro3', 2, 2.2, 4, 0.1], ['paloverde', 3, 3.6, 5.6, 0.5], ['joshua', 1.6, 2.8, 4.6, 0.34]];
-    const LOW = [['brush', 9, 0.6, 1.25, 0.6], ['brush2', 7, 0.5, 1.1, 0.7], ['pear', 3.4, 0.7, 1.35, 0.6], ['agave', 3, 0.5, 0.95, 0.7], ['barrel', 2.6, 0.45, 0.85, 0.42], ['tuft', 6, 0.35, 0.7, 0.5]];
+    const C = LANDS[hole.land];
+    const BIG = C.big || [['saguaro', 5, 3.6, 7.4, 0.16], ['saguaro2', 4, 3.2, 6.4, 0.2], ['saguaro3', 2, 2.2, 4, 0.1], ['paloverde', 3, 3.6, 5.6, 0.5], ['joshua', 1.6, 2.8, 4.6, 0.34]];
+    const LOW = C.low || [['brush', 9, 0.6, 1.25, 0.6], ['brush2', 7, 0.5, 1.1, 0.7], ['pear', 3.4, 0.7, 1.35, 0.6], ['agave', 3, 0.5, 0.95, 0.7], ['barrel', 2.6, 0.45, 0.85, 0.42], ['tuft', 6, 0.35, 0.7, 0.5]];
     const M = 120;
     for (let i = 0; i < ((w + M * 2) * (h + M * 2)) / 150; i++) {
       const x = -M + rnd() * (w + M * 2);
       const y = -M + rnd() * (h + M * 2);
       const d = off(x, y);
-      if (d < hole.clear - 4 || rnd() > 0.24 + 0.36 * smooth(hole.clear, hole.clear + 40, d)) continue;
+      if (d < hole.clear - 4 || rnd() > (0.24 + 0.36 * smooth(hole.clear, hole.clear + 40, d)) * (C.big ? C.thin * Math.max(0, 1 - (d - hole.clear) / (C.band || 46)) : 1)) continue; // (an oasis: palms round the grass, and then nothing)
       const kind = pick(BIG);
       if (open(x, y, 2.5) && free(x, y, 7, trees) && steep(x, y) < 0.17) put(trees, x, y, kind);
     }
@@ -618,6 +619,7 @@ export function plant(hole, open) {
       const x = -M + rnd() * (w + M * 2);
       const y = -M + rnd() * (h + M * 2);
       // (in drifts, thin near the grass)
+      if (C.sparse && rnd() > C.sparse) continue;
       if (rnd() > (0.18 + 0.7 * smooth(0.35, 0.65, fbm(x / 26, y / 26, hole.seed + 9, 2))) * (off(x, y) < hole.clear ? 0.45 : 1)) continue;
       if (open(x, y, 0.8) && steep(x, y) < 0.34) put(scrub, x, y, pick(LOW));
     }
@@ -667,6 +669,34 @@ export function dress(t, hole) {
   return t;
 }
 
+/** Each plant along each line of a field (see rows in countries2.js): told where it stands and which line it's in. The ground under them is painted to match. */
+export function eachRow(hole, tell, step) {
+  const R = LANDS[hole.land]?.rows;
+  if (!R || hole.range) return;
+  const M = 90;
+  const F = R.field || 46; // (how big a field is)
+  const { w, h } = hole.bounds;
+  for (let fy = Math.floor(-M / F); fy * F < h + M; fy++)
+    for (let fx = Math.floor(-M / F); fx * F < w + M; fx++) {
+      const n = mulberry32((fx * 7919 + fy * 104729 + hole.seed * 31) >>> 0);
+      const turn = (n() - 0.5) * (R.turn ?? 1.5);
+      if (n() > R.share) continue;
+      const [c, s] = [Math.cos(turn), Math.sin(turn)];
+      const [mx, my] = [(fx + 0.5) * F, (fy + 0.5) * F];
+      if (distToPolyline(mx, my, hole.centerline) < hole.clear - 6) continue;
+      let k = 0;
+      for (let v = -F * 0.72; v < F * 0.72; v += R.gap, k++)
+        for (let u = -F * 0.72; u < F * 0.72; u += step || R.step) {
+          const bow = R.curl ? Math.sin(u / 11 + fx) * 2.6 + Math.sin(v / 17) * 2 : 0;
+          const x = mx + u * c - (v + bow) * s;
+          const y = my + u * s + (v + bow) * c;
+          if (Math.abs(x - mx) > F / 2 - 2 || Math.abs(y - my) > F / 2 - 2) continue; // (a way round the edge of it)
+          if (distToPolyline(x, y, hole.centerline) < hole.clear + 5) continue;
+          tell(x, y, Math.floor(k / (R.band || 1)) + fx + fy + 400, turn);
+        }
+    }
+}
+
 /** Everything lower than a tree: what grows wild in the rough, along the water, and the flower beds. None of it stops a ball. */
 export function undergrowth(hole, open, trees) {
   const C = LANDS[hole.land];
@@ -690,15 +720,38 @@ export function undergrowth(hole, open, trees) {
   const M = 34;
   if (C.under) {
     const thickness = C.drifts || 1;
-    const tries = Math.min(C.drifts ? 21000 : 9000, ((w + M * 2) * (h + M * 2) * thickness) / 20);
+    const tries = Math.min(C.drifts ? 21000 : 9000, ((w + M * 2) * (h + M * 2) * thickness) / 20) / 2.6;
     for (let i = 0; i < tries; i++) {
       const x = -M + rnd() * (w + M * 2);
       const y = -M + rnd() * (h + M * 2);
       const d = off(x, y);
       const thick = (hole.rim ? 0.3 + 0.7 * smooth(13, 30, d) : smooth(hole.clear * 0.6, hole.clear + 16, d)) * (0.1 + 0.8 * smooth(0.38, 0.62, fbm(x / 24, y / 24, hole.seed + 9, 2)));
       if (rnd() > thick || !dry(x, y) || !open(x, y, 0.8)) continue;
-      put(x, y, pick(C.under));
+      // (in clumps, as wild things grow: one big one and its young round it, more of the same kind over there)
+      const q = pick(C.under);
+      const n = 1 + Math.floor(rnd() * rnd() * 7);
+      const s = q[3] * (0.55 + 0.3 * rnd());
+      put(x, y, q);
+      for (let k = 1, a = rnd() * 6.283; k < n; k++) {
+        a += 1.3 + rnd() * 1.6;
+        const o = s * (0.7 + 0.35 * k * rnd());
+        const [px, py] = [x + Math.cos(a) * o, y + Math.sin(a) * o];
+        if (!open(px, py, 0.8) || !dry(px, py)) continue;
+        put(px, py, [q[0], 1, q[2] * 0.62, q[3] * 0.85, q[4]]);
+      }
     }
+  }
+  // fields planted in lines, each its own way round
+  if (C.rows) {
+    let left = 4200;
+    eachRow(hole, (x, y, k) => {
+      const d = off(x, y);
+      if (left <= 0 || d > hole.clear + 78 || !dry(x, y) || !open(x, y, 0.9)) return;
+      if (trees.some((t) => Math.abs(t.x - x) < 2 && Math.abs(t.y - y) < 2)) return;
+      const [as, lo, hi, wide] = C.rows.plants[k % C.rows.plants.length];
+      put(x, y, [as, 1, lo, hi, wide]);
+      left--;
+    });
   }
   // along the edges of the water
   if (C.banks || C.shore?.marsh) {

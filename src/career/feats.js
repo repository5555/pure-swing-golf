@@ -37,6 +37,8 @@ export const FEATS = [
   { id: 'nomiss', name: 'A Season Without a Missed Cut', ap: 4 },
   { id: 'avg', name: 'Average Under Par for a Season', ap: 4 },
   { id: 'poy', name: 'Player of the Year', ap: 12 },
+  { id: 'roy', name: 'Rookie of the Year', ap: 6 },
+  { id: 'mip', name: 'Most Improved Player', ap: 6 },
 ];
 /** Once only. when({ C, me, e, place, won, missed }) after a tournament. */
 const slam = (C) => new Set(C.cups.filter((c) => c.t === 'tour').map((c) => c.ev));

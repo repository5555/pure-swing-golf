@@ -73,10 +73,10 @@ export function somebody(r, taken, age = 30) {
 
 // ── What they're like: the kind of golfer, what each skill's moved by, and how you'd tell it ──
 export const TYPES = {
-  bomber: { name: 'Bomber', says: 'Hits it miles and goes to find it', s: { power: 15, strike: 3, steady: -7, craft: 2, short: -3, putt: -4, read: -4 } },
+  bomber: { name: 'Bomber', says: 'Longest off the tee, and not afraid of it', s: { power: 15, strike: 3, steady: -7, craft: 2, short: -3, putt: -4, read: -4 } },
   striker: { name: 'Ball Striker', says: 'Flag after flag with his irons', s: { strike: 11, steady: 7, shape: 5, power: 1, putt: -8, read: -5, short: -3 } },
-  wizard: { name: 'Short Game Wizard', says: 'Gets it up and down from anywhere', s: { short: 15, craft: 9, spin: 8, power: -10, strike: -4, putt: 2 } },
-  putter: { name: 'Putting Ace', says: 'If he’s on the green, he’s holing it', s: { putt: 13, read: 14, nerve: 4, power: -8, strike: -4, spin: -2 } },
+  wizard: { name: 'Short Game Specialist', says: 'Gets it up and down from anywhere', s: { short: 15, craft: 9, spin: 8, power: -10, strike: -4, putt: 2 } },
+  putter: { name: 'Putting Ace', says: 'Nobody you’d rather have over a ten-footer', s: { putt: 13, read: 14, nerve: 4, power: -8, strike: -4, spin: -2 } },
   shaper: { name: 'Shot Maker', says: 'Sees a curve where others see a tree', s: { shape: 15, craft: 11, spin: 6, steady: -6, putt: -3, power: -2 } },
   grinder: { name: 'Grinder', says: 'Never pretty, never beaten', s: { steady: 11, nerve: 13, stamina: 8, power: -7, shape: -6, spin: -5 } },
   allround: { name: 'All-Rounder', says: 'No weakness to speak of', s: {} },

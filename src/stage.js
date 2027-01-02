@@ -510,14 +510,26 @@ export class Stage {
    * Have the graphics card get everything under root ready to draw, without holding the game up. (Drawn before
    * it's ready, each new material would stop everything while the driver builds it: seconds, all told.)
    */
-  ready(root = this.scene) {
-    this.fit();
-    const r = this.renderer;
-    const was = r.getRenderTarget();
-    r.setRenderTarget(this.main);
-    this.camera.layers.mask = 1;
-    const all = [r.compileAsync(root, this.camera, this.scene)];
-    r.setRenderTarget(was);
-    return Promise.race([Promise.all(all), new Promise((ok) => setTimeout(ok, 25000))]);
+  ready(root = this.scene, target = null) {
+    const go = async () => {
+      this.fit();
+      const r = this.renderer;
+      const was = r.getRenderTarget();
+      r.setRenderTarget(target || this.main);
+      this.camera.layers.mask = 1;
+      const all = r.compileAsync(root, this.camera, this.scene);
+      r.setRenderTarget(was);
+      await Promise.race([all, new Promise((ok) => setTimeout(ok, 25000))]);
+      // (and what each one takes, asked now: asked as it's first drawn, the answer would wait behind whatever's being built by then)
+      const made = new Set();
+      root.traverse((o) => {
+        for (const m of o.material ? [].concat(o.material) : []) for (const p of r.properties.get(m).programs?.values() || []) made.add(p);
+      });
+      // (something seen from both sides has more than one, and compileAsync only waits for the last)
+      for (let i = 0; i < 1500 && [...made].some((p) => !p.isReady()); i++) await new Promise((ok) => setTimeout(ok, 10));
+      for (const p of made) if (p.isReady()) p.getUniforms(), p.getAttributes();
+    };
+    // (one lot at a time)
+    return (this.line = (this.line || Promise.resolve()).then(go, go));
   }
 }

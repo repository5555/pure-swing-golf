@@ -23,16 +23,16 @@ const FIRST = {
 };
 const KINDS = [
   ['all', 'All'],
-  ['sea', 'By the Sea', ['coast', 'links', 'tern', 'conch', 'moss', 'skellan', 'cormorant']],
-  ['warm', 'Tropical', ['heron', 'tern', 'conch', 'gorge', 'moss']],
-  ['woods', 'Woodland', ['ever', 'cider', 'wex', 'loon', 'whistle', 'kitsune', 'alpine']],
-  ['open', 'Open', ['links', 'prairie', 'heath', 'sands', 'olivar', 'skellan']],
-  ['dry', 'Desert', ['desert', 'thunder', 'olivar']],
-  ['high', 'Mountain', ['alpine', 'kitsune', 'gorge', 'desert']],
-  ['loud', 'Stadium', ['heron', 'thunder']],
+  ['sea', 'By the Sea', ['coast', 'links', 'tern', 'conch', 'moss', 'skellan', 'cormorant', 'longcloud', 'raven', 'ironwharf']],
+  ['warm', 'Tropical', ['heron', 'tern', 'conch', 'gorge', 'moss', 'limpkin']],
+  ['woods', 'Woodland', ['ever', 'cider', 'wex', 'loon', 'whistle', 'kitsune', 'alpine', 'fogmantle', 'millrace', 'raven', 'tarn', 'jade', 'bellecygne', 'pecan', 'limpkin']],
+  ['open', 'Open', ['links', 'prairie', 'heath', 'sands', 'olivar', 'valcigale', 'sombra', 'skellan', 'corrie', 'fetlock', 'quailvine', 'ironwharf', 'longcloud']],
+  ['dry', 'Desert', ['desert', 'thunder', 'luna', 'kloof']],
+  ['high', 'Mountain', ['alpine', 'kitsune', 'gorge', 'desert', 'raven', 'tarn', 'corrie', 'jade', 'luna', 'longcloud']],
+  ['loud', 'Stadium', ['heron', 'thunder', 'ironwharf', 'jade']],
 ];
 export const TIERS = { flagship: 'Flagship', grand: 'Grand Old Club', resort: 'Resort', regular: 'Tour Stop', classic: 'Classic', people: 'The People’s Course' };
-const V = 1; // (up by one when the pictures are taken again)
+const V = 2; // (up by one when the pictures are taken again)
 export const photo = (key, n = 1) => `assets/courses/${key}-${n}.webp?${V}`;
 const mapOf = (key) => `assets/courses/${key}-map.webp?${V}`;
 
@@ -104,7 +104,9 @@ const CSS = `
 #atlas .at-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 6px; }
 #atlas .at-map button { padding: 0 0 3px; border-radius: 7px; color: var(--cream); background-color: rgba(255,255,255,0.05); border: 1.5px solid transparent; }
 #atlas .at-map button:hover { border-color: rgba(255,255,255,0.4); }
-#atlas .at-map button.sig { border-color: var(--flag); }
+#atlas .at-map button[aria-pressed="true"] { border-color: var(--flag); background-color: rgba(255,255,255,0.12); }
+#atlas .at-map button.sig b { color: var(--flag); }
+#atlas .at-one { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; } #atlas .at-one button { flex: 1 1 auto; min-height: 46px; padding: 8px 14px; border-radius: 8px; background: var(--flag); color: #111a14; font: 700 18px/1.1 var(--cond); } #atlas .at-one .more { background: rgba(255,255,255,0.1); color: var(--cream); } #atlas .at-one .waiting { opacity: 0.6; }
 #atlas .at-map i { display: block; aspect-ratio: 160/330; background-size: 900% 200%; }
 #atlas .at-map i.big { aspect-ratio: 160/330; }
 #atlas .at-map b { font: 600 15px/1 var(--cond); }
@@ -176,13 +178,26 @@ function one(key) {
       ${meter('Water', w / 15, w ? `${w} Hole${w > 1 ? 's' : ''}` : 'None')}
       ${meter('Wind', c.wind / 22, word(c.wind, [[9, 'Calm'], [13, 'A Breeze'], [17, 'Windy'], [99, 'Howling']]))}
     </div><div>
-      <h2>Signature Hole</h2>
-      <div class="at-sig"><i style="${map};background-position:${at(n - 1)}"></i><div><b>${n}. ${esc(h.name)}</b><small>Par ${h.par} · ${h.length ?? yards(h)} yards</small><p>${esc(says)}</p></div></div>
+      <h2 id="atHoleT">Signature Hole</h2>
+      <div class="at-sig" id="atHole"><i style="${map};background-position:${at(n - 1)}"></i><div><b>${n}. ${esc(h.name)}</b><small>Par ${h.par} · ${h.length ?? yards(h)} yards</small><p>${esc(says)}</p></div></div>
       <h2 style="margin-top:20px">The Course</h2>
-      <div class="at-map">${holes.map((q, i) => `<button data-look="${i + 1}" class="${i === n - 1 ? 'sig' : ''}" ${busy ? 'disabled' : ''} aria-label="Hole ${i + 1}, ${esc(q.name)}"><i style="${map};background-position:${at(i)}"></i><b>${i + 1}</b><small>Par ${q.par}</small></button>`).join('')}</div>
-      <p class="at-note">${busy ? '' : 'Tap any hole to fly over it.'}</p>
+      <div class="at-map">${holes.map((q, i) => `<button data-hole="${i + 1}" class="${i === n - 1 ? 'sig' : ''}" aria-label="Hole ${i + 1}, ${esc(q.name)}"><i style="${map};background-position:${at(i)}"></i><b>${i + 1}</b><small>Par ${q.par}</small></button>`).join('')}</div>
+      <p class="at-note">Tap any hole to see it, and play just that one.</p>
     </div></div></div>`;
   el.scrollTop = 0;
+  pickHole(n, true);
+}
+/** One hole of it: what it's like, to be played by itself or flown over. */
+function pickHole(n, first) {
+  const c = card(now);
+  const h = COURSES[PLACES[now].full].holes[n - 1];
+  const sig = n === c.sig[0];
+  const best = hooks.bestHole?.(now, n);
+  document.getElementById('atHoleT').textContent = sig ? 'Signature Hole' : `Hole ${n}`;
+  document.getElementById('atHole').innerHTML = `<i style="background-image:url('${mapOf(now)}');background-position:${at(n - 1)}"></i><div><b>${n}. ${esc(h.name)}</b><small>Par ${h.par} · ${h.length ?? yards(h)} yards${best ? ` · Your best: ${best}` : ''}</small>${sig ? `<p>${esc(c.sig[1])}</p>` : ''}
+    <div class="at-one"><button data-one="${n}">Play Just This Hole</button><button class="more" data-look="${n}" ${hooks.round?.() ? 'disabled' : ''}>Fly Over It</button></div></div>`;
+  for (const b of el.querySelectorAll('.at-map button')) b.setAttribute('aria-pressed', +b.dataset.hole === n);
+  if (!first) document.getElementById('atHoleT').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 const yards = (h) => Math.round(h.centerline.reduce((a, p, i, l) => (i ? a + Math.hypot(p[0] - l[i - 1][0], p[1] - l[i - 1][1]) : 0), 0));
 
@@ -202,6 +217,8 @@ function tap(e) {
     return;
   }
   if (d.play) return hooks.play(d.play === 'demo' ? 'demo' : PLACES[now][d.play], b);
+  if (d.hole) return pickHole(+d.hole);
+  if (d.one) return hooks.one(now, +d.one, b);
   if (d.look) return hooks.look(now, +d.look, el.querySelector('.at-see'));
 }
 /** All of them, or straight to one. */

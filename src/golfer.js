@@ -13,6 +13,7 @@ import { clubHead3D } from './clubart.js';
 import { Tour } from './tour.js';
 import { ACTS, keyed, linear } from './acts.js';
 import { Moves } from './moves.js';
+import { Mimic } from './mimic.js';
 import { Fabric, loadFolds, STRIPES, LEGS } from './fabric.js';
 import { CUTS, GLOVES, iris, trimmed, trimOf, markIt, inkOn } from './trim.js';
 import { FACES, NOSES, EYES, faceFrom } from './faces.js';
@@ -57,6 +58,7 @@ const GRIP_POSE = {
 };
 const RAISE = 6; // how much more upright the shaft is at impact than at address, at most (degrees)
 const HINGE_MAX = 1.05; // how far the lead wrist bends at the top (radians)
+const OPEN = 0.42; // how far he lays the face open for a splash shot (radians)
 const WRIST_DOWN = 0.2; // how far the wrists angle down towards the club at address (radians)
 // How the arms hang at address: degrees out from straight down (longer clubs reach further), and how
 // much of the capture's hunch to take out (see POSTURE): he stands tallest to the driver.
@@ -71,6 +73,7 @@ const _q = [0, 1, 2, 3].map(() => new THREE.Quaternion());
 const _m4 = new THREE.Matrix4();
 const _p = new THREE.Vector3();
 const _e = new THREE.Vector3();
+const _eu = new THREE.Euler();
 const _eq = new THREE.Quaternion();
 /** The points of a club's head furthest out every way (in the club's own space): enough to know what it's touching. */
 function headEnds(club) {
@@ -188,7 +191,7 @@ function foldOf(arm, legs, scene) {
   return fold.normalize().applyQuaternion(q.invert());
 }
 /** reach(), but with the elbow as a real one is: it only folds, one way, and the upper arm turns to suit. k: how much of that (0–1). */
-function reachFolded(arm, tPos, tQuat, k = 1) {
+export function reachFolded(arm, tPos, tQuat, k = 1) {
   if (!arm.fold || k <= 0) return reach(arm, tPos, tQuat);
   const q = arm.up.getWorldQuaternion(new THREE.Quaternion());
   reach(arm, tPos, tQuat, arm.fold.clone().applyQuaternion(q).negate(), 1 - k);
@@ -479,8 +482,20 @@ function shaftLook() {
     ferrule: new THREE.MeshPhysicalMaterial({ color: 0x0d0e10, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 }),
     ring: new THREE.MeshStandardMaterial({ color: 0xc8ccd0, metalness: 1, roughness: 0.2 }),
   };
+  // (they bend: from below his hands on down, more and more towards the head)
+  for (const mat of [SHAFT_LOOK.steel, SHAFT_LOOK.graphite]) {
+    mat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, FLEX);
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uFlex;\nuniform float uLong;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  { float s = clamp( ( 0.5 - position.y / uLong - 0.25 ) / 0.75, 0.0, 1.0 ); transformed += uFlex * s * s; }');
+    };
+    mat.customProgramCacheKey = () => 'flex';
+  }
   return SHAFT_LOOK;
 }
+/** How far the end of the shaft's bent from straight (m, as the shaft's drawn), and how long it is. */
+const FLEX = { uFlex: { value: new THREE.Vector3() }, uLong: { value: 1 } };
 const HANDS_Z = 0.4; // how far in front of the body the hands hang (m)
 const HANDS_Z_PUTT = 0.32;
 
@@ -611,8 +626,24 @@ const atFrac = (tab, f) => {
   return ts[i - 1] + (ts[i] - ts[i - 1]) * k;
 };
 
+/** Done as somebody else ({ wear, build, face }), and everything put back: for a second person on the course (see caddie.js). */
+export function asOther(look, go) {
+  const was = [KIND, BUILD, { ...WEARING }];
+  KIND = 'brian';
+  BUILD = BUILDS[look.build] ? look.build : USUAL;
+  Object.assign(WEARING, BASE, { face: 'His Own', nose: 'His Own', gloveCut: 'Plain' }, look.wear);
+  try {
+    return go();
+  } finally {
+    for (const k of Object.keys(WEARING)) delete WEARING[k];
+    [KIND, BUILD] = was;
+    Object.assign(WEARING, was[2]);
+  }
+}
+
 export class Golfer {
-  constructor() {
+  /** apart: somebody else altogether, got ready by whoever wants him (see caddie.js). */
+  constructor({ apart = false } = {}) {
     this.root = new THREE.Group();
     this.turned = this.stance = 0; // (how his feet are set: see setStance)
     this.ballUp = 0; // how far the ball sits above (or below) the feet on a sloping lie (m)
@@ -624,6 +655,7 @@ export class Golfer {
     this.club = null;
     this.buildStandIn();
     this.body.visible = false;
+    if (apart) return;
     // (on a slow line the course doesn't wait for him for ever: he comes when he comes, never as someone else)
     setTimeout(() => this.isIn(), 40000);
     this.shown = false; // is he there to be seen yet?
@@ -666,13 +698,16 @@ export class Golfer {
     const dt = Math.min(0.1, (now - (this.stanceT || now)) / 1000);
     this.stanceT = now;
     const to = (-1.6 * (this.stance || 0) * Math.PI) / 180;
+    this.dug = (this.dug || 0) + ((this.splash ? 1 : 0) - (this.dug || 0)) * (1 - Math.exp(-dt * 7)); // (into the sand for a splash shot: see below)
+    if (!this.splash && this.dug < 0.004) this.dug = 0;
     this.turned += (to - this.turned) * (1 - Math.exp(-dt * 9));
     if (Math.abs(to - this.turned) < 0.0005) this.turned = to;
     const [c, s] = [Math.cos(this.turned), Math.sin(this.turned)];
     const [x, z] = [(a.toe0.x + b.toe0.x) / 2, (a.toe0.z + b.toe0.z) / 2];
     for (const l of [a, b]) {
-      const [u, v] = [l.toe0.x - x, l.toe0.z - z];
-      l.spot.set(x + u * c + v * s, l.toe0.y, z - u * s + v * c);
+      // (out of the sand: his feet wider, and both back from the ball, so it's up by his front foot and his weight's on it)
+      const [u, v] = [(l.toe0.x - x) * (1 + 0.17 * this.dug), l.toe0.z - z];
+      l.spot.set(x + u * c + v * s - 0.055 * this.dug * Math.sign(a.toe0.x - b.toe0.x), l.toe0.y, z - u * s + v * c);
     }
     return this.turned;
   }
@@ -868,7 +903,7 @@ export class Golfer {
     };
     const tip = this.clubDef?.putter ? 0.0046 : 0.0047;
     // (positions along the shaft from the grip point: + towards the head)
-    along(new THREE.CylinderGeometry(0.0074, tip, shaftLen + GRIP, 18, 1, true), wood ? look.graphite : look.steel, shaftLen, shaftLen + GRIP);
+    along(new THREE.CylinderGeometry(0.0074, tip, shaftLen + GRIP, 18, 12, true), wood ? look.graphite : look.steel, shaftLen, shaftLen + GRIP).name = 'shaft';
     along(new THREE.CylinderGeometry(0.0118, 0.0093, 0.26, 20, 1, true), look.grip, 0.26 - GRIP, 0.26); // (from the butt, GRIP above the grip point, 26 cm down)
     const cap = along(new THREE.SphereGeometry(0.0121, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2), look.cap, -GRIP, 0);
     cap.scale.set(1, 0.35, 1);
@@ -880,6 +915,12 @@ export class Golfer {
     head.position.copy(toBall);
     club.add(head);
     club.userData.head = head;
+    // (what's on the end of the shaft goes where its end goes)
+    const end = new THREE.Group();
+    end.add(...club.children.filter((o) => o !== head && (o === art.group || [look.ferrule, look.ring].includes(o.material))));
+    club.add(end);
+    end.matrixAutoUpdate = false;
+    club.userData.end = { group: end, hosel, dir: shaftDir, long: shaftLen + GRIP, turn: new THREE.Quaternion().setFromUnitVectors(up, toGrip).invert() };
     // Only the shaft and the big pieces of the head have a shadow anyone could see; the tiny ones (the ring,
     // the alignment marks) aren't even drawn until the camera is close enough to show them (see detail).
     club.userData.tiny = [];
@@ -1025,6 +1066,7 @@ export class Golfer {
       blocks.size((B.wide[4] + B.deep[4]) / 2, B.wide[0], B.arm[0], B.leg[0]);
     }
     fabric?.fitted();
+    this.m.mimic?.fit();
     this.m.girth = null;
   }
 
@@ -1124,6 +1166,11 @@ export class Golfer {
   }
 
   /** The Phone setting: his small pieces cast no shadows of their own (they'd be lost in the rest of it). */
+  /** How real he is, 0 to 1 (0.6 as he comes): strands of hair, how the club and his body give, and his clothes. */
+  real(k) {
+    this.fine = k;
+    this.supple = k < 0.2 ? 0 : 0.55 + 0.75 * k;
+  }
   simple(on) {
     this.plain = on;
     for (const m of [this.m, this.kept?.m, this.me?.m]) {
@@ -1370,7 +1417,7 @@ export class Golfer {
     let head = null; // his hat, hair and beard (the robot has his own)
     if (headwear) scene.traverse((o) => o.isSkinnedMesh && o.material.name === 'face' && (head = o));
     if (head) head = new Head(headwear, head, scene.getObjectByName('mixamorigHead'));
-    const lids = this.addLids(scene, mats);
+    const lids = headwear ? null : this.addLids(scene, mats); // (Version 4 has real ones: see mimic.js)
     const lit = new Set(); // (several meshes share a material: its shader is made once)
     scene.traverse((o) => {
       if (!o.isMesh) return;
@@ -1463,6 +1510,7 @@ export class Golfer {
     scene.traverse((o) => o.isSkinnedMesh && (o.material.name === 'shirt' || o.material.name === 'slacks') && o.material.normalMap && cloth.push(o));
     this.m.fabric = cloth.length ? new Fabric(folds, cloth, bone) : null;
     scene.traverse((o) => o.isSkinnedMesh && o.material.name === 'skin' && KIND === 'brian' && this.m.fabric?.sleeves(o, mats.face && this.meshOf(scene, 'face')));
+    if (headwear && mats.face && mats.eyes) this.m.mimic = new Mimic(this.meshOf(scene, 'face'), this.meshOf(scene, 'eyes'), scene.getObjectByName('mixamorigHead'), [head.base, head.hair].filter(Boolean));
     this.dress();
     this.m.scene = scene;
     this.m.blocks = new Blocks(scene);
@@ -1548,7 +1596,10 @@ export class Golfer {
       m.corr.tall = L.tall;
     } else m.corr.look = m.corr.breath = m.corr.tall = 0;
     if (this.mood) this.recordedBody();
-    else this.steerBody(m.corr);
+    else {
+      this.posing = t;
+      this.steerBody(m.corr);
+    }
     this.lastT = t;
     if (m.fabric) {
       if (this.mood?.w < 1) this.foldCloth(k, t, this.mood.from, 1 - this.mood.w);
@@ -1593,6 +1644,7 @@ export class Golfer {
       const k = m.legs[0].hold ?? 1;
       c = Object.assign(m.turnC, c, { pelvis: (c.pelvis || 0) + turned * 0.45 * k, chest: (c.chest || 0) + turned * 0.3 * k });
     }
+    if (this.dug) c = Object.assign(m.turnC, c, { tall: (c.tall || 0) - 0.75 * this.dug }); // (and down into his knees)
     const moved = c.pelvis || c.chest || c.hip || c.head || c.out || c.look || c.breath || c.tall || g;
     if (!moved && !m.legs[0].toe0) return;
     m.hips.updateWorldMatrix(true, false);
@@ -1604,6 +1656,7 @@ export class Golfer {
       if (l.toe0) {
         // planted: the capture's feet creep about a little, so take that out (they may still lift and pivot)
         const toe = m.body.worldToLocal(l.toe.getWorldPosition(_v[0]));
+        const toeY = toe.y;
         const off = _v[1].set(l.spot.x - toe.x, 0, l.spot.z - toe.z).multiplyScalar(l.hold ?? 1);
         if (turned) {
           // (round he goes on his heel: the foot points that much further open or closed)
@@ -1611,6 +1664,22 @@ export class Golfer {
           l.q.premultiply(_q[0].setFromAxisAngle(_v[2].set(0, 1, 0).transformDirection(m.body.matrixWorld), k));
         }
         l.at.add(off.applyMatrix3(m.bodyM3.setFromMatrix4(m.body.matrixWorld)));
+        const up = l === m.legs[1] && m.heelBig && !m.trial && !this.mood ? this.heelAt(this.posing) : 0;
+        if (up) {
+          // (about the ball of his foot, and only by what the capture hasn't done already)
+          const ball = _v[0].set(l.spot.x, toeY, l.spot.z);
+          const ank = m.body.worldToLocal(_v[1].copy(l.at)).sub(ball);
+          const flat = Math.hypot(ank.x, ank.z) || 0.1;
+          const d = up - (Math.atan2(ank.y, flat) - (l.rest ?? 0.6));
+          const more = ((d + Math.sqrt(d * d + 0.02)) / 2) * Math.min(1, up / 0.2); // (easing out of one and into the other)
+          if (more > 0.001) {
+            const turn = _q[0].setFromAxisAngle(_v[2].set(-ank.x / flat, 0, -ank.z / flat).cross(Y_AXIS).negate(), more);
+            l.at.copy(ank.applyQuaternion(turn).add(ball));
+            m.body.localToWorld(l.at);
+            const w = m.body.getWorldQuaternion(_q[1]);
+            l.q.premultiply(_q[2].copy(w).invert()).premultiply(turn).premultiply(w);
+          }
+        }
       }
     }
     const step = m.still !== undefined && this.life.away; // stepping away from the ball, or back up to it
@@ -1685,6 +1754,12 @@ export class Golfer {
     club.position.copy(m.addr.pos);
     club.quaternion.copy(m.addr.quat);
     const w = this.life.waggle;
+    const edge = this.life.edge * this.life.on;
+    if (edge > 0.05) {
+      const c = this.clock;
+      const shiver = (a, b) => (Math.sin(c * a) + Math.sin(c * b + 1)) * 0.0016 * edge;
+      club.quaternion.premultiply(_q[0].setFromEuler(_eu.set(shiver(41, 27), shiver(33, 52), shiver(47, 30))));
+    }
     if (w > 0) {
       const n = _v[0].copy(this.ballPos).sub(m.addr.pos).cross(m.xAxis).normalize(); // square to the club's plane
       club.quaternion.premultiply(_q[0].setFromAxisAngle(n, -0.46 * w));
@@ -2013,7 +2088,11 @@ export class Golfer {
     m.hipsY = inHips(0, 1, 0);
     m.hipsZ = inHips(0, 0, 1);
     m.spineLen = this.bodyPos(m.neck[1]).distanceTo(this.bodyPos(m.spine[0]));
-    for (const l of m.legs) l.spot.copy((l.toe0 = this.bodyPos(l.toe)));
+    for (const l of m.legs) {
+      l.spot.copy((l.toe0 = this.bodyPos(l.toe)));
+      const a = this.bodyPos(l.foot).sub(l.toe0);
+      l.rest = Math.atan2(a.y, Math.hypot(a.x, a.z));
+    }
     this.handsPos = o.clone();
     this.ballPos = o.clone().addScaledVector(u, shaft);
     this.ballZ = this.ballPos.z;
@@ -2318,12 +2397,16 @@ export class Golfer {
     if (!resting && L.on < 0.02) {
       L.act = null;
     }
-    L.breath = L.on * Math.sin(c * 1.65 + 0.4 * Math.sin(c * 0.31));
+    // (the more there is riding on it, the quicker and deeper he breathes: and his hands aren't quite still)
+    const edge = (L.edge = (L.edge || 0) + ((this.tense || 0) - (L.edge || 0)) * Math.min(1, dt * 2));
+    L.lungs = (L.lungs || 0) + dt * 1.65 * (1 + 0.75 * edge);
+    L.breath = L.on * (1 + 1.5 * edge) * Math.sin(L.lungs + 0.4 * Math.sin(c * 0.31));
     L.sway = L.on * (Math.sin(c * 0.53) * 0.6 + Math.sin(c * 0.87 + 1.3) * 0.4);
     L.nod = L.on * (Math.sin(c * 0.71 + 2) * 0.6 + Math.sin(c * 1.13) * 0.4);
     // a blink every few seconds, swinging or not
     if (!(c < L.blink + 0.13)) L.blink = c + 1.6 + Math.random() * 4.5;
     if (this.m?.lids) this.m.lids.visible = c > L.blink;
+    this.m?.mimic?.tick(dt, this.face2 || undefined);
     // one thing at a time, then a pause
     if (!L.act || c > L.act.end) {
       const was = L.act?.kind;
@@ -2825,7 +2908,7 @@ export class Golfer {
     const to = _v[1].copy(camera.position).sub(head);
     const px = (camera.projectionMatrix.elements[5] / Math.max(0.1, to.length())) * 100; // how big he is on screen
     const ahead = _v[2].setFromMatrixColumn(m.neck[1].matrixWorld, 2).dot(to) > -0.1 * to.length(); // the camera's on the side he faces
-    m.head?.detail(px * 4.1, ahead); // (pixels to a metre of him, near enough)
+    m.head?.detail(px * 4.1, ahead, this.fine); // (pixels to a metre of him, near enough)
     for (const { o, eyes } of m.fine) o.visible = eyes ? ahead && px > 20 : px > 8;
   }
 
@@ -2844,10 +2927,53 @@ export class Golfer {
     this.poseClip(sw);
     const m = this.m;
     m.scene.updateWorldMatrix(true, true);
+    this.flex(sw);
     m.blocks.place();
     if (!m.fabric) return;
-    m.fabric.sway(this.dt || 0, m.scene, this.wind);
+    if ((this.fine ?? 0.6) >= 0.2) m.fabric.sway(this.dt || 0, m.scene, this.wind);
     this.dt = 0;
+  }
+
+  /** The shaft bends: the head drags behind as he pulls it down, is straight again as it meets the ball, and shivers after. */
+  flex(sw) {
+    const { club } = this.m;
+    const e = club?.userData.end;
+    if (!e) return;
+    const B = (this.bend ||= { was: new THREE.Vector3(), way: new THREE.Vector3(), by: new THREE.Vector3() });
+    const head = club.userData.head.getWorldPosition(_v[0]);
+    const gone = _v[1].copy(head).sub(B.was);
+    B.was.copy(head);
+    const far = gone.length();
+    if (far > 0.012 && far < 2) {
+      // (which way it's going, across the shaft)
+      gone.transformDirection(_m4.copy(club.matrixWorld).invert());
+      gone.addScaledVector(e.dir, -gone.dot(e.dir)).normalize();
+      B.way.lerp(gone, 0.6);
+      if (B.way.lengthSq() > 0.01) B.way.normalize();
+    }
+    const top = clamp01(sw.topB ?? 1);
+    let k = 0;
+    if (!this.putter && !this.mood && sw.stage === 'down') k = -Math.sin(Math.PI * clamp01(sw.d) ** 0.62) * top;
+    else if (!this.putter && sw.stage === 'through' && sw.t < 0.5) k = Math.sin(sw.t * 42) * Math.exp(-sw.t * 11) * 0.5 * top;
+    B.by.copy(B.way).multiplyScalar(k * (this.wood ? 0.062 : 0.032) * (this.supple ?? 1));
+    FLEX.uLong.value = e.long;
+    FLEX.uFlex.value.copy(B.by).applyQuaternion(e.turn);
+    const tilt = (2 * B.by.length()) / (e.long * 0.75);
+    if (tilt > 1e-5) _q[0].setFromAxisAngle(_v[2].copy(e.dir).cross(B.by).normalize(), tilt);
+    else _q[0].identity();
+    if (this.dug) _q[0].multiply(_q[1].setFromAxisAngle(e.dir, OPEN * this.dug)); // (the face laid open, for a splash out of the sand)
+    // about where the shaft goes in, and along with it
+    e.group.matrix.makeRotationFromQuaternion(_q[0]).setPosition(_v[2].copy(e.hosel).add(B.by).sub(_v[3].copy(e.hosel).applyQuaternion(_q[0])));
+    e.group.matrixWorldNeedsUpdate = true;
+    e.group.updateMatrixWorld(true);
+  }
+
+  /** How far his back heel's come up by then (radians), at the least: it starts to go as his hips turn through, before the ball's away. */
+  heelAt(t) {
+    const at = this.m.tour?.at;
+    if (this.putter || !at || t <= at.P4b) return 0;
+    const up = keyed([[at.P4b, 0], [at.P7, 0.27], [at.P9, 0.6], [at.P9 + 0.3, 0]], t);
+    return up * this.m.heelBig * (this.wood ? 1 : 0.8);
   }
 
   poseClip(sw) {
@@ -2903,6 +3029,7 @@ export class Golfer {
     const k = m.k;
     const K = m.keys[k];
     const prac = this.life.swing;
+    m.heelBig = sw.stage === 'down' || sw.stage === 'through' ? smooth(clamp01(((sw.topB ?? 1) - 0.45) / 0.4)) : 0;
     const tBack = (b) => atFrac(K.back, clamp01(b));
     // how much of the impact correction to apply (see calibrateModel)
     const fixW = sw.stage === 'down' ? smooth(clamp01((sw.d - 0.4) / 0.6)) : sw.stage === 'through' ? 1 - smooth(clamp01(sw.t / 0.15)) : 0;
@@ -3003,6 +3130,20 @@ export class Golfer {
     if (this.body) this.body.position.x = slide * YD;
     this.arms.quaternion.setFromAxisAngle(this.axis, arm);
     if (this.wrist) this.wrist.quaternion.setFromAxisAngle(this.axis, hinge);
+  }
+
+  /** Where his soles are on the ground, for the dark under them: each from heel to toe (x, z, x, z), and how near the ground (0–1). */
+  soles(out, near) {
+    const m = this.m;
+    if (!m?.legs?.[0].toe0) return near.set(0, 0);
+    m.legs.forEach((l, i) => {
+      const [foot, toe] = [l.foot.getWorldPosition(_v[0]), l.toe.getWorldPosition(_v[1])];
+      const [dx, dz] = [toe.x - foot.x, toe.z - foot.z];
+      const up = Math.max(0, foot.y - toe.y - 0.09 * YD);
+      out[i].set(foot.x - dx * 0.35, foot.z - dz * 0.35, toe.x + dx * 0.4, toe.z + dz * 0.4);
+      const g = this.surface ? this.surface(toe.x, toe.z) : this.root.position.y;
+      near.setComponent(i, Math.max(0, 1 - Math.max(0, toe.y - g - 0.05) * 9) * (1 - Math.min(0.5, up * 3)));
+    });
   }
 
   /** Once a frame, before posing: resting = standing at address, waiting. */

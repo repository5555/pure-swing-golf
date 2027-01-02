@@ -1,9 +1,9 @@
-// The people of the gallery in three dimensions: 36 of them (models/folk.bin.gz and folk.webp, made by devtest/folk.js), each able to stand easy, clap, throw their
+// The people of the gallery in three dimensions: 37 of them (models/folk.bin.gz and folk.webp, made by devtest/folk.js), each able to stand easy, clap, throw their
 // arms up or film, and anything between. Those near you are drawn as they are, turning, breathing and looking about; those far off are little pictures
 // of the same people taken here, on this machine, as soon as they've loaded, and lit by the same sun, so there's no telling where one leaves off.
 import * as THREE from 'three';
 
-export const FOLK = 36;
+export const FOLK = 37;
 export const DOWN = 21; // (rows of pictures: two halves side by side: thirteen of them stood, front to back, then seven of each of the other poses)
 const POSES = 5;
 const SPAN = 2.7;
@@ -29,8 +29,9 @@ const VERT = `
   attribute vec4 iHow; // which way they face, how tall, where they're looking next to that, a number of their own
   attribute vec4 iDo;  // how far into each pose but the first
   attribute vec2 iDye;
+  uniform vec3 uHat[6];
   uniform vec2 uNeck[${POSES}]; uniform float uSat; uniform float uTime;
-  varying vec2 vUv; varying vec3 vN; varying float vAo; varying float vSun; varying vec3 vTop; varying vec3 vLow; varying vec3 vTo;
+  varying vec2 vUv; varying vec3 vN; varying float vAo; varying float vSun; varying vec3 vTop; varying vec3 vLow; varying vec3 vHat; varying vec3 vTo;
   ${OCT}
   ${UNPACK}
   vec2 turn(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(v.x * c + v.y * s, v.y * c - v.x * s); }
@@ -61,6 +62,7 @@ const VERT = `
     vSun = iAt.w;
     vTop = unpack(iDye.x);
     vLow = unpack(iDye.y);
+    vHat = uHat[int(fract(iHow.w * 37.7) * 5.999)];
     vec3 at = iAt.xyz + p * iHow.y;
     vTo = cameraPosition - at;
     // (out of each other's light low down)
@@ -69,7 +71,7 @@ const VERT = `
   }`;
 const LOOK = `
   uniform sampler2D uPic; uniform sampler2D uMask;
-  varying vec2 vUv; varying vec3 vN; varying float vAo; varying float vSun; varying vec3 vTop; varying vec3 vLow; varying vec3 vTo;`;
+  varying vec2 vUv; varying vec3 vN; varying float vAo; varying float vSun; varying vec3 vTop; varying vec3 vLow; varying vec3 vHat; varying vec3 vTo;`;
 
 const near = (pics, neck, sat, shared) =>
   new THREE.ShaderMaterial({
@@ -85,6 +87,7 @@ const near = (pics, neck, sat, shared) =>
         vec3 c = t.rgb;
         vec2 m = texture2D(uMask, vUv).rg;
         c = mix(c, c * (vTop * m.x + vLow * m.y) / max(0.42 * (m.x + m.y), 0.001), clamp(m.x + m.y, 0.0, 1.0));
+        c = mix(c, t.rgb * vHat / 0.42, smoothstep(0.7, 0.95, min(m.x, m.y))); // (both at once: a cap)
         vec3 N = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0);
         float edge = pow(1.0 - clamp(dot(N, normalize(vTo)), 0.0, 1.0), 3.0);
         vec3 l = daylight(N, vSun, vAo);
@@ -93,6 +96,9 @@ const near = (pics, neck, sat, shared) =>
         #include <colorspace_fragment>
       }`,
   });
+
+/** What colours the caps are (see CROWDS in manner.js). */
+export const HATS = Array.from({ length: 6 }, () => new THREE.Vector3(0.8, 0.8, 0.8));
 
 let loading = null;
 /** Fetched once: { figs: [{ geo: [near, mid], neck, sat }], pics: { look, mask } }. half: smaller pictures, for phones. */
@@ -162,7 +168,7 @@ function unpack(buf) {
     const A = { uv: new THREE.BufferAttribute(uv, 2, true) };
     for (let k = 0; k < POSES; k++) A['p' + k] = new THREE.InterleavedBufferAttribute(pb, 3, k * 4, true);
     for (let k = 0; k < 3; k++) A['n' + k * 2] = new THREE.InterleavedBufferAttribute(nb, 4, k * 4, true);
-    return { attrs: A, index: [list(f.i0), list(f.i1), list(f.i2)], neck: f.pv.map((v) => new THREE.Vector2(...v)), tall: f.tall };
+    return { attrs: A, index: [list(f.i0), list(f.i1), list(f.i2)], held: f.held, neck: f.pv.map((v) => new THREE.Vector2(...v)), tall: f.tall };
   });
 }
 
@@ -249,7 +255,7 @@ export async function takePictures(renderer, { figs, pics }, cell, rest) {
     new THREE.ShaderMaterial({
       side: THREE.DoubleSide,
       defines: { FLAT: 1, WHAT: k },
-      uniforms: { uPic: { value: pics.look }, uMask: { value: pics.mask }, uNeck: { value: figs[i].neck }, uSat: { value: 0 }, uTime: { value: 0 } },
+      uniforms: { uPic: { value: pics.look }, uMask: { value: pics.mask }, uNeck: { value: figs[i].neck }, uSat: { value: 0 }, uTime: { value: 0 }, uHat: { value: HATS } },
       vertexShader: VERT,
       fragmentShader: `${LOOK}
         void main() {

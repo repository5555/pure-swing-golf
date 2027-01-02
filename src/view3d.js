@@ -11,6 +11,9 @@ import { LIGHT, light, measureSky } from './figure.js';
 import { Effects } from './effects.js';
 import { paintGround, coastLayers } from './render.js';
 import { CLUBHOUSE, STACKS, skylineAt } from './world.js';
+import { DESIGNS } from './courses.js';
+import { Backdrop } from './backdrop.js';
+import { farOf } from './horizons.js';
 import { mulberry32, distToPolyline } from './util.js';
 import { dimpleBumpCanvas } from './ballart.js';
 import { FlagCloth, addTranslucency } from './cloth.js';
@@ -26,11 +29,21 @@ import { openGround, inStand, valueNoise, surfaceAt as courseAt } from './course
 import { hangs } from './plants.js';
 import { Gallery } from './crowd.js';
 import { Birds } from './birds.js';
+import { SkyLife } from './skylife.js';
+import { gators } from './gators.js';
 import { loadTreeKit, dropTreeKit, plantForest, mapTrees, setTreeSun } from './trees.js';
 import { GrassField } from './grass.js';
+import { tuned } from './visuals.js';
 import { LEVELS, ORDER, graphicsChip, guessLevel, slower } from './quality.js';
 import { Stage } from './stage.js';
+import { Caddie } from './caddie.js';
+import { Confab } from './confab.js';
+import { landmark, fences, skyline } from './landmarks.js';
+import { kept } from './grounds.js';
+import { hides } from './places.js';
 import { TeeBits } from './teebits.js';
+import { PitchMark, markOf, markSkins } from './pitchmark.js';
+import { warmStrike } from './strike.js';
 import { warmClubs } from './clubart.js';
 import { VIEWS } from './scenes.js';
 import { LITE, lite, setLite } from './lite.js';
@@ -311,13 +324,18 @@ const SKY = {
   uSky: { value: new THREE.DataTexture(new Uint8Array([200, 210, 225, 255]), 1, 1) },
   uSkyReady: { value: 0 },
   uSkyRot: { value: 0 }, // how far round to turn the photo (0–1)
+  uSkyGo: { value: new THREE.Vector2() }, // how far its clouds have drifted (see skylife.js)
+  uSkySun: { value: SUN_DIR },
   uSkyLow: { value: 6 }, // degrees below the horizon the photo runs
 };
 SKY.uSky.value.needsUpdate = true;
 const SKY_TEX = {};
 const SKY_LOOKUP = `
-  uniform sampler2D uSky; uniform float uSkyRot; uniform float uSkyLow;
+  uniform sampler2D uSky; uniform float uSkyRot; uniform float uSkyLow; uniform vec2 uSkyGo; uniform vec3 uSkySun;
   vec3 skyPhoto(vec3 d) {
+    d = normalize(d);
+    // (as if they were on a ceiling: those overhead go by, those at the horizon hardly stir; the sun stays where it is)
+    d.xz += uSkyGo * (max(d.y, 0.0) + 0.1) * smoothstep(0.015, 0.2, d.y) * (1.0 - smoothstep(0.86, 0.985, dot(d, uSkySun)));
     d = normalize(d);
     float u = atan(d.z, d.x) * 0.15915494 + 0.5 + uSkyRot;
     float v = asin(clamp(d.y, -1.0, 1.0)) * 0.31830989 + 0.5;
@@ -572,6 +590,8 @@ const SURF = {
   uSurfBox: { value: new THREE.Vector4(0, 0, 1, 1) },
   uFw: { value: new THREE.Vector4(0, 6, 0, 0) }, // fairway stripes: first band edge (z), band width, what angle they cross at (0: one way only), how much they show
   uGreen: { value: new THREE.Vector3(0, 0, 0) }, // green stripes: centre (x, z), half their extent
+  uSole: { value: [new THREE.Vector4(), new THREE.Vector4()] }, // his shoes, heel to toe
+  uSoleOn: { value: new THREE.Vector2() },
   uContact: { value: new THREE.Vector3(0, 0, 0) }, // where the golfer stands (x, z) and how dark round their feet
   uShade: { value: null }, // tree shadows on the ground (red: 0 sunlit … 1 full shade), same box as uSurf
 };
@@ -595,7 +615,10 @@ function treeShade(plants, box, sun, hole) {
   const c = document.createElement('canvas');
   c.width = Math.ceil(box.z * S);
   c.height = Math.ceil(box.w * S);
-  const g = c.getContext('2d');
+  // (painted by the processor: keeping only the lightest, as all this does, the graphics card has to copy the picture for every one of
+  // them, a second or two in all)
+  const cpu = { willReadFrequently: true };
+  const g = c.getContext('2d', cpu);
   g.fillStyle = '#000';
   g.fillRect(0, 0, c.width, c.height);
   g.globalCompositeOperation = 'lighten';
@@ -714,7 +737,7 @@ function treeShade(plants, box, sun, hole) {
   const soft = document.createElement('canvas');
   soft.width = c.width;
   soft.height = c.height;
-  const sg = soft.getContext('2d');
+  const sg = soft.getContext('2d', cpu);
   sg.filter = 'blur(0.9px)';
   sg.drawImage(c, 0, 0);
   // Ambient occlusion in the green channel: where little sky reaches the ground at all, darker whatever
@@ -722,7 +745,7 @@ function treeShade(plants, box, sun, hole) {
   const ao = document.createElement('canvas');
   ao.width = c.width;
   ao.height = c.height;
-  const ag = ao.getContext('2d');
+  const ag = ao.getContext('2d', cpu);
   ag.fillStyle = '#000';
   ag.fillRect(0, 0, ao.width, ao.height);
   ag.globalCompositeOperation = 'lighten';
@@ -750,7 +773,7 @@ function treeShade(plants, box, sun, hole) {
   const aoSoft = document.createElement('canvas');
   aoSoft.width = c.width;
   aoSoft.height = c.height;
-  const asg = aoSoft.getContext('2d');
+  const asg = aoSoft.getContext('2d', cpu);
   asg.filter = 'blur(1.2px)';
   asg.drawImage(ao, 0, 0);
   // the two into one picture: red the sun's shade, green the occlusion (each grey tinted to its one
@@ -776,7 +799,7 @@ function surfaceTexture(hole, ground) {
   const c = document.createElement('canvas');
   c.width = Math.ceil(ground.w * S);
   c.height = Math.ceil(ground.h * S);
-  const g = c.getContext('2d');
+  const g = c.getContext('2d', { willReadFrequently: true }); // (it's read back as well)
   g.setTransform(S, 0, 0, S, -ground.x * S, -ground.y * S);
   g.lineJoin = 'round';
   g.fillStyle = hole.rim ? 'rgb(34,0,0)' : 'rgb(255,0,0)'; // (34: bare desert, which is lit as sand is; see WASTE in the ground's shader)
@@ -1035,7 +1058,7 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
       // (moving vertices, not discarding pixels, keeps the GPU's early depth test working)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;\nif (vWPos.x > uCut.x && vWPos.x < uCut.z && vWPos.z > uCut.y && vWPos.z < uCut.w) transformed.y -= 0.6;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform sampler2D uDesertPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform vec2 uSat;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec4 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nuniform vec3 uContact;\nuniform sampler2D uLawn;\nuniform sampler2D uLawnN;\nuniform sampler2D uRough;\nuniform sampler2D uRoughN;\nuniform vec4 uPh2;\nuniform vec4 uPh3;\nuniform float uPhDark;\nuniform float uPhDry;\nuniform float uRockOn;\nvarying vec3 vWPos;\n' + ROCK_GLSL + '\nvec2 gPl;\nvec2 gPr;\nvec2 gPl1;\nvec2 gPr1;\nfloat gW0;\nfloat gW1;\nfloat gRoughW;\nfloat gBump;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform sampler2D uGrassPh;\nuniform sampler2D uSandPh;\nuniform sampler2D uDesertPh;\nuniform float uPhReady;\nuniform vec4 uPhTune;\nuniform vec4 uGrade;\nuniform float uRoughDk;\nuniform vec2 uSat;\nuniform sampler2D uSurf;\nuniform vec4 uSurfBox;\nuniform vec4 uFw;\nuniform vec3 uGreen;\nuniform sampler2D uShade;\nuniform vec3 uContact;\nuniform vec4 uSole[2];\nuniform vec2 uSoleOn;\nuniform sampler2D uLawn;\nuniform sampler2D uLawnN;\nuniform sampler2D uRough;\nuniform sampler2D uRoughN;\nuniform vec4 uPh2;\nuniform vec4 uPh3;\nuniform float uPhDark;\nuniform float uPhDry;\nuniform float uRockOn;\nvarying vec3 vWPos;\n' + ROCK_GLSL + '\nvec2 gPl;\nvec2 gPr;\nvec2 gPl1;\nvec2 gPr1;\nfloat gW0;\nfloat gW1;\nfloat gRoughW;\nfloat gBump;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -1060,7 +1083,15 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
           diffuseColor.rgb = mix(graded, diffuseColor.rgb, sandW);
           vec2 shAo = texture2D(uShade, (vWPos.xz - uSurfBox.xy) / uSurfBox.zw).rg;
           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.36, 0.41, 0.5), shAo.r) * (1.0 - 0.55 * shAo.g);
-          diffuseColor.rgb *= 1.0 - uContact.z * (1.0 - smoothstep(0.1, 0.75, distance(vWPos.xz, uContact.xy)));
+          float nearHim = distance(vWPos.xz, uContact.xy);
+          if (nearHim < 1.4) {
+            diffuseColor.rgb *= 1.0 - uContact.z * (1.0 - smoothstep(0.1, 0.75, nearHim));
+            for (int i = 0; i < 2; i ++) {
+              vec2 a = uSole[i].xy, ab = uSole[i].zw - a;
+              float d = distance(vWPos.xz, a + ab * clamp(dot(vWPos.xz - a, ab) / max(1e-4, dot(ab, ab)), 0.0, 1.0));
+              diffuseColor.rgb *= 1.0 - 0.82 * (i == 0 ? uSoleOn.x : uSoleOn.y) * (1.0 - smoothstep(0.045, 0.17, d));
+            }
+          }
         }
         #else
         {
@@ -1164,7 +1195,15 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
           vec2 shAo = texture2D(uShade, (vWPos.xz - uSurfBox.xy) / uSurfBox.zw).rg;
           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.36, 0.41, 0.5), shAo.r) * (1.0 - 0.55 * shAo.g);
           // the turf round the golfer's feet gets less sky
-          diffuseColor.rgb *= 1.0 - uContact.z * (1.0 - smoothstep(0.1, 0.75, distance(vWPos.xz, uContact.xy)));
+          float nearHim = distance(vWPos.xz, uContact.xy);
+          if (nearHim < 1.4) {
+            diffuseColor.rgb *= 1.0 - uContact.z * (1.0 - smoothstep(0.1, 0.75, nearHim));
+            for (int i = 0; i < 2; i ++) {
+              vec2 a = uSole[i].xy, ab = uSole[i].zw - a;
+              float d = distance(vWPos.xz, a + ab * clamp(dot(vWPos.xz - a, ab) / max(1e-4, dot(ab, ab)), 0.0, 1.0));
+              diffuseColor.rgb *= 1.0 - 0.82 * (i == 0 ? uSoleOn.x : uSoleOn.y) * (1.0 - smoothstep(0.045, 0.17, d));
+            }
+          }
         }
         #endif`
       )
@@ -1205,61 +1244,6 @@ function groundMaterial(map, opts = {}, cut = NO_CUT) {
 const vnoise3 = (x, y, z) => 0.5 + 0.25 * Math.sin(x * 1.7 + y * 2.3) * Math.cos(z * 1.9 - x * 0.7) + 0.25 * Math.sin(y * 3.1 + z * 2.7 + x * 0.4);
 
 const SNOW = new THREE.Color('#e9eef6');
-/** Real mountains, far off: crags and gullies with the sun on one side of them, and snow lying where it's high and not too steep. */
-function peaks(L, hole, cx, cz) {
-  const seg = 380;
-  const rows = 20;
-  const v = new Float32Array((seg + 1) * (rows + 1) * 3);
-  const idx = [];
-  const s = hole.seed % 9;
-  for (let i = 0; i <= seg; i++) {
-    const a = ((i % seg) / seg) * Math.PI * 2;
-    const [c, n] = [Math.cos(a), Math.sin(a)];
-    const big = THREE.MathUtils.smoothstep(fbm(c * 2.1 + 7, n * 2.1 + 7, 60 + s, 2), 0.3, 0.72);
-    for (let q = 0; q <= rows; q++) {
-      const t = q / rows;
-      const r = L.r + t * 330;
-      const [x, z] = [c * r, n * r];
-      const crag = 1 - Math.abs(2 * fbm(x / 150 + 40, z / 150 + 40, 71 + s, 4) - 1);
-      const up = THREE.MathUtils.smoothstep(t, 0, 0.9) * (1 - 0.5 * THREE.MathUtils.smoothstep(t, 0.9, 1));
-      const k = (i * (rows + 1) + q) * 3;
-      v[k] = cx + x;
-      v[k + 1] = -30 + (L.lo + (L.hi - L.lo) * big + 30) * up * (0.5 + 0.62 * crag ** 1.4);
-      v[k + 2] = cz + z;
-      if (i < seg && q < rows) {
-        const o = i * (rows + 1) + q;
-        idx.push(o, o + 1, o + rows + 1, o + 1, o + rows + 2, o + rows + 1);
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(v, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  const N = g.attributes.normal;
-  const col = new Float32Array(v.length);
-  const rock = new THREE.Color(L.col);
-  const wood = new THREE.Color('#2f4a3c');
-  const c = new THREE.Color();
-  const sun = new THREE.Vector3(SUN_DIR.value?.x ?? SUN_DIR.x, 0.55, SUN_DIR.value?.z ?? SUN_DIR.z).normalize();
-  for (let i = 0; i < N.count; i++) {
-    const flip = N.getY(i) < 0 ? -1 : 1;
-    const ny = Math.abs(N.getY(i));
-    const lit = Math.max(0, (N.getX(i) * sun.x + N.getZ(i) * sun.z) * flip + ny * sun.y);
-    const h = v[i * 3 + 1] / L.hi;
-    const w = fbm(v[i * 3] / 46, v[i * 3 + 2] / 46, 90 + s, 2) - 0.5;
-    c.copy(wood).lerp(rock, THREE.MathUtils.smoothstep(h + w * 0.25, 0.16, 0.34)).multiplyScalar(0.42 + 0.75 * lit);
-    const white = THREE.MathUtils.smoothstep(h + w * 0.34, L.snow, L.snow + 0.07) * THREE.MathUtils.smoothstep(ny, 0.3, 0.52);
-    c.lerp(rock.clone().copy(SNOW).multiplyScalar(0.5 + 0.55 * lit), white);
-    c.lerp(SKY_HORIZON, Math.min(0.9, L.haze + 0.4 * (1 - THREE.MathUtils.smoothstep(h, -0.05, 0.34))));
-    col.set([c.r, c.g, c.b], i * 3);
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide }));
-  m.renderOrder = 8;
-  m.frustumCulled = false;
-  return m;
-}
 const HILL = {
   bed: new THREE.Color('#5f5a48'),
   deep: new THREE.Color('#22303a'),
@@ -1436,6 +1420,7 @@ function waterMaterial() {
           uTime: { value: 0 },
           uDeep: { value: new THREE.Color('#0b2a33') },
           uShallow: { value: new THREE.Color('#2a5a4c') },
+          uBody: { value: 0 },
           uReflOn: { value: 0 },
         },
       ]),
@@ -1462,7 +1447,7 @@ function waterMaterial() {
         #include <fog_vertex>
       }`,
     fragmentShader: `
-      uniform float uTime; uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uShallow; uniform float uSkyReady;
+      uniform float uTime; uniform float uBody; uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uShallow; uniform float uSkyReady;
       uniform sampler2D uRefl; uniform float uReflOn;
       varying vec3 vW;
       varying vec4 vRefl;
@@ -1527,7 +1512,7 @@ function waterMaterial() {
           fres = 0.14 + 0.86 * pow(1.0 - max(dot(n, v), 0.0), 3.0);
         }
         vec3 body = mix(uShallow, uDeep, smoothstep(0.0, 0.7, vDepth));
-        vec3 col = mix(body, sky, clamp(fres, 0.0, uReflOn > 0.5 ? 0.92 : 0.85));
+        vec3 col = mix(body, sky, clamp(fres, 0.0, uReflOn > 0.5 ? 0.92 : 0.85) * (1.0 - uBody));
         col += vec3(1.0, 0.95, 0.85) * pow(max(dot(r, uSun), 0.0), 180.0) * 2.2;
         float shore = 1.0 - smoothstep(0.0, 0.06, vDepth);
         col = mix(col, vec3(0.08, 0.1, 0.06), shore * 0.5);
@@ -1594,9 +1579,9 @@ export const GROUND_TUNE = { PHOTO, SURF };
  * and of the light from the sky, the haze, and the sea's colour.
  */
 export const TIMES = {
-  morning: { label: 'Morning', sky: 'morning', az: 148, sun: 0xffe1b8, sunI: 2.6, hemi: [0xd4e5ff, 0x3a5228, 0.95], exposure: 1.08, fog: [110, 800], sea: ['#0b2934', '#16434e', '#3b7c75'] },
-  midday: { label: 'Midday', sky: 'midday', az: 140, sun: 0xffeccc, sunI: 3.0, hemi: [0xd9e8ff, 0x3a5228, 1.02], exposure: 1.1, fog: [150, 950], sea: ['#0a2430', '#123b46', '#3c7f76'] },
-  dusk: { label: 'Dusk', sky: 'evening', az: -146, sun: 0xffbd85, sunI: 3.8, hemi: [0xb9c3dc, 0x3a4a2c, 0.9], exposure: 1.12, fog: [110, 800], sea: ['#0d1f2c', '#1b3444', '#4a6a6a'] },
+  morning: { label: 'Morning', sky: 'morning', az: 148, sun: 0xffe1b8, sunI: 2.6, hemi: [0xd4e5ff, 0x3a5228, 0.95], exposure: 1.08, fog: [120, 1250], sea: ['#0b2934', '#16434e', '#3b7c75'] },
+  midday: { label: 'Midday', sky: 'midday', az: 140, sun: 0xffeccc, sunI: 3.0, hemi: [0xd9e8ff, 0x3a5228, 1.02], exposure: 1.1, fog: [150, 1500], sea: ['#0a2430', '#123b46', '#3c7f76'] },
+  dusk: { label: 'Dusk', sky: 'evening', az: -146, sun: 0xffbd85, sunI: 3.8, hemi: [0xb9c3dc, 0x3a4a2c, 1.15], exposure: 1.12, fog: [120, 1250], sea: ['#0d1f2c', '#1b3444', '#4a6a6a'] },
 };
 
 /**
@@ -1705,7 +1690,7 @@ export class ShotView {
         (this.kits ??= {}).woods = kit;
         if ((this.kitFor || 'woods') !== 'woods') return;
         this.treeKit = kit;
-        if (this.level) kit.near = kit.far.uniforms.uNear.value = LEVELS[this.level].trees;
+        if (this.level) kit.near = kit.far.uniforms.uNear.value = this.spec().trees;
         if (this.hole) this.replantTrees();
       })
       .catch((e) => console.warn('Realistic trees not loaded; keeping the simple ones.', e))
@@ -1714,10 +1699,11 @@ export class ShotView {
     this.scene = new THREE.Scene();
     this.sky = skyDome();
     this.scene.add(this.sky);
-    this.scene.fog = new THREE.Fog(SKY_HORIZON.clone(), 150, 950);
+    this.scene.fog = new THREE.Fog(SKY_HORIZON.clone(), 170, 1700);
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.05, 2500);
 
     this.gallery = new Gallery(this.scene, SUN_DIR);
+    this.gallery.warm = (g) => this.getReady(g);
     Object.assign(this.gallery, { renderer: this.renderer, camera: this.camera });
     this.hemi = new THREE.HemisphereLight(0xd9e8ff, 0x3a5228, 1.02);
     this.scene.add(this.hemi);
@@ -1796,6 +1782,8 @@ export class ShotView {
     }
     this.golfer.surface = (x, z) => this.surfaceAt(x, z);
     this.scene.add(this.golfer.root);
+    this.caddie = new Caddie(this); // (nobody yet: see standCaddie)
+    this.scene.add(this.caddie.group);
     this.teeBits = new TeeBits(); // markers and sign
     this.scene.add(this.teeBits.group);
     // the cover's soft sheen: the same studio light the club reflects
@@ -2032,7 +2020,7 @@ export class ShotView {
     const dry = arid(hole.land);
     PHOTO.uPhDry.value = hole.land === 'links' ? 1 : land?.dry || 0;
     if (dry || hole.rim) loadDesertFloor();
-    ROCK_ON.value = dry ? 2 : hole.world && (!land || land.shore?.cliff) ? 1 : 0;
+    ROCK_ON.value = land?.flat ? 0 : dry ? 2 : hole.world && (!land || land.shore?.cliff) ? 1 : 0;
     ROCK_PH.uRockTint.value.set(...(land?.rock || [1, 1, 1]), land?.rock && !land.shore ? 1 : 0);
     if (land?.rock) loadRockPhotos();
     this.useKit(hole.land || 'woods');
@@ -2051,6 +2039,8 @@ export class ShotView {
     const H = (this.hAt = this.terrain.heightAt);
     const flat = this.terrain.meshAt;
     const walls = !!hole.walls?.length;
+    this.pitched?.dispose();
+    this.pitched = null;
     this.fx.setGround(this.holeGroup, H);
 
     // Ground: the painted course draped over the terrain (with pond beds instead of the map's blue water).
@@ -2120,10 +2110,10 @@ export class ShotView {
     const sc = SURF.uSurf.value.image;
     this.surfData = { data: sc.getContext('2d').getImageData(0, 0, sc.width, sc.height).data, w: sc.width, h: sc.height, x: ground.x, y: ground.y, S: 2 };
     // (one field for every hole: a new one would mean building its shader again, a third of a second)
-    this.grass ??= new GrassField({ uShade: SURF.uShade, uSurfBox: SURF.uSurfBox, uContact: SURF.uContact, uGrade: PHOTO.uGrade, uRoughDk: PHOTO.uRoughDk, uSat: PHOTO.uSat });
+    this.grass ??= new GrassField({ uShade: SURF.uShade, uSurfBox: SURF.uSurfBox, uContact: SURF.uContact, uSole: SURF.uSole, uSoleOn: SURF.uSoleOn, uGrade: PHOTO.uGrade, uRoughDk: PHOTO.uRoughDk, uSat: PHOTO.uSat });
     this.grass.mesh.visible = false;
     this.grass.mesh.geometry.instanceCount = 0;
-    this.grass.density = LEVELS[this.level || 'high'].grass;
+    this.grass.density = this.spec().grass;
     this.grass.mesh.renderOrder = -3;
     this.holeGroup.add(this.grass.mesh);
 
@@ -2134,6 +2124,38 @@ export class ShotView {
     this.buildSlope(hole);
     this.freeOld(old);
     this.gallery.setHole(hole, H);
+    this.hold();
+  }
+
+  /**
+   * Something new to draw (another hole, or its trees arriving): nothing's drawn until the graphics card has the means to, all built side by
+   * side. (Drawn before then, each new thing would stop the whole game while it's built: seconds, somewhere new.)
+   */
+  hold() {
+    if (!this.settled) return; // (it's all still coming, as the game starts: see prepare)
+    const turn = (this.holding = (this.holding || 0) + 1);
+    this.prepared = this.mirrorReady = false;
+    const el = this.renderer.domElement;
+    const veil = setTimeout(() => (el.style.opacity = 0), 140);
+    this.stage.ready().then(async () => {
+      // (somewhere new, its trees are still growing: bare hills aren't shown while they do, unless they're a long time about it)
+      for (let i = 0; i < 50 && turn === this.holding && this.growing && this.growing === this.kitFor; i++) await new Promise((r) => setTimeout(r, 50));
+      if (turn !== this.holding) return clearTimeout(veil);
+      clearTimeout(veil);
+      el.style.opacity = '';
+      this.prepared = true;
+      this.placeLight();
+      await this.readyMirror();
+      if (turn !== this.holding) return;
+      this.mirrorReady = true;
+      this.touchAll();
+    });
+  }
+
+  /** The same for the water's mirror picture (its colours are stored another way). */
+  async readyMirror(root = this.scene) {
+    if (!this.refl.scale) return;
+    await this.stage.ready(root, this.refl.rt);
   }
 
   /** The light on people out on the course now, next to midday's. */
@@ -2200,6 +2222,8 @@ export class ShotView {
     const SEAM = 90;
     const rim = rimColors(img, ground, !desert);
     const cut = new THREE.Color();
+    const lawn = this.terrain.lawn;
+    const mown = new THREE.Color(land?.paint?.rough || '#4f7d3c');
     const s = hole.seed * 3 + 1;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
@@ -2212,7 +2236,8 @@ export class ShotView {
       // (on the property, the land is looked up once for both its height and its colour)
       const wd = hole.world ? hole.world(x, z) : null;
       let gy;
-      if (wd && !inside) {
+      const near = lawn ? lawn(x, z) : 0;
+      if (wd && !inside && !near) {
         const n = worldGround(hole, x, z, wd);
         gy = n.roll + n.broad;
       } else gy = H(x, z);
@@ -2230,6 +2255,7 @@ export class ShotView {
       } else if (desert && fbm(x / 13, z / 13, s + 5, 2) > 0.56) c.lerp(HILL.brush, 0.45); // (brush, too far off to draw)
       const off = Math.hypot(Math.max(0, ground.x - x, x - ground.x - ground.w), Math.max(0, ground.y - z, z - ground.y - ground.h));
       if (rim && off < SEAM && !(wd && (wd.sea || wd.h < 0.2 || wd.cliff > 0.35 || wd.beach > 0.25))) c.lerp(rim(x, z, cut), 1 - THREE.MathUtils.smoothstep(off, 0, SEAM));
+      if (near) c.lerp(mown, near);
       col[i * 3] = c.r;
       col[i * 3 + 1] = c.g;
       col[i * 3 + 2] = c.b;
@@ -2237,23 +2263,34 @@ export class ShotView {
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.computeVertexNormals();
     const hm = new THREE.MeshLambertMaterial({ vertexColors: true });
-    if (hole.world || desert) {
-      // (the far cliffs: the same rock as the near ones, on the steep faces)
+    const rocky = hole.world || (desert && !land?.flat);
+    {
+      // (what covers it: brush and grass in clumps, light and dark, or it's as smooth as a tablecloth. And the far cliffs: the same rock as the near ones, on the steep faces)
       DETAIL ??= detailTexture();
-      loadRockPhotos();
+      if (rocky) loadRockPhotos();
+      hm.customProgramCacheKey = () => (rocky ? 'hills rock' : 'hills');
       hm.onBeforeCompile = (sh) => {
         sh.uniforms.uDetail = { value: DETAIL };
+        sh.uniforms.uCover = { value: desert ? 0.7 : 1.15 };
         sh.uniforms.uRockOn = ROCK_ON;
         Object.assign(sh.uniforms, ROCK_PH);
         sh.vertexShader = sh.vertexShader
           .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;');
         sh.fragmentShader = sh.fragmentShader
-          .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform float uRockOn;\nvarying vec3 vWPos;\n' + ROCK_GLSL)
+          .replace('#include <common>', '#include <common>\nuniform sampler2D uDetail;\nuniform float uRockOn;\nuniform float uCover;\nvarying vec3 vWPos;\n' + (rocky ? ROCK_GLSL : ''))
           .replace(
             '#include <color_fragment>',
             `#include <color_fragment>
-            {
+            if (vWPos.y > 0.4) {
+              vec2 q = vWPos.xz;
+              float big = texture2D(uDetail, q / 310.0).r - 0.5;
+              float mid = texture2D(uDetail, (q.yx + 31.0) / 97.0).r - 0.5;
+              float fine = texture2D(uDetail, q / 29.0).r - 0.5;
+              float k = (big * 1.5 + mid * 1.5 + fine * 0.9) * uCover;
+              diffuseColor.rgb *= clamp(1.0 + k, 0.45, 1.6) * mix(vec3(1.0), vec3(1.1, 1.02, 0.88), clamp(k * 1.6, -1.0, 1.0));
+            }
+            ${rocky ? '' : '/*'}{
               vec3 wn = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
               if (wn.y < 0.0) wn = -wn;
               if (uRockOn > 1.5) {
@@ -2266,7 +2303,7 @@ export class ShotView {
                 float rockW = 1.0 - smoothstep(0.45, 0.75, wn.y);
                 if (rockW > 0.01) diffuseColor.rgb = mix(diffuseColor.rgb, rockTone(vWPos, wn, uDetail), rockW);
               }
-            }`
+            }${rocky ? '' : '*/'}`
           );
       };
     }
@@ -2591,6 +2628,9 @@ export class ShotView {
     const H = this.hAt;
     this.waterMats = [];
     this.waterBodies = [];
+    // (a bunker by a pond can be dug lower than the water: it's dry, all the same)
+    const near = hole.bunkers.map((b) => [b.cx, b.cy, Math.max(b.rx, b.ry) * 1.5 + 3]);
+    const inSand = (this.inSand = (x, y) => near.some(([a, b, r]) => Math.abs(x - a) < r && Math.abs(y - b) < r) && courseAt(hole, x, y) === 'bunker');
     (hole.water || []).forEach((wd, wi) => {
       if (wd.line) return this.buildRiver(wd, this.terrain.ponds[wi]);
       const level = (this.terrain.waterLevelAt(wd.cx, wd.cy) ?? WATER_LEVEL) + 0.04;
@@ -2618,6 +2658,7 @@ export class ShotView {
         // the water stops at the oval of ground the terrain keeps up at this pond's bank, so it can't
         // spill out over lower ground beyond (such as the hollow of a lower pond next to it)
         if (me && T.pondOut && T.pondOut(me, x, y) > 0) depth[i] = -0.05;
+        if (depth[i] > 0 && inSand(x, y)) depth[i] = -0.05;
       }
       geo.setAttribute('depth', new THREE.BufferAttribute(depth, 1));
       if (me?.walled) {
@@ -2628,6 +2669,7 @@ export class ShotView {
         this.holeGroup.add(bed);
       }
       const mat = waterMaterial();
+      this.tintPool(mat);
       const m = new THREE.Mesh(geo, mat);
       m.renderOrder = 1;
       this.waterMats.push(mat);
@@ -2644,6 +2686,10 @@ export class ShotView {
       o.traverse((m) => m.isMesh && lite(m.material));
       this.holeGroup.add(o);
     };
+    this.stoneMat ??= new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.site = hole.landmark ? landmark(hole, this.hAt) : null;
+    if (this.site) add(this.site);
+    if (LANDS[hole.land]?.fences) add(fences(hole, this.hAt, (x, y) => distToPolyline(x, y, hole.centerline), (x, y) => openGround(hole, x, y, 2)));
     if (hole.walls?.length) pondWalls(hole, this.terrain).forEach(add);
     for (const b of hole.bridges || []) add(bridge(b, hole, this.terrain));
     if (hole.stands?.list.length && (hole.stands.always || this.bigDay)) {
@@ -2660,6 +2706,7 @@ export class ShotView {
     const T = this.terrain;
     const level = (me?.level ?? WATER_LEVEL) + 0.04;
     const line = wd.line;
+    const joined = T.ponds.filter((p) => p.joins != null && T.ponds[p.joins] === me); // (the ponds it runs into: theirs is the water there)
     const W = Math.ceil(wd.hw * 1.15 + 8);
     const n = line.length;
     const m = W * 2 + 1;
@@ -2679,6 +2726,7 @@ export class ShotView {
         const lv = me?.world ? this.hole.waterLevel(x, y) + 0.04 : level;
         pos.set([x, lv, y], q * 3);
         depth[q] = me && T.pondOut(me, x, y) > 0 ? -0.05 : lv - H(x, y);
+        if (depth[q] > 0 && (this.inSand(x, y) || joined.some((p) => T.pondOut(p, x, y) <= 0))) depth[q] = -0.05;
         // at its mouth it melts away into the sea (it would end there in a straight edge, lying on the waves)
         if (this.hole.coastDist) depth[q] = Math.min(depth[q], Math.max(-0.05, (this.hole.coastDist(x, y) + 8) * 0.0032));
       }
@@ -2696,6 +2744,7 @@ export class ShotView {
     geo.setIndex(idx);
     geo.computeVertexNormals();
     const mat = waterMaterial();
+    this.tintPool(mat);
     mat.side = THREE.DoubleSide; // (the band's triangles face whichever way the line runs)
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 1;
@@ -2857,6 +2906,7 @@ export class ShotView {
     this.timeKey = key in TIMES ? key : 'midday';
     if (!this.hole) return;
     this.applyTime(this.hole);
+    this.buildRidges(this.hole);
     if (this.forest) {
       if (SURF.uShade.value !== NO_SHADE) SURF.uShade.value.dispose();
       SURF.uShade.value = treeShade(this.forest.plants, SURF.uSurfBox.value, SUN_DIR, this.hole);
@@ -2882,7 +2932,7 @@ export class ShotView {
     this.gallery.setLight(this.crowdLight(), this.sun, this.hemi);
     const fog = LANDS[hole.land]?.fog;
     this.scene.fog.near = fog ? fog[0] * (t.fog[0] / 150) : t.fog[0];
-    this.scene.fog.far = fog ? fog[1] * (t.fog[1] / 950) : t.fog[1];
+    this.scene.fog.far = fog ? fog[1] * (t.fog[1] / 1500) : t.fog[1];
     this.hazeAt = [this.scene.fog.near, this.scene.fog.far];
     this.clearer = -1;
     this.seaColors = t.sea;
@@ -2893,6 +2943,14 @@ export class ShotView {
       u.uMid.value.set(this.seaOf(1));
       u.uShallow.value.set(this.seaOf(2));
     }
+  }
+  /** Ponds of their own colour (an old quarry's, a glacier's). */
+  tintPool(mat) {
+    const p = LANDS[this.hole?.land]?.pool;
+    if (!p) return;
+    mat.uniforms.uDeep.value.set(p[0]);
+    mat.uniforms.uShallow.value.set(p[1]);
+    mat.uniforms.uBody.value = p[2] ?? 0.5; // (stone dust in it: seen whatever's mirrored)
   }
   seaOf(i) {
     const c = new THREE.Color(this.seaColors[i]);
@@ -2923,6 +2981,7 @@ export class ShotView {
       if (!this.prepared) return void this.fitShadow(); // (his reflections come once the course is up: they'd hold it back)
       const env = ((this.envs ??= {})[this.timeKey] ??= this.skyEnv(ground));
       this.golfer.setEnv(env, scale);
+      this.caddie.setEnv(env, scale);
       this.ball.material.envMap = env;
       this.ball.material.envMapIntensity = scale;
     }
@@ -3120,11 +3179,13 @@ export class ShotView {
     this.kitFor = land;
     this.kits ??= {};
     this.treeKit = this.kits[land] || null;
-    if (this.treeKit) return void (this.treeKit.near = this.treeKit.far.uniforms.uNear.value = LEVELS[this.level || 'high'].trees);
+    if (this.treeKit) return void (this.treeKit.near = this.treeKit.far.uniforms.uNear.value = this.spec().trees);
     if (land === 'woods') return; // (those load as the game starts: see the constructor)
+    this.growing = land;
     loadTreeKit(this.renderer, land)
       .then((kit) => {
         this.kits[land] = kit;
+        if (this.growing === land) this.growing = null;
         if (this.kitFor !== land) return;
         // (a few countries' worth of plants is plenty to hold on to)
         this.kitsHad = [land, ...(this.kitsHad || []).filter((q) => q !== land)];
@@ -3133,10 +3194,14 @@ export class ShotView {
           dropTreeKit(q);
         }
         this.treeKit = kit;
-        if (this.level) kit.near = kit.far.uniforms.uNear.value = LEVELS[this.level].trees;
+        if (this.level) kit.near = kit.far.uniforms.uNear.value = this.spec().trees;
         if (this.hole) this.replantTrees();
+        this.hold();
       })
-      .catch((e) => console.warn('Plants not loaded.', e));
+      .catch((e) => {
+        if (this.growing === land) this.growing = null;
+        console.warn('Plants not loaded.', e);
+      });
   }
 
   buildTrees(hole) {
@@ -3250,11 +3315,11 @@ export class ShotView {
       if (out < 38 || out > 290) continue;
       if (rnd() > 0.85 - out / 600) continue;
       const r = 4.5 + rnd() * 5;
-      if (wet(x, y, r) || bare(x, y)) continue;
+      if (wet(x, y, r) || bare(x, y) || hides(hole, x, y, r) || kept(hole, x, y, r)) continue;
       far.push({ x, y, r, h: r * 2.3 + 4 + rnd() * 6, v: Math.floor(rnd() * 8), rot: rnd() * Math.PI * 2, pine: rnd() < pineShare });
     }
 
-    this.treeData = [...list, ...this.woodsFill(hole, list, rnd), ...far];
+    this.treeData = [...list, ...this.woodsFill(hole, list, rnd).filter((t) => !hides(hole, t.x, t.y, t.r) && !kept(hole, t.x, t.y, t.r)), ...far];
     if (country) {
       // (every one of them something that grows here; and the moss that hangs from some of them)
       for (const t of this.treeData) dress(t, hole);
@@ -3333,95 +3398,58 @@ export class ShotView {
     make(far, 1, false, 2);
   }
 
-  /** Far-off ridges behind the woods: wooded hills fading into the haze, two layers deep. */
+  /** What's on the horizon (backdrop.js): made once for the hole and this time of day. */
   buildRidges(hole) {
+    const B = (this.backdrop ??= new Backdrop(this.renderer));
+    const t = TIMES[this.timeKey] || TIMES.midday;
     const { w, h } = hole.bounds;
-    const cx = w / 2;
-    const cz = h / 2;
+    const at = { x: w / 2, y: h / 2 };
+    const cl = hole.centerline;
+    // the way you look at the green: its last stretch
+    const [e, d] = [cl[cl.length - 1], cl[Math.max(0, cl.length - 3)]];
+    const ahead = Math.atan2(e[1] - d[1], e[0] - d[0]);
+    const star = (DESIGNS[hole.land]?.sig[0] ?? { coast: 6, desert: 2, links: 7 }[hole.land || 'coast']) === hole.number;
     const rnd = mulberry32(hole.seed * 41 + 5);
-    const layers = LANDS[hole.land]?.ridges || [
-      { r: 720, lo: 45, hi: 120, haze: 0.3, col: 0x2a5236 },
-      { r: 1050, lo: 95, hi: 230, haze: 0.3, col: 0x1d5560 },
-    ];
-    for (const L of layers) {
-      const onLand = !!hole.frame;
-      if (onLand && L.r < 900) continue; // (the property's own hills stand in for the nearer ridge)
-      if (L.peaks) {
-        this.holeGroup.add(peaks(L, hole, cx, cz));
-        continue;
+    const open = hole.sea || hole.frame ? (a) => {
+      let k = 1;
+      if (hole.sea) {
+        // (out to sea there's nothing; they come down to the shore either side)
+        let near = 1e9;
+        for (const q of [-0.16, -0.08, 0, 0.08, 0.16]) near = Math.min(near, hole.coastDist(at.x + Math.cos(a + q) * 1050, at.y + Math.sin(a + q) * 1050));
+        k = Math.max(LANDS[hole.land]?.across || 0, THREE.MathUtils.smoothstep(near, 40, 330));
       }
-      const seg = L.mesa ? 220 : 420;
-      const ph = [rnd() * 9, rnd() * 9, rnd() * 9];
-      const v = [];
-      const col = [];
-      const idx = [];
-      const base = new THREE.Color(L.col).lerp(SKY_HORIZON, L.haze);
-      const top = new THREE.Color(L.col).lerp(SKY_HORIZON, L.haze - 0.08);
-      for (let i = 0; i <= seg; i++) {
-        const a = (i / seg) * Math.PI * 2;
-        const n = 0.5 + 0.3 * Math.sin(a * 3 + ph[0]) + 0.15 * Math.sin(a * 7 + ph[1]) + 0.05 * Math.sin(a * 19 + ph[2]) + (rnd() - 0.5) * 0.04;
-        let k01 = Math.max(0, Math.min(1, n));
-        // (tables of rock: sheer sides, level tops, at two or three heights)
-        if (L.mesa) k01 += ((Math.floor(k01 * 4) + Math.min(1, ((k01 * 4) % 1) * 5)) / 4 - 0.08 - k01) * L.mesa;
-        let y = L.lo + (L.hi - L.lo) * k01;
-        // (mountains: spurs and gullies, and sharp along the top)
-        if (L.spur) y += (L.hi - L.lo) * 0.09 * L.spur * (Math.abs(Math.sin(a * 9 + ph[0])) * 0.5 + Math.abs(Math.sin(a * 21 + ph[1])) * 0.3 + Math.abs(Math.sin(a * 47 + ph[2])) * 0.2 * (L.sharp ?? 0.4) + (rnd() - 0.5) * 0.12 - 0.4);
-        if (hole.sea) {
-          // (out to sea there's nothing; they come down to the shore either side)
-          let near = 1e9;
-          for (const d of [-0.16, -0.08, 0, 0.08, 0.16]) near = Math.min(near, hole.coastDist(cx + Math.cos(a + d) * L.r, cz + Math.sin(a + d) * L.r));
-          y = -30 + (y + 30) * THREE.MathUtils.smoothstep(near, 40, 330);
-        }
-        const x = cx + Math.cos(a) * L.r;
-        const z = cz + Math.sin(a) * L.r;
-        if (onLand) {
-          const [px, py] = hole.frame.toProp(x, z);
-          const sk = skylineAt(px, py) * (L.r > 900 ? 1.25 : 0.7);
-          // only real mountains: where the skyline is low (along the coast) the ring drops out of sight,
-          // or from up high (the ball's flight) its top shows as a thin grey shelf floating over the land
-          const k = Math.min(1, Math.max(0, (sk - 40) / 50));
-          y = -30 + (sk + 30) * k * k * (3 - 2 * k);
-        }
-        if (L.mesa) {
-          const rows = 6;
-          const lit = 1 + 0.1 * Math.cos(a - 2.4 + 0.9 * Math.sin(a * 23 + ph[1]));
-          for (let q = 0; q <= rows; q++) {
-            v.push(x, -30 + ((y + 30) * q) / rows, z);
-            const k = lit * (q % 2 ? 1.05 : 0.93);
-            col.push(base.r * k, base.g * k, base.b * k);
-            if (i < seg && q < rows) {
-              const o = i * (rows + 1) + q;
-              idx.push(o, o + 1, o + rows + 1, o + 1, o + rows + 2, o + rows + 1);
-            }
-          }
-          continue;
-        }
-        // (wooded hills, one shoulder behind another: spurs running down them, the near side of each a little darker, and thicker air low down)
-        const rough = (q) => 0.5 * Math.sin(a * 11 + ph[0] + q) + 0.3 * Math.sin(a * 29 + ph[1] - q * 2) + 0.2 * Math.sin(a * 61 + ph[2] + q * 3);
-        if (y > -20) y += (y + 30) * 0.07 * rough(0) + (rnd() - 0.5) * 2.2;
-        const rows = L.snow ? 14 : 7;
-        for (let q = 0; q <= rows; q++) {
-          const up = q / rows;
-          // (snow on the tops, further down the gullies)
-          const white = L.snow ? THREE.MathUtils.smoothstep((up * (y + 30)) / (L.hi * 1.1) + 0.13 * rough(up * 5) + (rnd() - 0.5) * 0.09, L.snow + 0.06, L.snow + 0.2) * (0.62 + 0.3 * Math.sin(a * 37 + up * 7 + ph[1])) : 0;
-          v.push(x, -30 + (y + 30) * up, z);
-          const spur = 1 + 0.13 * rough((1 - up) * 2.6) * (0.35 + up * 0.65) + (rnd() - 0.5) * 0.05;
-          const hz = 0.34 * (1 - up) ** 1.4;
-          for (const c of ['r', 'g', 'b']) col.push(((base[c] + (top[c] - base[c]) * up) * spur * (1 - white) + SNOW[c] * white) * (1 - hz) + SKY_HORIZON[c] * hz * 0.9);
-          if (i < seg && q < rows) {
-            const k = i * (rows + 1) + q;
-            idx.push(k, k + 1, k + rows + 1, k + 1, k + rows + 2, k + rows + 1);
-          }
-        }
+      if (hole.frame) {
+        const [px, py] = hole.frame.toProp(at.x + Math.cos(a) * 1050, at.y + Math.sin(a) * 1050);
+        k *= THREE.MathUtils.smoothstep(skylineAt(px, py), 20, 90);
       }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
-      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-      g.setIndex(idx);
-      const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide }));
-      mesh.renderOrder = 8; // (after what's in front of it)
-      mesh.frustumCulled = false;
-      this.holeGroup.add(mesh);
+      return k;
+    } : null;
+    // the famous one: dead behind the green on the hole that's known for it, off to one side on most of the rest
+    const hero = star ? 0.05 : (rnd() < 0.5 ? -1 : 1) * (0.22 + rnd() * 1.3);
+    const sunC = new THREE.Color(t.sun).multiplyScalar(t.sunI * 0.4);
+    const mesh = B.bake(farOf(hole.land || 'coast'), {
+      seed: [...(hole.land || 'coast')].reduce((n, c) => n * 7 + c.charCodeAt(0), 3), at, ahead, hero, open,
+      sun: SUN_DIR.clone(), sunC, skyC: new THREE.Color(t.hemi[0]).multiplyScalar(t.hemi[2] * 0.3), haze: SKY_HORIZON, air: SKY_HORIZON.clone().lerp(new THREE.Color('#7f9cc0'), 0.5),
+    });
+    this.holeGroup.add(mesh);
+    // (and on the Florida courses, whatever lives in the water)
+    this.wild = gators(hole, this.terrain, this.everyGator);
+    if (this.wild) {
+      this.wild.traverse((m) => m.isMesh && lite(m.material));
+      this.wild.visible = (this.skyAmount ?? 1) > 0; // (off along with what's in the sky)
+      this.holeGroup.add(this.wild);
+    }
+    this.skylife ??= new SkyLife(this.scene, { uniforms: SKY, lookup: SKY_LOOKUP });
+    this.skylife.level(this.skyAmount ?? 1);
+    this.skylife.set(hole, { at: { x: hole.green?.cx ?? at.x, y: hole.green?.cy ?? at.y }, ahead, star, time: this.timeKey, haze: SKY_HORIZON });
+    if (LANDS[hole.land]?.city) {
+      // (over the water, where there's most of it; on the holes inland, ahead and to one side)
+      const wet = (a) => (hole.sea ? -hole.coastDist(at.x + Math.cos(a) * 700, at.y + Math.sin(a) * 700) : 0);
+      let way = ahead + (star ? 0.16 : hero > 0 ? 0.5 : -0.5);
+      if (hole.sea) for (let q = -1; q <= 1; q += 0.1) if (wet(ahead + q) > 60 && Math.abs(q) < Math.abs(way - ahead) + (wet(way) > 60 ? 0 : 9)) way = ahead + q + Math.sign(q || 1) * 0.04;
+      const s = skyline(at, way + Math.PI / 2, SKY_HORIZON, this.timeKey === 'dusk' ? 1 : 0);
+      s.traverse((m) => m.isMesh && lite(m.material));
+      this.holeGroup.add(s);
     }
   }
 
@@ -3683,7 +3711,7 @@ export class ShotView {
     this.mode = 'address';
     if (G.lie === 'tee' && this.teeFor !== this.hole) {
       this.teeFor = this.hole;
-      this.teeBits.place(G.ball, G.aim, this.hAt, SUN_DIR, G.mode === 'range' ? null : { number: G.hole.number, par: G.hole.par, length: G.hole.length, name: G.hole.name });
+      this.teeBits.place(G.ball, G.aim, this.hAt, SUN_DIR, G.mode === 'range' ? null : { number: G.hole.number, par: G.hole.par, length: G.hole.length, name: G.hole.name, land: G.hole.land, trees: G.hole.trees, wet: (x, y) => courseAt(G.hole, x, y) === 'water' });
     }
     this.ball.visible = true;
     this.userYaw = 0;
@@ -3692,6 +3720,7 @@ export class ShotView {
     this.trailPts = [];
     this.paintPatch(G.ball.x, G.ball.y);
     this.snapCamera = true;
+    this.caddie.stale = true;
   }
 
   /**
@@ -4019,6 +4048,7 @@ export class ShotView {
     const { lids } = go.m || {};
     const shut = lids?.visible;
     if (lids) lids.visible = false;
+    if (go.m?.mimic) go.m.mimic.lids = 0;
     r.shadowMap.needsUpdate = true;
     go.m?.head?.detail(2600, true);
     const at = neck[1] ? new THREE.Vector3().setFromMatrixPosition(neck[1].matrixWorld) : go.root.localToWorld(new THREE.Vector3(0, 1.72, 0.12));
@@ -4141,6 +4171,7 @@ export class ShotView {
     const { lids } = go.m || {};
     const shut = lids?.visible;
     if (lids) lids.visible = false;
+    if (go.m?.mimic) go.m.mimic.lids = 0;
     go.m?.head?.detail(2600, true);
     r.shadowMap.needsUpdate = true;
     const vp = r.getViewport(new THREE.Vector4());
@@ -4192,6 +4223,7 @@ export class ShotView {
       this.golfer.root.position.copy(gp);
     }
     this.trailPts = [];
+    this.caddie.stale = true;
     return this.cutToGolfer(scene, true);
   }
 
@@ -4314,7 +4346,7 @@ export class ShotView {
    * tee box, torn grass out of the rough, sand out of a bunker. The divot points the way the club was
    * swinging (path, degrees: + is out to the right) and is as big as the swing (power).
    */
-  impactFx({ x, y, aim, lie, club, label, path = 0, power = 1, replay = false }) {
+  impactFx({ x, y, aim, lie, club, label, path = 0, power = 1, entry = null, ball = null, replay = false }) {
     if (club.putter) return;
     this.fx.noMarks = replay;
     const at = new THREE.Vector3(x, this.hAt(x, y), y);
@@ -4322,7 +4354,9 @@ export class ShotView {
     const iron = !club.wood;
     const clean = label !== 'Topped' && label !== 'Thin';
     const fat = label === 'Heavy' || label === 'Chunked';
-    if (lie === 'waste') {
+    this.fx.sandy(LANDS[this.hole?.land]?.sand);
+    if (entry != null && lie === 'bunker') this.fx.splashOut(at, fwd3(aim), entry, ball, label);
+    else if (lie === 'waste') {
       this.fx.sand('picked', at, f);
     } else if (lie === 'bunker') {
       const wedge = club.wedge;
@@ -4351,9 +4385,22 @@ export class ShotView {
     this.fx.splash(!air || Math.hypot(hs, v.y) < 5 ? 'plop' : -v.y > 0.6 * hs ? 'plunge' : 'skip', at, v);
   }
 
+  /** A ball down on the green: the mark it makes there. e: the landing, from the physics. Gives the mark, if it's made one worth seeing. */
+  pitch(e) {
+    const M = markOf(e.speed, Math.hypot(e.vx, e.vy), e.back);
+    if (!M) return null;
+    this.pitched?.dispose();
+    const l = Math.hypot(e.vx, e.vy) || 1;
+    this.pitched = new PitchMark(M, { x: e.x, z: e.y }, { x: e.vx / l, z: e.vy / l }, this.hAt, LANDS[this.hole.land]?.paint?.green || '#88c55b');
+    this.pitched.group.traverse((m) => m.isMesh && lite(m.material));
+    this.holeGroup.add(this.pitched.group);
+    return M;
+  }
+
   /** A ball dropping into a bunker (speed in m/s). */
   sandLandFx(x, y, speed, replay = false) {
     this.fx.noMarks = replay;
+    this.fx.sandy(LANDS[this.hole?.land]?.sand);
     this.fx.sandLand(new THREE.Vector3(x, this.hAt(x, y), y), speed * 1.09);
     this.fx.noMarks = false;
   }
@@ -4499,7 +4546,7 @@ export class ShotView {
     }
     {
       const h = Math.max(0, ballY - BALL_R - groundY); // how high the ball is off the ground
-      const show = !sunk && G.state !== 'holed' && G.state !== 'done' && this.ball.visible && h < 8 && this.mode !== 'pov';
+      const show = b.z > -BALL_R * 0.3 && !sunk && G.state !== 'holed' && G.state !== 'done' && this.ball.visible && h < 8 && this.mode !== 'pov';
       this.ballShadow.visible = show;
       if (show) {
         const k = this.ball.scale.x;
@@ -4511,6 +4558,8 @@ export class ShotView {
     const M = this.golfer.mood;
     const pick = M?.A.grab && !M.A.ball ? M : null;
     const sets = !!pick?.A.sets; // (he's putting it in, the ball on it, not taking it out)
+    // (the turf going back in under his hand)
+    if (M?.A.mends && this.pitched) this.pitched.mend(THREE.MathUtils.clamp((M.t - M.A.mends[0]) / (M.A.mends[1] - M.A.mends[0]), this.pitched.t, 1));
     if (sets) this.tee.visible = onTee;
     else if (pick) {
       // …and in his fingers, till it goes in his pocket
@@ -4536,6 +4585,8 @@ export class ShotView {
     this.standOn(gp, D, base, now);
     this.golfer.root.position.copy(gp);
     this.golfer.root.rotation.y = Math.atan2(D.x, D.z);
+    if (this.confab && !this.onGolfer) this.endConfab();
+    this.confab?.root(this.golfer.root);
     this.golfer.wind.set(G.wind?.vx || 0, 0, G.wind?.vy || 0).multiplyScalar(0.9144);
     this.golfer.narrow = this.portrait;
     // the picture behind him may be kept while the ball's at rest, and freshened unless he's in mid-swing
@@ -4552,6 +4603,7 @@ export class ShotView {
     // (not posed or drawn while the camera is elsewhere: see below)
     const posed = this.golfer.root.visible;
     if (posed) this.golfer.pose(swing);
+    this.confab?.faces(dt);
     this.fx.update(dt, this.camera, this.stage.h || this.renderer.domElement.height);
     this.gallery.group.visible = this.gallery.count > 0 && G.state !== 'title' && !this.titleCam;
     this.gallery.update(dt, this.ball.position, this.stage.keeping && this.stage.strip >= 0);
@@ -4663,7 +4715,22 @@ export class ShotView {
       this.lastBall = bp.clone();
       const toCup = pin3.distanceTo(bp);
       const near = clamp01(1 - (toCup - 0.6) / 3.5); // 0 far … 1 at the cup
-      if (G.state === 'holed' || G.state === 'done') {
+      const B = G.closeUp !== false && G.shot?.brink;
+      const late = B && (G.state === 'moving' ? G.shot.t > B.t - 1.25 && (G.shot.t < B.end + 0.5 || toCup < 0.9) : toCup < 0.9);
+      if (late && !this.rimmed) this.snapCamera = true;
+      this.rimmed = !!late;
+      if (late) {
+        // right down by the hole, off to one side of its line: the ball comes in across the picture, and every blade it leans on is there to see
+        const dir = new THREE.Vector3(B.dir.x, 0, B.dir.y);
+        const off = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(B.side);
+        const on = G.state === 'moving' ? 1 : 0;
+        const k = tall ? 1.25 : 1;
+        pos = pin3.clone().addScaledVector(dir, 0.34 * k).addScaledVector(off, 0.6 * k).addScaledVector(UP, (on ? 0.33 : 0.46) * k);
+        // (the ball and the hole both in the picture, and closer and closer on them as it gets there; the hole low in it, clear of what's said about it)
+        look = pin3.clone().lerp(bp, 0.5 - 0.25 * clamp01((0.6 - toCup) / 0.45)).addScaledVector(UP, on ? 0.03 : 0.075);
+        const across = pin3.clone().sub(pos).angleTo(bp.clone().sub(pos));
+        this.rimFov = Math.max(tall ? 40 : 25, Math.min(64, THREE.MathUtils.radToDeg(across) / Math.min(1, this.camera.aspect * 0.8) + 15));
+      } else if (G.state === 'holed' || G.state === 'done') {
         // Look down into the cup.
         pos = pin3.clone().addScaledVector(this.puttDir, -0.75).addScaledVector(UP, 0.55);
         look = pin3.clone().addScaledVector(UP, -0.06);
@@ -4683,7 +4750,7 @@ export class ShotView {
         const e = this.fixed.eye();
         look.copy(e.look);
         this.fixed.fov = e.fov;
-      } else if (this.onGolfer) this.keepIn(look, dt);
+      } else if (this.onGolfer && !this.fixed.confab) this.keepIn(look, dt);
       if (this.fixed.frame) {
         // The flag stays in the picture and the ball drops into it (as a TV greenside camera does):
         // turn towards the ball only as far as keeps the flag in frame, and only as far as needed.
@@ -4808,6 +4875,7 @@ export class ShotView {
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
     this.sky.position.copy(this.camPos);
+    this.backdrop?.follow(this.camPos);
     // (while the course is kept, the wind on it goes by when it was last painted)
     const airT = this.stage.keeping ? this.stage.time : now / 1000;
     this.nowS = now / 1000;
@@ -4817,6 +4885,8 @@ export class ShotView {
       this.ocean.material.uniforms.uTime.value = airT;
       this.ocean.material.uniforms.uWind.value = G.wind?.mph ?? 8;
     }
+    this.skylife?.update(this.camPos, airT);
+    this.wild?.userData.go(airT);
     if (this.hole?.world) { // (by the sea)
       this.birds ??= new Birds(this.scene);
       if (this.birds.hole !== this.hole) {
@@ -4832,6 +4902,7 @@ export class ShotView {
     if (this.mode === 'pov') targetFov = Math.max(this.baseFov, 72);
     if (this.mode === 'fixed') targetFov = this.fixed.fov ? this.fixed.fov : this.fixed.name === 'cup' ? Math.max(this.baseFov, 74) : this.fixed.name === 'hole' ? this.baseFov * 0.8 : this.fixed.frame ? (G.shot?.phase === 'flight' || !G.shot ? this.baseFov * 0.72 : Math.min(this.baseFov * 1.1, Math.max(this.baseFov * 0.56, this.fixed.fitFov || 0))) : this.baseFov; // (easing in once it's down, as far as keeps ball and flag in)
     if (this.mode === 'read') targetFov = this.baseFov * 0.85;
+    if (this.rimmed && this.mode === 'flight' && putt) this.camera.fov = targetFov = this.snapped ? this.rimFov : this.camera.fov + (this.rimFov - this.camera.fov) * Math.min(1, dt * 6);
     if (fb) targetFov = this.portrait ? 62 : 48;
     if (this._title && (fb || this.onGolfer) && this.snapped) this.camera.fov = targetFov; // (cuts, not zooms)
     // in the cup the flagstick would be right in your face; reading, the golfer steps away
@@ -4841,7 +4912,9 @@ export class ShotView {
     if (this.stick) this.stick.visible = this.flag.visible = this.ferrule.visible = !cupCam && !G.pinOut && !G.tap && !this.golfer.mood?.A.cup;
     const here = this.mode !== 'read';
     // (darker turf round the golfer's feet, in the ground and grass shaders: none while they're away)
-    SURF.uContact.value.set(this.golfer.root.position.x, this.golfer.root.position.z, here && this.golfer.shown ? 0.4 : 0); // (nor before he's arrived)
+    SURF.uContact.value.set(this.golfer.root.position.x, this.golfer.root.position.z, here && this.golfer.shown ? 0.26 : 0); // (nor before he's arrived)
+    if (here && this.golfer.shown) this.golfer.soles(SURF.uSole.value, SURF.uSoleOn.value);
+    else SURF.uSoleOn.value.set(0, 0);
     // from inside the ball you don't see the ball
     this.ball.visible = !(this.mode === 'pov' && G.state === 'moving') && !this.hideBall;
     this.updateGhosts(dt);
@@ -4859,6 +4932,7 @@ export class ShotView {
     (this._around ??= new THREE.Sphere()).set(gp, 7);
     this.golfer.root.visible = here && (this.onGolfer || this._view.intersectsSphere(this._around));
     if (this.golfer.root.visible && !posed) this.golfer.pose(swing);
+    if (this.confab && this.golfer.root.visible && !posed) this.confab.faces(dt);
     if (out) {
       this.golfer.fingertips(this.tee.position);
       if (sets) this.ball.position.copy(this.tee.position).y += BALL_R;
@@ -4866,6 +4940,7 @@ export class ShotView {
     if (M?.A.ball && M.t >= M.A.grab) this.golfer.fingertips(this.ball.position); // (out of the hole, and in his hand)
     this.golfer.chinUp(this._dressing && this.titleCam ? (this.closeUp ? 1 : 0.55) : 0, dt);
     this.golfer.detail(this.camera);
+    this.minderCaddie(dt, G);
 
     // Keep the ball at least ~3 px on screen so it can be followed.
     const dcam = this.camera.position.distanceTo(this.ball.position);
@@ -4909,30 +4984,28 @@ export class ShotView {
       this.prepared = true;
       this.placeLight();
       // then, in the background, the same again for the water's mirror picture (its colours are stored another way)
-      if (!this.refl.scale) return void ((this.mirrorReady = true), this.warmClubs(), this.touchAll()); // (there isn't one)
-      const r = this.renderer;
-      const was = r.getRenderTarget();
-      r.setRenderTarget(this.refl.rt);
-      const more = r.compileAsync(this.scene, this.camera);
-      r.setRenderTarget(was);
-      await Promise.race([more, new Promise((ok) => setTimeout(ok, 15000))]);
-      this.mirrorReady = true;
+      this.settled = true;
+      const turn = this.holding;
+      await this.readyMirror();
+      if (turn === this.holding) this.mirrorReady = true;
       this.warmClubs();
       this.touchAll();
     })(), this.golfer.whenIn]);
     return this.whenReady;
   }
 
+  /** Something that comes along later: everything it's drawn with, for the picture itself and then for the water's mirror. */
+  async getReady(root) {
+    await this.whenReady;
+    await this.stage.ready(root);
+    await this.readyMirror(root);
+  }
+
   /** The same for his reflection in the water, which he's left out of until it's done. */
   async mirrorGolfer(root) {
     await this.whenReady;
     if (!this.refl.scale) return void (this.inMirror = root);
-    const r = this.renderer;
-    const was = r.getRenderTarget();
-    r.setRenderTarget(this.refl.rt);
-    const done = r.compileAsync(this.golfer.root, this.camera, this.scene);
-    r.setRenderTarget(was);
-    await done;
+    await this.stage.ready(this.golfer.root, this.refl.rt);
     this.inMirror = root;
   }
 
@@ -5008,6 +5081,19 @@ export class ShotView {
       await rest();
       await warmClubs(rest);
       await this.golfer.warmClubs(CLUBS, (all) => this.stage.ready(all), rest);
+      // (the marks a shot leaves, and the birds)
+      await rest();
+      this.birds ??= new Birds(this.scene);
+      const bits = (this.bits = this.fx.samples());
+      for (const [i, m] of markSkins().entries()) {
+        const g = new THREE.PlaneGeometry();
+        g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(16).fill(1), 4 - i));
+        bits.add(new THREE.Mesh(g, m));
+      }
+      await this.getReady(bits);
+      await this.getReady(this.birds.mesh);
+      await warmStrike();
+      await this.fx.firstShadow(this.scene);
     } catch (e) {
       console.warn('clubs not made ready', e); // (they're made as they're picked instead)
     }
@@ -5021,6 +5107,7 @@ export class ShotView {
     FOG_SUN.y = SUN_DIR.y;
     FOG_SUN.z = SUN_DIR.z;
     setTreeSun(SUN_DIR);
+    this.site?.userData.light(this.renderer, SUN_DIR, 0.62 * Math.min(1, this.sun.intensity / (this.sun.intensity + this.hemi.intensity * 0.6)), { dusk: 1, morning: 0.3 }[this.timeKey] || 0);
     const S = this.stage;
     const look = `${this.timeKey}|${this.stick?.visible}|${this.forest?.plants?.length}|${this.hole?.index}`;
     if (look !== this._look) {
@@ -5059,9 +5146,92 @@ export class ShotView {
     if (this.flag) this.flag.castShadow = pin;
   }
 
+  /**
+   * Somewhere for the caddie to stand for this shot: behind you and well off to the side, never up ahead, and never on a green (he waits at the
+   * edge of it). You'll see him there when the camera's round in front of you, and not when you're at the ball. Nowhere good: he's out of the picture.
+   */
+  standCaddie(G) {
+    const c = this.caddie;
+    if (!c.mid || !c.wanted || !this.hole || !this.addressBall) return void (c.placed = c.group.visible = false);
+    const B = this.addressBall;
+    const f = fwd3(G.aim);
+    const r = right3(G.aim);
+    const { hole } = this;
+    const putt = courseAt(hole, B.x, B.z) === 'green';
+    const spots = [];
+    if (!putt) spots.push([-6.2, -4.4], [-5.4, -5.6], [-7.5, -3.6], [-6.4, 4.6], [-8, 3.8], [-9, -5], [-4.6, -7], [-10, 3]);
+    else
+      for (const turn of [0.55, -0.55, 0.15, -0.15, 0.9, -0.9, 1.25, -1.25]) {
+        // (straight out from behind the ball until he's off the green, and a step or two more)
+        const [a, s] = [-Math.cos(turn), Math.sin(turn)];
+        for (let d = 4; d < 34; d += 0.7) {
+          if (['green', 'fringe'].includes(courseAt(hole, B.x + (f.x * a + r.x * s) * d, B.z + (f.z * a + r.z * s) * d))) continue;
+          spots.push([a * (d + 1.6), s * (d + 1.6), d]);
+          break;
+        }
+      }
+    if (putt) spots.sort((p, q) => p[2] - q[2]);
+    const bits = this.teeBits.group.visible ? this.teeBits.group.children.filter((o) => o.visible).map((o) => o.position) : [];
+    for (const [a, s] of spots) {
+      const x = B.x + f.x * a + r.x * s;
+      const z = B.z + f.z * a + r.z * s;
+      const on = courseAt(hole, x, z);
+      if (on === 'water' || on === 'bunker' || on === 'green') continue;
+      const y = this.surfaceAt(x, z);
+      if (Math.abs(y - this.surfaceAt(x + 0.5, z)) + Math.abs(y - this.surfaceAt(x, z + 0.5)) > 0.34 || Math.abs(y - B.y) > 2.4) continue;
+      if (bits.some((q) => Math.hypot(q.x - x, q.z - z) < 1)) continue;
+      if (this.rockSpots?.some((q) => Math.hypot(q.x - x, q.z - z) < q.r + 0.8) || this.treeData?.some((q) => Math.hypot(q.x - x, q.y - z) < 1.6)) continue;
+      c.put(x, z, { x: B.x + f.x * 2, z: B.z + f.z * 2 });
+      c.placed = c.group.visible = true;
+      c.lay(SUN_DIR);
+      return;
+    }
+    c.placed = c.group.visible = false;
+  }
+
+  /** Talk it over with him: see confab.js. target: where he says to hit it (course yards). False if he can't, here. */
+  startConfab(G, target, short = false) {
+    const c = this.caddie;
+    const go = this.golfer;
+    if (!c.ready || !c.drawn || !c.mid || !c.wanted || !go.shown || !go.m?.grip || !go.moves || this.mode !== 'address' || this.plan || !this.addressBall || this.guest) return false;
+    c.stale = false;
+    this.sunWay = SUN_DIR;
+    const F = fwd3(G.aim);
+    const to = new THREE.Vector3(target.x, this.hAt(target.x, target.y), target.y);
+    c.placed = c.group.visible = true;
+    const T = new Confab(this, { F, D: right3(G.aim), putt: !!G.club?.putter, short, target: to });
+    if (!T.ok) return void this.standCaddie(G);
+    this.confab = T;
+    return true;
+  }
+  endConfab() {
+    const T = this.confab;
+    if (!T) return;
+    this.confab = null;
+    if (this.onGolfer) (this.mode = 'address'), (this.snapCamera = true);
+    this.frameGolfer();
+    T.end();
+  }
+
+  /** …and minding him from there: out of the way when the camera's nearly in him, his eyes on the ball while it's moving. */
+  minderCaddie(dt, G) {
+    const c = this.caddie;
+    if (!c.ready) return;
+    if (c.stale && this.addressBall) {
+      c.stale = false;
+      this.standCaddie(G);
+    }
+    if (!c.spot) return;
+    const p = this.camera.position;
+    const show = c.drawn && !!c.wanted && !!c.placed && !this.flyby && !this.hideCaddie && Math.hypot(p.x - c.spot.x, p.z - c.spot.z) > 1.6;
+    c.group.visible = show && this._view.intersectsSphere((this._by ??= new THREE.Sphere()).set(c.group.position, 3));
+    if (c.shade) c.shade.m.visible = show;
+    if (c.group.visible) c.tick(dt, this.camera, c.eyesOn || (G.state === 'moving' ? this.ball.position : null));
+  }
+
   /** What's drawn anew every frame, even while the course behind is kept. */
   movers() {
-    const m = [this.golfer.root, this.ball, this.ballShadow, this.tee, this.slope?.mesh];
+    const m = [this.golfer.root, ...(this.caddie.on ? [this.caddie.group] : []), this.ball, this.ballShadow, this.tee, this.slope?.mesh];
     if (this.flagNear()) m.push(this.flag);
     if (this.gallery.group.visible && this.gallery.round.length) m.push(this.gallery.folk.group);
     return m;
@@ -5090,6 +5260,7 @@ export class ShotView {
         put(p.x - SUN_DIR.x * k, gy + 0.05, p.z - SUN_DIR.z * k, r * 1.3);
       }
     }
+    this.caddie.around(put);
     if (this.flagNear()) put(this.flag.position.x, this.flag.position.y - 0.2, this.flag.position.z, 0.75);
     if (this.gallery.group.visible) for (const q of this.gallery.round) P.push(q);
     return P;
@@ -5125,7 +5296,7 @@ export class ShotView {
     const r = this.renderer;
     // While the camera glides along, every other frame can use the last mirror picture (the water looks it up from
     // where it was taken, so it stays in place); not after a cut, or with another pond in view.
-    if (this.level !== 'high' && this.stage.mode === 'live' && R.of === best && !R.again && R.from.distanceToSquared(cam.position) < 4 && Math.abs(R.turn.dot(cam.quaternion)) > 0.9995 && R.fov === cam.fov) {
+    if (this.level !== 'high' && this.level !== 'ultra' && this.stage.mode === 'live' && R.of === best && !R.again && R.from.distanceToSquared(cam.position) < 4 && Math.abs(R.turn.dot(cam.quaternion)) > 0.9995 && R.fov === cam.fov) {
       R.again = true;
       return;
     }
@@ -5208,7 +5379,7 @@ export class ShotView {
   /** A stretch of frames averaged ms apart: is that quick enough for what's being drawn? */
   pace(ms, now) {
     const S = this.stage;
-    const L = LEVELS[this.level];
+    const L = this.spec();
     const kept = S.mode === 'kept';
     const share = 'moving';
     // (when most of the time goes on working out what to draw, drawing it smaller wouldn't help)
@@ -5275,22 +5446,41 @@ export class ShotView {
     const auto = this.graphics === 'auto';
     if (auto && known?.chip === this.chip.name && known.level in LEVELS) {
       this.applyLevel(known.level);
-      this.stage.moving = Math.min(1, Math.max(LEVELS[known.level].least, +known.moving || 1));
+      this.stage.moving = Math.min(1, Math.max(this.spec().least, +known.moving || 1));
     } else this.applyLevel(auto ? guessLevel(this.chip) : this.graphics);
     this.remember();
   }
 
+  /** What's being drawn with just now: the level, and whatever's been set by hand over it. */
+  spec() {
+    return (this.specNow ??= tuned(this.level || 'high', this.vis));
+  }
+  /** Set by hand: { id: 0 to 100 } (see visuals.js). */
+  tune(vis) {
+    this.vis = vis;
+    this.specNow = null;
+    if (this.level) this.applyLevel(this.level);
+    if (this.grass && this.hole && this.grass.density) {
+      const b = this.ball.position;
+      if (this.patch?.visible) this.paintPatch(b.x, b.z);
+      this.grass.mesh.visible = true;
+    }
+  }
+
   /** Put a quality level into effect now. */
   applyLevel(key) {
-    const L = LEVELS[key];
-    if (!L) return;
+    if (!LEVELS[key]) return;
+    const L = (this.specNow = tuned(key, this.vis));
     this.level = key;
     this.gallery.level = key;
-    this.gallery.cap = { high: 1, medium: 1, low: 0.7, basic: 0.45, phone: 0.45 }[key] ?? 0.8;
+    this.gallery.cap = { ultra: 1, high: 1, medium: 1, low: 0.7, basic: 0.45, phone: 0.45 }[key] ?? 0.8;
     this.gallery.resize();
     if (setLite(L.lite, this.scene) && this.prepared) this.stage.ready();
-    this.golfer.simple(LITE.on);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, L.ratio));
+    this.golfer.simple(LITE.on || L.golfer < 0.2);
+    this.golfer.real(L.golfer);
+    this.gallery.near3d = L.people;
+    this.gallery.look = 0;
+    this.renderer.setPixelRatio(L.fixed ? L.ratio : Math.min(window.devicePixelRatio || 1, L.ratio));
     const S = this.stage;
     S.samples = L.samples;
     S.keep = L.keep;
@@ -5302,6 +5492,9 @@ export class ShotView {
     this.capped = {};
     this.roomFor = 0;
     this.refl.scale = L.refl;
+    this.skyAmount = L.sky;
+    this.skylife?.level(L.sky);
+    if (this.wild) this.wild.visible = L.sky > 0;
     const sh = this.sun.shadow;
     if (sh.mapSize.x !== L.shadow) {
       sh.mapSize.set(L.shadow, L.shadow);
@@ -5332,6 +5525,13 @@ export class ShotView {
   /** The height of the ground as drawn (the detailed patch round the ball, else the main ground). */
   surfaceAt(x, y) {
     return this.patchSurf?.(x, y) ?? this.groundSurf?.(x, y) ?? this.hAt(x, y);
+  }
+
+  /** Where a place is on the screen: { x, y } in pixels, or null if it's not in the picture. */
+  onScreen(at) {
+    const p = at.clone().project(this.camera);
+    if (p.z > 1 || Math.abs(p.x) > 0.95 || Math.abs(p.y) > 0.95) return null;
+    return { x: ((p.x + 1) / 2) * window.innerWidth, y: ((1 - p.y) / 2) * window.innerHeight };
   }
 
   /** Which way the camera faces, as a map heading (0 = up the map, clockwise). */

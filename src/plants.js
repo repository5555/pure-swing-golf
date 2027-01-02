@@ -1,11 +1,64 @@
 // What grows on the new courses: palms, live oaks hung with moss, pines of a dozen shapes, autumn maples, cherry blossom, eucalyptus,
 // azaleas, heather, bamboo and the rest. Some are EZ-Trees of a different shape and colour (see trees.js), some made here leaf by leaf.
 // Nothing to download; each is grown the first time its course is played.
+import { garden } from './grounds.js';
+import { kindOn } from './places.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32 } from './util.js';
 import { COUNTRIES } from './countries.js';
 import { V, col, mesh, stand, picture, cards, stalks, card, mound, blade, leafy, rosette, plain, grass, brush, FLORA } from './flora.js';
+
+/** Cattails: a stand of stiff upright leaves, and a few straight stems above them, each with its brown head just below the tip. */
+function cattails(tones, heads, seed) {
+  const map = () => picture(256, 256, (g, w, h) => {
+    const rnd = mulberry32(seed);
+    const c = new THREE.Color();
+    const tone = (q, k) => '#' + c.set(q).multiplyScalar(k).getHexString();
+    const fill = (q, k, top) => {
+      const f = g.createLinearGradient(0, h, 0, top);
+      f.addColorStop(0, tone(q, 0.32));
+      f.addColorStop(0.4, tone(q, 0.66 * k));
+      f.addColorStop(1, tone(q, 1.08 * k));
+      return f;
+    };
+    const leaf = (k) => {
+      const a = (rnd() + rnd() - 1) * 0.34;
+      const x = w * (0.5 + (rnd() + rnd() - 1) * 0.3);
+      const long = h * (0.5 + 0.38 * rnd());
+      const tip = x + a * long * 1.25;
+      const b = 4.2 + rnd() * 2.4;
+      g.fillStyle = fill(tones[Math.floor(rnd() * tones.length)], k, h - long);
+      g.beginPath();
+      g.moveTo(x - b / 2, h);
+      g.quadraticCurveTo(x + a * long * 0.4 - b / 2, h - long * 0.6, tip, h - long);
+      g.quadraticCurveTo(x + a * long * 0.4 + b / 2, h - long * 0.56, x + b / 2, h);
+      g.fill();
+    };
+    for (let i = 0; i < 20; i++) leaf(0.72 + i * 0.01);
+    for (let i = 0; i < 4; i++) {
+      const x = w * (0.26 + 0.16 * i + (rnd() - 0.5) * 0.08);
+      const top = h * (0.03 + 0.16 * rnd());
+      const a = (rnd() - 0.5) * 0.12;
+      const at = (y) => x + a * (h - y);
+      g.strokeStyle = fill(tones[2], 1, top);
+      g.lineCap = 'round';
+      g.lineWidth = 3.4;
+      g.beginPath();
+      g.moveTo(x, h);
+      g.lineTo(at(top), top);
+      g.stroke();
+      g.strokeStyle = heads[i % 2];
+      g.lineWidth = 8.5;
+      g.beginPath();
+      g.moveTo(at(top + 20), top + 20);
+      g.lineTo(at(top + 50), top + 50);
+      g.stroke();
+    }
+    for (let i = 0; i < 16; i++) leaf(0.9 + i * 0.01);
+  });
+  return () => ({ ...stand(cards(5, 1.15, 0.05, seed, ['#ffffff', '#f4efe2', '#e9e2cf'], 0.9)), mat: card(map()), sways: 'vec3(1.1, 1.2, 0.7)' });
+}
 
 const PALE = 'vec3(0.8, 0.85, 0.45)';
 const WAX = 'vec3(1.0, 1.05, 0.4)';
@@ -210,24 +263,110 @@ function crossed(wide) {
   return g;
 }
 
-/** A tall narrow thing (an Italian cypress, bamboo): cards standing on end. */
-const spire = (tones, seed, { wide = 0.17, draw } = {}) => () => {
-  const map = picture(128, 512, (g, w, h) => {
+/** Cards with the light falling on them as on the round of a crown. at: [x, y, z, way it faces, half its width, height, lean out (radians)] of the middle of each one's foot. */
+function sprays(at) {
+  const out = { p: [], c: [], uv: [], idx: [] };
+  for (const [x, y, z, a, w, h, lean, dim = 1] of at) {
+    const [sx, sz] = [-Math.sin(a) * w, Math.cos(a) * w];
+    const [ox, oz] = [Math.cos(a) * Math.sin(lean) * h, Math.sin(a) * Math.sin(lean) * h];
+    const b = out.p.length / 3;
+    for (const [u, v] of [[-1, 0], [1, 0], [-1, 1], [1, 1]]) {
+      out.p.push(x + sx * u + ox * v, y + h * Math.cos(lean) * v, z + sz * u + oz * v);
+      const k = dim * (0.8 + 0.2 * v);
+      out.c.push(k, k, k);
+      out.uv.push(u * 0.5 + 0.5, v);
+    }
+    out.idx.push(b, b + 1, b + 2, b + 2, b + 1, b + 3);
+  }
+  const g = mesh(out);
+  const P = g.attributes.position;
+  const N = g.attributes.normal;
+  for (let i = 0; i < P.count; i++) {
+    const l = Math.hypot(P.getX(i), P.getZ(i), 0.02);
+    N.setXYZ(i, P.getX(i) / l, 0.4, P.getZ(i) / l);
+  }
+  return g;
+}
+
+/** An Italian cypress: a tall close column of upright sprays, ring above ring, to a point. */
+const column = (tones, seed) => () => {
+  const map = picture(128, 256, (g, w, h) => {
     const rnd = mulberry32(seed);
     const c = new THREE.Color();
-    const tone = (k) => '#' + c.set(tones[Math.floor(rnd() * tones.length)]).multiplyScalar(k).getHexString();
-    if (draw) return draw(g, w, h, rnd, tone);
-    for (let i = 0; i < 2600; i++) {
-      const t = rnd() ** 0.9;
-      const half = w * 0.45 * Math.min(1, t * 14) * (1 - t) ** 0.52 * (0.92 + 0.08 * Math.sin(t * 40 + seed));
-      const u = (rnd() * 2 - 1) * Math.sqrt(rnd());
-      g.fillStyle = tone((0.5 + 0.5 * Math.abs(u)) * (0.75 + 0.4 * t));
+    for (let i = 0; i < 1500; i++) {
+      const t = rnd();
+      const half = w * 0.46 * Math.min(1, 0.5 + t * 2) * (1 - t ** 2.6) ** 0.8;
+      const u = rnd() * 2 - 1;
+      g.fillStyle = '#' + c.set(tones[Math.floor(rnd() * tones.length)]).multiplyScalar(0.45 + 0.4 * (i / 1500) + 0.35 * rnd()).getHexString();
       g.beginPath();
-      g.ellipse(w / 2 + u * half, h - t * h * 0.98, 2.5 + rnd() * 2.5, 5 + rnd() * 7, (rnd() - 0.5) * 0.7, 0, 6.3);
+      g.ellipse(w / 2 + u * half, h - 6 - t * h * 0.94, 1.6 + rnd() * 1.6, 7 + rnd() * 9, u * 0.35 + (rnd() - 0.5) * 0.3, 0, 6.3);
       g.fill();
     }
   });
-  return { ...stand(crossed(wide)), mat: card(map), sways: PALE };
+  const rnd = mulberry32(seed + 1);
+  const at = [];
+  const wide = (y) => 0.068 * Math.min(1, 0.55 + y * 3) * (1 - y ** 2.2) ** 0.75;
+  for (let ring = 0; ring < 12; ring++) {
+    const y = 0.02 + ring * 0.07;
+    const r = wide(y + 0.06);
+    for (let k = 0; k < 6; k++) {
+      const a = (k + (ring % 2) * 0.5 + rnd() * 0.3) * 1.0472;
+      const out = r * (0.78 + 0.3 * rnd());
+      at.push([Math.cos(a) * out, y + rnd() * 0.03, Math.sin(a) * out, a, r * 0.72 + 0.008, 0.15 + rnd() * 0.03, -0.05, 0.85 + 0.3 * rnd()]);
+    }
+  }
+  for (const a of [0.3, 1.35, 2.4]) at.push([0, 0.82, 0, a, 0.02, 0.18, 0]);
+  return { ...stand(sprays(at)), mat: card(map), sways: PALE };
+};
+
+/** A clump of bamboo: tall canes arching out from the middle, each feathered with fine drooping leaves. */
+const grove = (tones, seed) => () => {
+  const map = picture(256, 512, (g, w, h) => {
+    const rnd = mulberry32(seed);
+    const c = new THREE.Color();
+    const tone = (k) => '#' + c.set(tones[Math.floor(rnd() * tones.length)]).multiplyScalar(k).getHexString();
+    for (let n = 0; n < 3; n++) {
+      const foot = w * (0.4 + 0.08 * n);
+      const end = w * [0.17, 0.56, 0.86][n];
+      const top = h * [0.2, 0.04, 0.13][n];
+      const on = (t) => [foot + (end - foot) * t ** 2.2, h - (h - top) * t];
+      for (let i = 0; i < 40; i++) {
+        const [[x0, y0], [x1, y1]] = [on(i / 40), on((i + 1) / 40)];
+        g.strokeStyle = i % 2 ? '#8a9a52' : '#7c8f48';
+        g.lineWidth = 4.6 * (1 - (i / 40) * 0.75);
+        g.beginPath();
+        g.moveTo(x0, y0);
+        g.lineTo(x1, y1);
+        g.stroke();
+      }
+      // (sprays off the canes, more and longer up the top, each hanging at its tip)
+      for (let i = 0; i < 30; i++) {
+        const t = 0.34 + 0.66 * (i / 29) ** 0.85;
+        const [x, y] = on(t);
+        const side = rnd() < 0.5 ? -1 : 1;
+        const long = (14 + 30 * rnd()) * (1.2 - 0.55 * t);
+        for (let q = 0; q < 9; q++) {
+          const f = (q + 1) / 9;
+          g.save();
+          g.translate(x + side * long * f, y - long * 0.3 * Math.sin(f * 3.4) + long * 0.42 * f * f);
+          g.rotate(side * (0.5 + 0.75 * f) + (rnd() - 0.5) * 1.1);
+          g.fillStyle = tone(0.62 + 0.5 * rnd());
+          g.beginPath();
+          g.ellipse(0, 7, 1.9, 8 + rnd() * 5, 0, 0, 6.3);
+          g.fill();
+          g.restore();
+        }
+      }
+    }
+  });
+  const rnd = mulberry32(seed + 1);
+  const at = [];
+  for (let i = 0; i < 9; i++) {
+    const a = i * 2.39996;
+    const r = 0.02 + 0.13 * Math.sqrt(i / 9);
+    at.push([Math.cos(a) * r, -0.01, Math.sin(a) * r, a + (rnd() - 0.5) * 1.2, 0.19 + rnd() * 0.07, 1 - r * 1.3 - rnd() * 0.3, 0.03 + r * 1.7, 0.72 + 0.35 * rnd()]);
+  }
+  return { ...stand(sprays(at)), mat: card(map), sways: PALE };
 };
 
 /** Moss hanging under the limbs of a live oak: grey-green beards on a ring of cards (the oak itself is a tree apart). */
@@ -244,7 +383,7 @@ const veil = () => {
     const b = out.p.length / 3;
     for (const [u, v] of [[-1, 0], [1, 0], [-1, 1], [1, 1]]) {
       out.p.push(Math.cos(a) * r + dx * u, top - long * (1 - v), Math.sin(a) * r + dz * u);
-      const k = 0.5 + 0.35 * r + rnd() * 0.1;
+      const k = (0.34 + 0.3 * r + rnd() * 0.1) * (v ? 0.7 : 1);
       out.c.push(k, k, k);
       out.uv.push(u * 0.5 + 0.5, v);
     }
@@ -260,13 +399,18 @@ const veil = () => {
       c.strokeStyle = ['#5f6a50', '#525c44', '#707a5e', '#48523c'][i % 4];
       c.lineWidth = 2 + r2() * 2.5;
       c.beginPath();
-      c.moveTo(x, 0);
-      c.bezierCurveTo(x + (r2() - 0.5) * 22, long * 0.4, x + (r2() - 0.5) * 22, long * 0.7, x + (r2() - 0.5) * 14, long);
+      // (gathered at the twig it hangs from, and ragged below)
+      c.moveTo(w / 2 + (x - w / 2) * 0.25, 0);
+      c.bezierCurveTo(x + (r2() - 0.5) * 22, long * 0.3, x + (r2() - 0.5) * 22, long * 0.7, x + (r2() - 0.5) * 14, long);
       c.stroke();
     }
   });
   const N = g.attributes.normal;
-  for (let i = 0; i < N.count; i++) N.setXYZ(i, 0, 1, 0);
+  const P = g.attributes.position;
+  for (let i = 0; i < N.count; i++) {
+    const l = Math.hypot(P.getX(i), P.getZ(i)) || 1;
+    N.setXYZ(i, P.getX(i) / l, 0.15, P.getZ(i) / l);
+  }
   return { geo: g, width: 1.1, mat: card(map), sways: PALE };
 };
 
@@ -307,19 +451,19 @@ export const PLANTS = {
   loblolly2: pineW(0.56, 1.45, '#56743a', { tune: tallPine(1733, 0.52, 17, 70, 46) }),
   longleaf: pineW(0.58, 1.5, '#5d7c40', { full: [1.5, 1.75], tune: tallPine(2201, 0.52, 13, 72, 40) }),
   slash: pineW(0.62, 1.7, '#547040', { tune: tallPine(927, 0.58, 14, 68, 42) }),
-  whitepine: pine('#4a6a48', { full: [1.7, 1.5], tune: tallPine(638, 0.3, 20, 88, 52) }),
+  whitepine: pine('#4a6a48', { tip: 0.6, full: [1.7, 1.5], tune: tallPine(638, 0.3, 20, 88, 52) }),
   scots: pineW(0.56, 1.6, '#5a7248', { full: [1.9, 1.5], tune: (o) => { tallPine(5501, 0.56, 19, 66, 34)(o); o.bark.tint = 0xd58a58; } }),
-  blackpine: pine('#3c5836', { preset: 'Pine Medium', full: [2, 1.5], tune: (o) => { tallPine(811, 0.34, 22, 86, 30)(o); o.branch.gnarliness[0] = 0.12; } }),
-  stonepine: pine('#4f6f3a', { spread: [0.7, 2.6], flat: 0.9, full: [2.4, 1.7], tune: tallPine(7411, 0.76, 27, 62, 46) }),
-  monterey: pine('#3b5535', { preset: 'Pine Medium', full: [2.2, 1.6], tune: (o) => { tallPine(3137, 0.5, 30, 74, 40)(o); o.branch.gnarliness[0] = 0.16; } }),
-  monterey2: pine('#435e38', { preset: 'Pine Medium', full: [2.2, 1.7], tune: (o) => { tallPine(6173, 0.58, 34, 68, 34)(o); o.branch.gnarliness[0] = 0.2; } }),
+  blackpine: pine('#3c5836', { tip: 0, preset: 'Pine Medium', full: [2, 1.5], tune: (o) => { tallPine(811, 0.34, 22, 86, 30)(o); o.branch.gnarliness[0] = 0.12; } }),
+  stonepine: pine('#4f6f3a', { dome: 0.35, tip: 0, spread: [0.7, 2.6], flat: 0.9, full: [2.4, 1.7], tune: tallPine(7411, 0.76, 27, 62, 46) }),
+  monterey: pine('#3b5535', { tip: 0, preset: 'Pine Medium', full: [2.2, 1.6], tune: (o) => { tallPine(3137, 0.5, 30, 74, 40)(o); o.branch.gnarliness[0] = 0.16; } }),
+  monterey2: pine('#435e38', { tip: 0, preset: 'Pine Medium', full: [2.2, 1.7], tune: (o) => { tallPine(6173, 0.58, 34, 68, 34)(o); o.branch.gnarliness[0] = 0.2; } }),
   norfolk: pine('#3f6038', { full: [1.8, 1.2], tune: tallPine(229, 0.12, 15, 94, 64) }),
   firspire: pine('#33523d', { full: [1.9, 1.3], tune: tallPine(7713, 0.1, 13, 114, 112) }),
   firspire2: pine('#3f6048', { full: [1.9, 1.3], tune: tallPine(1277, 0.14, 15, 110, 100) }),
   spruce: pine('#34543c', { full: [1.9, 1.35], tune: tallPine(4409, 0.08, 18, 112, 104) }),
   sugi: pine('#37563a', { full: [2, 1.3], tune: tallPine(9931, 0.28, 10, 96, 96) }),
   larch: pine('#c39a3c', { full: [1.5, 1.2], tune: tallPine(319, 0.16, 15, 98, 84) }),
-  cedarbush: pine('#4b6340', { preset: 'Pine Medium', full: [2, 1.6], tune: tallPine(77, 0.05, 24, 100, 80) }),
+  cedarbush: pine('#4b6340', { tip: 0.5, preset: 'Pine Medium', full: [2, 1.6], tune: tallPine(77, 0.05, 24, 100, 80) }),
   // oaks and other broad trees
   oak: oakBig('#47692f', 3301, 52, 52, 28),
   elm: broad('ash', '#4c7034', { preset: 'Ash Large', full: [1.8, 1.4], tune: (o) => { round(8123, 36, 0.34, 10)(o); } }),
@@ -386,59 +530,34 @@ export const PLANTS = {
   gorse: FLORA.links.types.find((t) => t.as === 'gorse'),
   heatherb: { kind: 'bush', sinks: 210, make: inFlower(['#5a5a3a', '#6a5c44'], ['#8a5a86', '#9c6c94', '#7c4c78'], 0.7, 173, { wide: 2.1, n: 6 }) },
   heatherb2: { kind: 'bush', sinks: 210, make: inFlower(['#5c6440', '#6c6444'], ['#a07a98', '#8c6a7c', '#b08ca8'], 0.45, 179, { wide: 2, n: 6 }) },
-  lavender: { kind: 'bush', sinks: 260, make: inFlower(['#7c8a6c'], ['#7c6cb8', '#9484c8'], 0.62, 181, { n: 6 }) },
+  lavender: { kind: 'bush', sinks: 330, make: inFlower(['#7c8a6c'], ['#7460bc', '#8f7ad0'], 0.72, 181, { n: 6 }) },
   thrift: { kind: 'bush', sinks: 150, make: inFlower(['#5f7a44'], ['#e08aa8', '#eba8bc'], 0.45, 191, { wide: 2.4, n: 5 }) },
   iceplant: { kind: 'bush', sinks: 220, make: inFlower(['#6c8a4a', '#7c9458', '#8a6c48'], ['#d45a9c', '#e078b0'], 0.34, 193, { wide: 3.2, n: 6, lean: 0.4 }) },
   lupin: { kind: 'bush', sinks: 240, make: inFlower(['#4c7a3c', '#5a8646'], ['#6454b8', '#8674d0', '#c07ac0'], 0.5, 197, { n: 6, wide: 1.3 }) },
   sunflower: { kind: 'bush', sinks: 240, make: inFlower(['#6c8040', '#7c8a48'], ['#e8b52c', '#f0c848'], 0.35, 199, { n: 6, wide: 1.2 }) },
   // grasses and reeds
-  cord: { kind: 'grass', sinks: 240, pale: 0.9, make: grass(['#a89c50', '#8f9448', '#bcae62', '#7c8a40'], null, 211, 8) },
-  wiregrass: { kind: 'grass', sinks: 170, pale: 0.95, make: grass(['#b59a5c', '#a88c50', '#8f9050', '#c9b074'], null, 223, 7) },
+  cord: { kind: 'grass', sinks: 240, pale: 0.62, make: grass(['#7a8444', '#69783a', '#8f8f52', '#5c6f34'], ['#a3966a', '#8f8a5c'], 211, 8) },
+  wiregrass: { kind: 'grass', sinks: 170, pale: 0.72, make: grass(['#a3925c', '#968450', '#85874e', '#b0a06c'], null, 223, 7) },
   tuftpine: { kind: 'grass', sinks: 170, make: grass(['#5f8a3c', '#6f9648', '#4f7a34'], null, 227, 7) },
-  bluestem: { kind: 'grass', sinks: 190, pale: 0.9, make: grass(['#b08a50', '#a07a48', '#c09c5c', '#8c8a4c'], ['#b87a58', '#c89a6c'], 229, 8) },
-  bluestem2: { kind: 'grass', sinks: 190, pale: 0.9, make: grass(['#c2a860', '#a89a54', '#8f9450', '#d0b870'], ['#d8c088', '#c8aa70'], 233, 8) },
+  bluestem: { kind: 'grass', sinks: 190, pale: 0.72, make: grass(['#a08a56', '#8f7c4e', '#a8935c', '#8a8a50'], ['#a07c5c', '#ad8c66'], 229, 8) },
+  bluestem2: { kind: 'grass', sinks: 190, pale: 0.72, make: grass(['#a89a5e', '#989156', '#868c50', '#b3a468'], ['#bcab80', '#b09a6c'], 233, 8) },
   meadow: { kind: 'grass', sinks: 150, make: grass(['#7c9c4a', '#8ca854', '#6c8c42'], ['#e8e4d0', '#e8c048', '#b87cc0'], 239, 7) },
   fescue: FLORA.links.types.find((t) => t.as === 'fescue'),
   fescue2: FLORA.links.types.find((t) => t.as === 'fescue2'),
-  cattail: { kind: 'grass', sinks: 240, make: grass(['#6c8a40', '#7c9448', '#8f9a50'], ['#5a3a24', '#4a3020'], 241, 7) },
+  cattail: { kind: 'grass', sinks: 240, make: cattails(['#6c8a40', '#7c9448', '#8f9a50'], ['#6a4528', '#543620'], 241) },
   pampas: { kind: 'grass', make: grass(['#8a9450', '#9ca05c'], ['#efe6d0', '#f6eedc', '#e6dac0'], 251, 9) },
+  // giants of the coast, high in the fog
+  redwood: pine('#3f5d3c', { full: [1.7, 1.25], tune: (o) => { tallPine(8117, 0.34, 9, 98, 92)(o); o.bark.tint = 0xb98a70; } }),
+  redwood2: pine('#4a6742', { full: [1.7, 1.25], tune: (o) => { tallPine(4243, 0.4, 10, 94, 84)(o); o.bark.tint = 0xb0836a; } }),
+  // flat-topped, on the open plain
+  acacia: broad('ash', '#7c8c48', { dome: 0.3, spread: [0.72, 2.3], flat: 0.9, full: [1.9, 1.3], preset: 'Ash Large', tune: round(6151, 52, 0.5, 10) }),
+  acacia2: broad('ash', '#8a9450', { dome: 0.3, spread: [0.7, 2.5], flat: 0.9, full: [1.9, 1.3], tune: round(2741, 56, 0.44, 9) }),
+  // with snow on them
+  // planted in rows
+  vine: { kind: 'bush', make: bush(['#4f7a30', '#5f8a3a', '#456c2a', '#7a9a48'], 411, { n: 7, wide: 1.25, lean: 0.06 }) },
   // tall and thin
-  cypress: { kind: 'pine', make: spire(['#2c4a30', '#35563a', '#244028', '#3e6042'], 257, { wide: 0.19 }) },
-  bamboo: {
-    kind: 'broad',
-    make: spire(['#5c7c38', '#6c8a44', '#4f6e30'], 263, {
-      wide: 0.34,
-      draw: (g, w, h, rnd, tone) => {
-        for (let i = 0; i < 11; i++) {
-          const x = w * (0.16 + 0.68 * (i / 10)) + rnd() * 5;
-          const top = h * (0.06 + rnd() * 0.2);
-          g.strokeStyle = tone(0.95);
-          g.lineWidth = 4.2;
-          g.beginPath();
-          g.moveTo(w / 2 + (x - w / 2) * 0.7, h);
-          g.quadraticCurveTo(x, h * 0.5, x + (rnd() - 0.5) * 26, top);
-          g.stroke();
-          for (let y = h; y > top; y -= 26) {
-            g.fillStyle = '#d8dca0';
-            g.fillRect(x - 3, y, 6, 2);
-          }
-        }
-        for (let i = 0; i < 1500; i++) {
-          const y = rnd() ** 1.25 * h * 0.72;
-          g.save();
-          const mid = 1 - y / h;
-          const half = 0.46 * (0.35 + 0.65 * Math.sin(Math.PI * Math.min(1, 0.2 + mid * 0.62))) * (mid > 0.82 ? 1 - (mid - 0.82) * 3.6 : 1);
-          g.translate(w * (0.5 + (rnd() * 2 - 1) * half), y + 10 * Math.sin(y * 0.3));
-          g.rotate((rnd() - 0.5) * 2.4);
-          g.fillStyle = tone(0.6 + rnd() * 0.5);
-          g.beginPath();
-          g.ellipse(0, 0, 1.7, 9 + rnd() * 5, 0, 0, 6.3);
-          g.fill();
-          g.restore();
-        }
-      },
-    }),
-  },
+  cypress: { kind: 'pine', make: column(['#33472c', '#3c5033', '#293b24', '#465c3b'], 257) },
+  bamboo: { kind: 'broad', make: grove(['#5c7c38', '#6f8c46', '#4f6e30', '#7d9550'], 263) },
   veil: { kind: 'bush', make: veil },
 };
 
@@ -447,13 +566,16 @@ export function floraOf(land) {
   const C = COUNTRIES[land];
   if (!C) return FLORA[land];
   const names = new Set();
-  for (const k of ['trees', 'under', 'banks', 'flowers']) for (const [as] of C[k] || []) names.add(as);
+  for (const k of ['trees', 'under', 'banks', 'flowers', 'big', 'low']) for (const [as] of C[k] || []) names.add(as);
+  for (const [as] of C.rows?.plants || []) names.add(as);
+  for (const as of garden(land, kindOn(land))) names.add(as); // (round its clubhouse)
+  if (C.like) for (const n of [...names]) if (!PLANTS[n]) names.delete(n); // (its own desert's: added below)
   for (const n of [...names]) if (PLANTS[n]?.hangs) names.add(PLANTS[n].hangs);
   const own = [...names].map((as) => {
     if (!PLANTS[as]) throw new Error('No such plant: ' + as);
     return { ...PLANTS[as], as };
   });
-  const more = C.like ? FLORA[C.like].types.filter((t) => !names.has(t.as)) : [];
-  return { edge: new THREE.Color(C.hills?.[0] || '#2c4626').getHex(), types: [...own, ...more] };
+  const more = C.like ? FLORA[C.like].types.filter((t) => !names.has(t.as) && (!C.big || [...C.big, ...C.low].some((q) => q[0] === t.as))) : [];
+  return { ground: C.paint?.deep || C.paint?.rough, edge: new THREE.Color(C.hills?.[0] || '#2c4626').getHex(), types: [...own, ...more] };
 }
 export const hangs = (as) => PLANTS[as]?.hangs;

@@ -333,7 +333,48 @@ export const stalks = (n, tones, { heads = null, bend = 0.3, thick = 2.2, fork =
       }
     }
   });
-export const card = (map) => new THREE.MeshLambertMaterial({ map, vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.42, alphaToCoverage: true });
+/** A tuft of grass as it grows: every blade from nearly one root, rising and then bowing over, dark down in the middle and paler at the tips. */
+export const tuft = (n, tones, { heads = null, seed = 1, arch = 1, thick = 3 }) =>
+  picture(256, 256, (g, w, h) => {
+    const rnd = mulberry32(seed);
+    const c = new THREE.Color();
+    const tone = (q, k) => '#' + c.set(q).multiplyScalar(k).getHexString();
+    for (let i = 0; i < n; i++) {
+      const back = 1 - i / n; // (the ones at the back first, and darker)
+      const a = (rnd() + rnd() + rnd() - 1.5) * 1.05;
+      const x0 = w / 2 + (rnd() - 0.5) * w * 0.2 + a * 9;
+      const long = h * (0.5 + 0.47 * rnd()) * (0.66 + 0.34 * Math.cos(a * 1.2));
+      const bow = (0.25 + 0.75 * rnd()) * arch;
+      const mx = x0 + Math.sin(a) * long * 0.42;
+      const my = h - Math.cos(a) * long * 0.68;
+      const tx = Math.max(5, Math.min(w - 5, x0 + Math.sin(a) * long * (0.9 + 0.45 * bow) + Math.sign(a) * bow * 14));
+      const ty = Math.max(4, h - Math.cos(a) * long * (1 - 0.34 * bow * Math.min(1, Math.abs(a) * 1.8)));
+      const q = tones[Math.floor(rnd() * tones.length)];
+      const k = 0.98 - 0.34 * back + rnd() * 0.12;
+      const gr = g.createLinearGradient(0, h, 0, ty);
+      gr.addColorStop(0, tone(q, 0.3));
+      gr.addColorStop(0.3, tone(q, 0.58 * k));
+      gr.addColorStop(0.75, tone(q, 0.95 * k));
+      gr.addColorStop(1, tone(q, 1.12 * k));
+      g.fillStyle = gr;
+      const b = thick * (0.7 + rnd() * 0.6);
+      g.beginPath();
+      g.moveTo(x0 - b / 2, h);
+      g.quadraticCurveTo(mx - b * 0.55, my, tx, ty);
+      g.quadraticCurveTo(mx + b * 0.55, my + b * 0.3, x0 + b / 2, h);
+      g.fill();
+      if (heads && i % 3 === 0) {
+        g.strokeStyle = tone(heads[i % heads.length], 0.9 + 0.2 * rnd());
+        g.lineWidth = thick * 1.25;
+        g.lineCap = 'round';
+        g.beginPath();
+        g.moveTo(tx, ty);
+        g.lineTo(tx - (tx - mx) * 0.16, ty - (ty - my) * 0.16);
+        g.stroke();
+      }
+    }
+  });
+export const card = (map) => Object.assign(new THREE.MeshLambertMaterial({ map, vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.42, alphaToCoverage: true }), { userData: { cards: true } });
 const DRY = 'vec3(1.3, 1.1, 0.7)'; // (the sun through dry grass)
 const DULL = 'vec3(0.7, 0.68, 0.4)';
 
@@ -367,7 +408,7 @@ export const mound = (tones, seed) =>
     }
   });
 export const brush = (tones, seed) => () => ({ ...stand(cards(6, 1.5, 0.1, seed, ['#ffffff', '#e8e4d8', '#f6f2e6'])), mat: card(mound(tones, seed)), sways: DULL });
-export const grass = (tones, heads, seed, n = 7) => () => ({ ...stand(cards(n, 1.25, 0.26, seed, ['#ffffff', '#f0ead8', '#e4dcc4'], 0.95)), mat: card(stalks(64, tones, { heads, bend: 0.5, thick: 1.4, seed })), sways: DRY });
+export const grass = (tones, heads, seed, n = 7) => () => ({ ...stand(cards(n, 1.5, 0.1, seed, ['#ffffff', '#f4efe2', '#e9e2cf'], 0.9)), mat: card(tuft(74, tones, { heads, seed, thick: 2.6 })), sways: DRY });
 
 export const FLORA = {
   desert: {
@@ -393,6 +434,7 @@ export const FLORA = {
     ],
   },
   links: {
+    ground: '#9a8c52',
     edge: 0x8a7e45,
     types: [
       { as: 'fescue', kind: 'grass', sinks: 120, pale: 0.74, make: grass(['#a39c5c', '#8f9650', '#b3a566', '#7f8a48'], ['#cdb981', '#bda56c'], 43) },

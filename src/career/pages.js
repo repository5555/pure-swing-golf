@@ -1,20 +1,23 @@
 // The career's pages: this week, the season, the rankings, your golfer, the store and the trophy room, and the board during a
 // tournament. What's true is all in world.js; playing the holes is main.js's (see api).
 import * as W from './world.js';
-import { TOURS, EVENTS, WEEKS, MAJORS, ALL, eventAt, purseOf, moneyShare } from './calendar.js';
-import { CHAPTERS, chapter, scene, taunt, letter, nextLetter } from './plot.js';
+import { TOURS, EVENTS, WEEKS, MAJORS, ALL, AWARDS, cupAt, eventAt, purseOf, moneyShare } from './calendar.js';
+import { chapter, scene, taunt, letter, nextLetter } from './plot.js';
+import * as Climb from './climb.js';
 import { photo } from '../atlas.js';
 import { FEATS, MILES } from './feats.js';
 import { TYPES, lookOf, facePos, story } from './people.js';
-import { ITEMS, WORN, ACROSS, SLOTS, BRANDS, inBag, owns, locked, buy, priceOf, addsUp, dressed as wearing, clubLook } from './shop.js';
+import { ITEMS, WORN, eliteOf, ACROSS, SLOTS, BRANDS, inBag, owns, locked, buy, priceOf, addsUp, dressed as wearing, clubLook } from './shop.js';
 import { bigStories, buzz, heads, whyOne, tierOf, TIERS, chasing } from './stories.js';
 import { STATS, COUNTS, plain, leaders } from './stats.js';
 import { SPONSORS, sponsorOf, sign } from './sponsors.js';
 import { LOGOS, logoSVG } from '../logos.js';
-import { mark, trophy as drawn } from './art.js';
+import { mark, trophy as drawn, hasDrawing } from './art.js';
 import { paintCups } from './cups.js';
+import { book, ofEvent, nameOf } from './book.js';
 import * as Line from './timeline.js';
 import { SKILLS } from '../skills.js';
+import { CADDIES, RANKS, TOGETHER, caddieOf } from '../caddies.js';
 import { STYLES } from '../simulate.js';
 import { standings, placeOf, toPar } from '../field.js';
 import { PLACES, COURSES } from '../course.js';
@@ -46,13 +49,15 @@ let style = 'normal';
 let busy = false;
 
 export const current = () => C;
+/** Is it the week of something that matters, and you're in it? */
+export const bigWeek = () => !!C && !C.done && W.thisWeek(C).some((e) => ['major', 'final'].includes(e.big) && !W.barred(C, e));
 /** What the menu says about it. */
 export function inShort(c = C || W.loadCareer()) {
   if (!c) return 'Start at 18, Retire a Legend';
   const me = W.you(c);
   return c.done ? `${me.n} · Retired` : `${TOURS[me.t].short} · ${c.year} · Age ${W.ageOf(c, me)}`;
 }
-const face = (p, size = '') => (p.id === 0 ? `<i class="cf me ${size}" style="background-image:url(${C.face || ''})"></i>` : `<i class="cf ${size}" style="background-position:${facePos(p.look)}"></i>`);
+const face = (p, size = '') => (p.id === 0 ? (C.face ? `<i class="cf me ${size}" style="background-image:url(${C.face})"></i>` : `<i class="cf me none ${size}">${esc(p.n.split(' ').map((w) => w[0]).join('').slice(0, 2))}</i>`) : `<i class="cf ${size}" style="background-position:${facePos(p.look)}"></i>`);
 export const faceOf = face;
 
 /** Make a tournament of it that the rest of the game can play: who's in it, and what they shoot. */
@@ -99,7 +104,7 @@ export function close() {
 function build() {
   if ($('career')) return;
   const st = document.createElement('style');
-  st.textContent = CSS + Line.CSS;
+  st.textContent = CSS + Line.CSS + Climb.CSS;
   document.head.append(st);
   const el = document.createElement('div');
   el.id = 'career';
@@ -128,12 +133,13 @@ function draw(keep) {
   body.innerHTML = PAGES[shown]();
   body.scrollTop = keep ? at : 0;
   AFTER[shown]?.();
-  paintCups(body, eventAt);
+  paintCups(body, cupAt);
 }
 function top() {
   const me = C && W.you(C);
   $('crTop').innerHTML = `<button class="cr-x" data-do="out" aria-label="Main Menu">${ico('<path d="m15 6-6 6 6 6"/>')}</button>${
     me ? `${mark(TOURS[me.t].mark, 38)}<button class="cr-id" data-do="name" title="Change your name"><b>${esc(me.n)}</b><small>${TOURS[me.t].name} · ${C.year}, Week ${Math.min(C.week, WEEKS)} · Age ${W.ageOf(C, me)}</small></button><div class="cr-sum"><span><small>Bank</small><b>${money(C.bank)}</b></span><span class="${C.ap ? 'lit' : ''}"><small>Skill Points</small><b>${C.ap}</b></span></div>` : '<div class="cr-id"><b>Career</b></div>'
+  }<button class="cr-x cr-note-on" data-do="music" aria-pressed="${!!api.music?.()}" aria-label="Music" title="Music">${ico('<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.500"/><circle cx="17.500" cy="16" r="2.500"/><path class="off" d="M3 3l18 18"/>')}</button>${''
   }`;
   const on = C && !say;
   $('crTabs').innerHTML = on ? Object.entries(TABS).map(([k, [n, i]]) => `<button role="tab" data-tab="${k}" aria-selected="${k === page || (k === 'home' && page === 'event') || (page === 'stats' && k === (sub.from || 'golfer'))}">${i}<span>${n}</span>${k === 'golfer' && C.ap >= 5 ? '<i></i>' : ''}</button>`).join('') : '';
@@ -209,7 +215,7 @@ function cutOf(p, size) {
   }
   return cuts.get(key);
 }
-const trophy = (e, size = 90, dim = false, spin = false) => (size < 56 ? drawn(e, size, dim) : `<canvas class="trophy${dim ? ' dim' : ''}" data-cup="${e.id}" data-px="${size}" ${spin ? 'data-spin="1"' : ''} style="width:${size}px;height:${size}px" aria-hidden="true"></canvas>`);
+const trophy = (e, size = 90, dim = false, spin = false) => (size < 56 && hasDrawing(e) ? drawn(e, size, dim) : `<canvas class="trophy${dim ? ' dim' : ''}" data-cup="${e.id}" data-px="${size}" ${spin ? 'data-spin="1"' : ''} style="width:${size}px;height:${size}px" aria-hidden="true"></canvas>`);
 /** A picture of something from the store: clubs and balls are drawn (see paintItems), what's worn was photographed. */
 const picOf = (i) => {
   const k = WORN.indexOf(i);
@@ -243,31 +249,53 @@ const nameBoxes = (first, last, home) => `<label>First Name<input id="crName" ma
 /** Choosing your face. L: { wear, build }, changed as you tap. */
 let L = null;
 const SHORT = { face: 'Face', nose: 'Nose' };
-const lookRows = () => {
+/** What you look like now (starting out: as your golfer does outside the career). */
+const asIs = () => (C?.wear ? C : (L.from ||= { ...api.looks(), ...(C?.build ? { build: C.build } : {}) }));
+const nowOf = (id) => (id === 'build' ? asIs().build : asIs().wear[id]);
+const triedOf = (id) => (id === 'build' ? L.build : L.wear[id]);
+const lookParts = () => {
   const { pieces, builds } = api.looksLike();
-  const row = (name, id, list, on) => `<div class="cr-lk"><small>${name} <b>${on}</b></small><div role="radiogroup" aria-label="${name}">${list.map(([n, c]) => `<button data-look="${id}:${n}" role="radio" aria-checked="${n === on}" ${c ? `class="dot" style="--c:${c}" aria-label="${n}"></button>` : `>${n}</button>`}`).join('')}</div></div>`;
-  return `<div class="cr-looks"><div><img id="crFace" alt="Your golfer" src="${L.pic ||= api.portrait(L)}"><button data-look="any" class="cr-dice">Surprise Me</button></div><div>${pieces.map((p) => row(SHORT[p.id] || p.name, p.id, p.choices ? p.choices.map((n) => [n]) : Object.entries(p.colors), L.wear[p.id] || (p.choices ? p.choices[0] : Object.keys(p.colors)[0]))).join('')}${row('Build', 'build', builds.map((n) => [n]), L.build)}</div></div>`;
+  return [...pieces.map((p) => ({ id: p.id, name: SHORT[p.id] || p.name, list: p.choices ? p.choices.map((n) => [n]) : Object.entries(p.colors) })), { id: 'build', name: 'Build', list: builds.map((n) => [n]) }];
 };
+const changedLook = () => lookParts().filter((p) => (triedOf(p.id) ?? p.list[0][0]) !== (nowOf(p.id) ?? p.list[0][0]));
+const facesPair = () => !C ? `<div class="cr-pair one"><figure class="new"><img id="crFace" alt="Your golfer" src="${L.pic ||= api.portrait(L)}"></figure></div>` : `<div class="cr-pair"><figure><img alt="You now" src="${L.was ||= api.portrait({ wear: asIs().wear, build: asIs().build })}"><figcaption>Current</figcaption></figure><figure class="${changedLook().length ? 'new' : 'same'}"><img id="crFace" alt="What you're trying" src="${L.pic ||= api.portrait(L)}"><figcaption>${changedLook().length ? 'Trying' : 'No Changes Yet'}</figcaption></figure></div>`;
+const lookRows = () => {
+  const n = changedLook().length;
+  return `<div class="cr-looks"><div>${facesPair()}<div class="cr-try"><button data-look="any">Surprise Me</button><button data-look="back" ${n ? '' : 'disabled'}>${C ? 'Back to Current' : 'Start Again'}</button></div></div><div class="cr-rows">${lookParts().map((p) => {
+    const was = nowOf(p.id) ?? p.list[0][0];
+    const on = triedOf(p.id) ?? p.list[0][0];
+    return `<div class="cr-lk"><small>${p.name} <b>${on}</b>${on === was ? '<i>' + (C ? 'Current' : '') + '</i>' : `<button data-look="${p.id}:${was}" class="undo">Back to ${was}</button>`}</small><div role="radiogroup" aria-label="${p.name}">${p.list.map(([v, c]) => `<button data-look="${p.id}:${v}" role="radio" aria-checked="${v === on}" class="${c ? 'dot' : ''} ${C && v === was ? 'was' : ''}" ${c ? `style="--c:${c}" aria-label="${v}"` : ''} title="${v}${v === was ? ' (current)' : ''}">${c ? '' : v}</button>`).join('')}</div></div>`;
+  }).join('')}</div></div>`;
+};
+const lookActs = () => `<button class="main" data-do="looksure" ${changedLook().length ? '' : 'disabled'}>Save</button><button data-do="shut">Cancel</button>`;
 function lookTap(d) {
-  const any = d.look === 'any';
   const set = (id, v) => (id === 'build' ? (L.build = v) : (L.wear[id] = v));
-  if (any) {
-    const { pieces, builds } = api.looksLike();
-    const one = (a) => a[Math.floor(Math.random() * a.length)];
-    for (const p of pieces) set(p.id, one(p.choices || Object.keys(p.colors)));
-    set('build', one(builds));
-  } else set(...d.look.split(':'));
+  if (d.look === 'any') for (const p of lookParts()) set(p.id, p.list[Math.floor(Math.random() * p.list.length)][0]);
+  else if (d.look === 'back') Object.assign(L, { wear: { ...asIs().wear }, build: asIs().build });
+  else set(...d.look.split(':'));
   L.pic = '';
   const box = document.querySelector('#career .cr-looks');
-  const at = [...box.querySelectorAll('[role=radiogroup]')].map((q) => q.scrollLeft);
+  const at = box.parentElement.scrollTop;
   const next = document.createElement('div');
   next.innerHTML = lookRows();
   box.replaceWith(next.firstElementChild);
-  document.querySelectorAll('#career .cr-looks [role=radiogroup]').forEach((q, i) => (q.scrollLeft = at[i]));
+  if (C) document.querySelector('#career .cr-lookacts').innerHTML = lookActs();
+  document.querySelector('#career .cr-looks').parentElement.scrollTop = at;
 }
-function askLook() {
-  L = { wear: { ...C.wear }, build: C.build };
-  card(`<h2>Your Face</h2>${lookRows()}<div class="cr-acts"><button class="main" data-do="looked">Save</button><button data-do="shut">Cancel</button></div>`);
+function askLook(again) {
+  if (again !== true || !L) {
+    L = {};
+    Object.assign(L, { wear: { ...asIs().wear }, build: asIs().build });
+  }
+  L.was = '';
+  card(`<div class="cr-facepage"><h2>Your Face</h2><p class="cr-note">Try anything. Nothing changes until you save it, and a dotted ring marks what you have now.</p>${lookRows()}<div class="cr-acts cr-lookacts">${lookActs()}</div></div>`);
+}
+/** Are you sure? Him as he is, and as he'd be. */
+function askLooked() {
+  const list = changedLook();
+  if (!list.length) return card(null);
+  card(`<div class="cr-facepage sure"><h2>Save This New Look?</h2>${facesPair()}<ul>${list.map((p) => `<li>${p.name}: ${nowOf(p.id) ?? p.list[0][0]} to <b>${triedOf(p.id)}</b></li>`).join('')}</ul><p class="cr-note">It’s how you’ll look everywhere from now on. You can change it again any time.</p>
+    <div class="cr-acts"><button class="main" data-do="looked">Yes, Save It</button><button data-do="lookmore">Keep Trying</button><button data-do="shut">Cancel, Keep My Current Look</button></div></div>`);
 }
 const typed = (id) => ($(id)?.value || '').trim().replace(/\s+/g, ' ');
 /** Your name and hometown, to put right. */
@@ -323,7 +351,7 @@ async function turnWeek(from, year) {
   }, 260);
 }
 const HOW = [
-  ['<path d="M6 21V4l11 4-11 4"/>', 'Start at 18', 'You’re an amateur with a borrowed bag. A season is 30 weeks: each week, play a tournament, simulate it, or rest.'],
+  ['<path d="M6 21V4l11 4-11 4"/>', 'Start at 18', `You’re an amateur with a borrowed bag. A season is ${WEEKS} weeks: each week, play a tournament, simulate it, or rest.`],
   ['<path d="M4 20h4v-5h4v-5h4V5h4"/>', 'Climb Three Tours', 'Amateur Circuit, then the Foundry Tour, then one of 150 cards on the Meridian Tour. Finish low and you can lose your card.'],
   ['<path d="M12 3l2.700 5.700 6.300.9-4.600 4.400 1.100 6.200L12 17.300 6.500 20.200l1.100-6.200L3 9.600l6.300-.9z"/>', 'Earn Your Skills', 'Good golf earns skill points: rounds under par, high finishes, wins. They come slowly, so choose well.'],
   ['<path d="M5 8h14l-1 12H6zM9 8V6a3 3 0 0 1 6 0v2"/>', 'Buy Better Gear', 'Prize money and sponsors pay for clubs, balls and clothes. You’ll see them on your golfer and in your swing.'],
@@ -360,17 +388,17 @@ const PAGES = {
     const main = mine[0];
     const at = main?.place || S.shut?.place || PLACE_OFF[C.week % PLACE_OFF.length];
     return `<div class="cr-cover ${main?.tone || ''}" style="--pic:url(${photo(at, main?.big ? 1 : 1 + (C.week % 3))})"><div class="duel${h ? '' : ' alone'}" id="crDuel">${h ? `<div class="tag you"><b>${esc(me.n.split(' ').pop())}</b><small>${me.w < 999 ? `World No. ${me.w}` : 'Unranked'}</small></div><div class="tag him" data-who="${h.p.id}"><b>${esc(h.p.n.split(' ').pop())}</b><small>${h.p.w < 999 ? `World No. ${h.p.w}` : 'Unranked'} · ${h.w}–${h.l}</small></div>` : ''}</div>
-      <div class="say"><p class="ch">Chapter ${ch.n + 1}<b>${ch.name}</b></p><h1>${esc(S.head)}</h1><p class="tell">${esc(S.text)}</p>${h ? `<p class="jab" data-who="${h.p.id}">${esc(taunt(C, h))} <small>${esc(h.p.n)}</small></p>` : ''}
+      <div class="say"><p class="ch">Your Story<b>${ch.name}</b></p><h1>${esc(S.head)}</h1><p class="tell">${esc(S.text)}</p>${h ? `<p class="jab" data-who="${h.p.id}">${esc(taunt(C, h))} <small>${esc(h.p.n)}</small></p>` : ''}
       ${main ? `<div class="bill" data-ev="${main.id}">${trophy(main, 62)}<span><em>${main.label}${W.invited(C, main) ? ' · Invited' : ''} · Week ${C.week}</em><b>${esc(main.name)}</b><small>${places(main)} · ${TOURS[main.t].rounds} rounds${purseOf(main) ? ` · ${money(purseOf(main) * moneyShare(1))} to win` : ''}</small></span>${stars(main)}</div>
       <div class="cr-acts"><button class="main" data-enter="${main.id}">Play</button><button data-auto="${main.id}">Simulate It</button><button data-do="rest">Rest This Week</button></div>` : `<div class="cr-acts"><button class="main" data-do="rest">${C.week >= WEEKS ? 'Finish the Season' : `On to Week ${C.week + 1}`}</button>${wait && wait.w > C.week + 1 ? `<button data-do="skip">Skip to Week ${wait.w}: ${esc(wait.name)}</button>` : !wait && C.week < WEEKS ? '<button data-do="skip">Finish the Season</button>' : ''}</div>`}
       </div></div>
-      ${Line.season(C)}<div class="cr-cols"><section>
+      ${Line.season(C)}${Climb.climb(C, face)}<div class="cr-cols"><section>
       <div class="cr-stats five"><div><small>Overall</small><b>${Math.round(R.base)}${R.gear >= 0.5 ? `<i>+${Math.round(R.gear)}</i>` : ''}</b></div><div><small>World</small><b>${me.w < 999 ? nth(me.w) : '–'}</b></div><div data-sub="ranks:pg" data-go="ranks"><small>Prestige</small><b>${W.prestige(me)}</b></div><div><small>${TOURS[me.t].short} List</small><b>${me.S.pts || me.S.st ? nth(W.placeIn(C, me)) : '–'}</b></div><div><small>Wins</small><b>${me.K.w + me.K.mw + me.K.aw}</b></div></div>
       <div class="cr-week"><h2>Week ${C.week} <small>of ${WEEKS}, ${C.year}</small></h2><div class="cr-en"><small>Energy</small>${bar(C.energy, 0, C.energy < 35 ? 'low' : C.energy < 60 ? 'mid' : 'high')}<b>${Math.round(C.energy)}</b></div></div>
       ${main ? `<p class="cr-note${C.energy < 45 ? ' warn' : ''}">${esc(main.name)} takes ${W.toll(C, main)} energy.${C.energy < 45 ? ' You’re tired, and your skills drop until you rest.' : ''} This place asks for ${W.asksFor(main.place).map(skillName).join(' and ')}.</p>` : ''}
       ${mine.slice(1).map((e) => ticket(e)).join('')}
       ${rest.length ? `<h4>Also This Week</h4>${rest.map((e) => `<div class="cr-also" data-ev="${e.id}">${trophy(e, 34)}<span><b>${esc(e.name)}</b><small>${TOURS[e.t].name}${e.t === 'tour' ? ` · ${e.label}` : ''}</small></span><small>${W.barred(C, e)}</small></div>`).join('')}` : ''}
-      <h4>Where You Are in the Story</h4><div class="cr-path">${CHAPTERS.map((q, i) => `<div class="${i < ch.n ? 'done' : i === ch.n ? 'here' : ''}"><i>${i + 1}</i><span><b>${i === ch.n ? ch.name : i < ch.n || i === ch.n + 1 ? q.name : '?'}</b>${i === ch.n ? `<small>${ch.line}</small><small class="next">Next: ${ch.to}</small>` : ''}</span></div>`).join('')}</div>
+      <h4>Your Story</h4><p class="cr-line"><b>${ch.name}</b> ${ch.line}</p>
       </section><section>
       ${(C.mail || []).some((m) => m.y === C.year) ? `<h4>Your Mail</h4>${C.mail.filter((m) => m.y === C.year).slice(0, 4).map((m) => `<div class="cr-also" data-mail="${m.at}">${trophy(eventAt(m.ev), 34, !m.yes)}<span><b>${esc(eventAt(m.ev).name)}</b><small>Week ${eventAt(m.ev).w}</small></span><small class="${m.yes ? 'won' : ''}">${m.yes ? 'You’re in' : 'Sorry'}</small></div>`).join('')}` : ''}
       ${stories[0] ? `<h4>The Big Story</h4>${tale(stories[0])}${talker(heads(C)[C.week % 3])}<button class="cr-full" data-tab="news">All the News and Talk</button>` : ''}
@@ -416,6 +444,7 @@ const PAGES = {
     let head;
     let rows;
     const who = (p) => `${face(p)}${esc(p.n)} ${heat(p)}`;
+    if (k === 'book') return `${seg(k)}${theBook()}`;
     if (k === 'pts' || k === 'money') {
       const list = W.tableOf(C, t, k);
       head = ['', 'Player', 'Starts', 'Wins', k === 'pts' ? 'Points' : 'Money', 'Greatness'];
@@ -449,7 +478,7 @@ const PAGES = {
       rows = list.map((p, i) => row(p, [p === me && i === list.length - 1 && by(me) === 0 ? '–' : i + 1, `${face(p)}${esc(p.n)} <small>${p.gone ? `Retired ${p.gone}` : p.id ? `Active, ${W.ageOf(C, p)}` : 'You'}${k === 'ever' && !p.gone && i && i < 30 ? ` · ${by(list[i - 1]) - by(p) + 1} to pass ${esc(list[i - 1].n.split(' ').pop())}` : ''}</small>`, p.K.mj, p.K.w, k === 'cash' ? money(p.K.money) : great(p)], k === 'ever' && list[i + 1] && by(list[i + 1]) > 0 && tierOf(by(p)) !== tierOf(by(list[i + 1])) ? `<tr class="tier" style="--t:${tierOf(by(list[i + 1]))[2]}"><td colspan="5">${tierOf(by(list[i + 1]))[1]}</td></tr>` : ''));
       if (k === 'ever' && list[0]) rows.unshift(`<tr class="tier" style="--t:${tierOf(by(list[0]))[2]}"><td colspan="5">${tierOf(by(list[0]))[1]}</td></tr>`);
     }
-    return `<div class="cr-seg">${[['pts', 'Season'], ['money', 'Money'], ['stats', 'Stats'], ['world', 'World'], ['pg', 'Prestige'], ['ever', 'Greatest Ever'], ['wins', 'Most Wins'], ['majors', 'Majors'], ['cash', 'Career Money']].map(([v, n]) => `<button data-sub="ranks:${v}" aria-pressed="${k === v}">${n}</button>`).join('')}</div>
+    return `${seg(k)}
       ${k === 'pts' || k === 'money' || k === 'stats' ? `<div class="cr-seg small">${['tour', 'minor', ...(k !== 'money' ? ['am'] : [])].map((v) => `<button data-sub="tour:${v}" aria-pressed="${t === v}">${TOURS[v].short}</button>`).join('')}</div>` : ''}
       ${k === 'stats' ? `<div class="cr-seg small">${STATS.map((st) => `<button data-sub="stat:${st.id}" aria-pressed="${(sub.stat || 'avg') === st.id}">${st.name}</button>`).join('')}</div>` : ''}
       ${k === 'pg' ? `<p class="cr-note">What your name’s worth. It comes from doing well where it matters, not from money, and it fades a little each year. ${W.STANDING.slice(1).map(([n, w]) => `<b>${w}</b> ${n}`).join(' · ')}</p>` : ''}${k === 'world' ? oneCard() : ''}${['pts', 'world', 'ever'].includes(k) ? tiers() : ''}
@@ -475,6 +504,7 @@ const PAGES = {
       }).join('')}</div>
       <p class="cr-note">Young golfers learn a little every season by themselves. From about 33 it starts to go: power first, then the irons, then the putter.</p>
       </section><section>
+      <h4>On Your Bag</h4><button class="cr-cad on" data-tab="caddie"><i data-cad="${caddieOf(C.cad).id}"></i><span><b>${caddieOf(C.cad).name}</b><small>${RANKS[caddieOf(C.cad).rank]} · ${caddieOf(C.cad).fee ? `${money(caddieOf(C.cad).fee)} a week, ${caddieOf(C.cad).cut}% of winnings` : 'Works for lunch'}</small></span><em>Change</em></button>
       <button class="cr-full" data-stats="0">See Your Full Stats</button><button class="cr-full" data-tab="gear">Your Gear</button>
       ${C.spon ? `<h4>Your Sponsor</h4><div class="cr-spon">${logoSVG(sponsorOf(C).logo, 46, '#f2f2ee')}<span><b>${sponsorOf(C).name}</b><small>${deal(C.spon)} · until the end of ${C.spon.until}</small><small>${money(C.spon.paid || 0)} paid so far${sponsorOf(C).brand ? ' · 25% off their gear' : ''}</small></span></div>` : me.t === 'am' ? '' : '<h4>Your Sponsor</h4><p class="cr-note">Nobody yet. Finish well and they’ll call.</p>'}
       <h4>Your Record</h4><div class="cr-grid">${[['Starts', K.st], ['Cuts Made', K.cut], ['Top 10s', K.t10], ['Amateur Wins', K.aw], ['Foundry Wins', K.mw], ['Meridian Wins', K.w], ['Majors', K.mj], ['Prize Money', money(K.money)], ['Best World Rank', K.hi ? nth(K.hi) : '–'], ['Weeks at No. 1', K.no1], ['Prestige', W.prestige(me)], ['Standing', W.standingOf(W.prestige(me))], ['Scoring Average', K.rd ? `${K.sc / K.rd > 0 ? '+' : K.sc < 0 ? '−' : ''}${Math.abs(K.sc / K.rd).toFixed(1)}` : '–'], ['Greatness', great(me)]].map(([n, v]) => `<div><small>${n}</small><b>${v}</b></div>`).join('')}</div>
@@ -483,6 +513,19 @@ const PAGES = {
       <h4>Settings</h4><div class="cr-set"><label>Difficulty<select data-set="level" ${C.T ? 'disabled' : ''}>${Object.entries(HARD).map(([k, [n]]) => `<option value="${k}" ${C.level === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label>Rounds<select data-set="holes" ${C.T ? 'disabled' : ''}>${[9, 18].map((n) => `<option value="${n}" ${C.holes === n ? 'selected' : ''}>${n} holes</option>`).join('')}</select></label><label>Playing Partner<select data-set="see">${[['watch', 'Watch every shot'], ['quick', 'Just the highlights'], ['scores', 'Only the scores']].map(([v, n]) => `<option value="${v}" ${(C.see || 'quick') === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       ${C.T ? '' : `<button data-do="retire">Retire</button>`}<button data-do="how">How a Career Works</button><button data-do="wipe" class="bad">Start a New Career</button></div></section></div>`;
   },
+
+  caddie: () => `<button class="cr-back" data-tab="golfer">${ico('<path d="m15 6-6 6 6 6"/>')}Golfer</button><h4>Caddies</h4>
+      <p class="cr-note">Your caddie carries the bag, works out the shot when you ask, and keeps you steady. As you earn a name, better caddies will work for you. Keep one, and he gets better too: he learns your game after 6, 18 and 40 weeks together.</p>
+      <div class="cr-cads">${CADDIES.map((c0) => {
+        const on = caddieOf(C.cad) === c0;
+        const c = on ? W.bagman(C) : c0;
+        const weeks = C.cadw?.[c.id] || 0;
+        const [now, then] = [TOGETHER.filter(([w]) => weeks >= w).at(-1), TOGETHER.find(([w]) => w > weeks)];
+        const head = c0.rank !== CADDIES[CADDIES.indexOf(c0) - 1]?.rank ? `<h5>${RANKS[c0.rank]}s</h5>`.replace('Classs', 'Class') : '';
+        const no = on ? '' : W.caddieShut(C, c0);
+        return `${head}<div class="cr-cad${on ? ' on' : ''}${no ? ' shut' : ''}"><i data-cad="${c.id}"></i><span><b>${c.name}</b><small>${c.kind}</small><p>${c.says}</p><span class="pips">${[['Yardages', 'yards'], ['Greens', 'read'], ['Calm', 'calm'], ['Lift', 'lift']].map(([n, id]) => [n, c[id], c.more?.[id] || 0]).map(([n, v, up]) => `<span><small>${n}</small><u>${'<s></s>'.repeat(v - up)}${'<s class="up"></s>'.repeat(up)}${'<s class="no"></s>'.repeat(5 - v)}</u></span>`).join('')}</span>${weeks ? `<small class="cr-with">${weeks} week${weeks > 1 ? 's' : ''} together · ${now[1]}${on && then ? ` · better at ${then[0]}` : ''}</small>` : ''}</span>
+          <div><small>${c.fee ? `${money(c.fee)} a week<br>${c.cut}% of winnings` : 'Free<br>'}</small>${on ? '<em>On Your Bag</em>' : no ? `<em class="no">${no}</em>` : `<button data-hire="${c.id}">Hire</button>`}</div></div>`;
+      }).join('')}</div>`,
 
   gear: () => {
     const R = W.rating(C);
@@ -501,25 +544,25 @@ const PAGES = {
   store: () => {
     const slot = sub.store || 'driver';
     return `<div class="cr-seg">${Object.entries(SLOTS).map(([k, n]) => `<button data-sub="store:${k}" aria-pressed="${k === slot}">${n}</button>`).join('')}</div>
-      <div class="cr-shop">${ITEMS.filter((i) => i.slot === slot).map((i) => {
+      <div class="cr-shop">${ITEMS.filter((i) => i.slot === slot).sort((a, b) => !!eliteOf(a) - !!eliteOf(b) || (eliteOf(a) ? a.price - b.price : 0)).map((i) => {
         const on = inBag(C, slot) === i;
         const no = locked(C, i);
-        return `<article class="${on ? 'on' : ''}">${picOf(i)}${makerOf(i)}<b>${esc(i.name)}</b><div class="adds">${addsOf(i)}</div>${
-          on && i.look.wear?.top === 'Quarter Zip' ? `<button data-zip="1">${C.zip === 'open' ? 'Zip It Up' : 'Wear It Open, Over a Polo'}</button>` : on ? '<button disabled>In Use</button>' : owns(C, i) ? `<button data-use="${i.id}">Use This</button>` : no ? `<button disabled>${no}</button>` : `<button data-ask="${i.id}" ${C.bank < priceOf(C, i) ? 'disabled' : ''}>${money(priceOf(C, i))}</button>`
+        return `<article class="${on ? 'on' : ''} ${eliteOf(i) ? 'elite' : ''}">${eliteOf(i) ? `<span class="rare">${eliteOf(i)}</span>` : ''}${picOf(i)}${makerOf(i)}<b>${esc(i.name)}</b><div class="adds">${addsOf(i)}</div>${
+          on && i.look.wear?.top === 'Quarter Zip' ? `<button data-zip="1">${C.zip === 'open' ? 'Zip It Up' : 'Wear It Open, Over a Polo'}</button>` : on ? '<button disabled>In Use</button>' : owns(C, i) ? `<button data-use="${i.id}">Use This</button>` : no ? `<button disabled class="no">${no}<small>${money(priceOf(C, i))}</small></button>` : `<button data-ask="${i.id}" ${C.bank < priceOf(C, i) ? 'disabled' : ''}>${money(priceOf(C, i))}</button>`
         }</article>`;
       }).join('')}</div><p class="cr-note">${W.you(C).t === 'am' ? 'Amateurs can’t take prize money, but a good finish earns you credit here. ' : ''}What you buy shows on your golfer and on the swing pad.${C.spon && slot === 'hat' ? ` ${SPONSORS[C.spon.id].name}’s mark goes on the front of any hat while they’re paying you.` : ''}</p>`;
   },
 
   trophies: () => {
-    const won = (e) => C.cups.filter((c) => c.ev === e.id);
+    const won = (e) => (e.t === 'year' ? (C.prizes || []).filter((c) => c.k === e.id) : C.cups.filter((c) => c.ev === e.id));
     const rank = (c) => { const e = eventAt(c.ev); return (e.big === 'major' ? 40 : e.big ? 6 : 0) + { tour: 20, minor: 10, am: 0 }[e.t]; };
     const pride = C.cups.slice().sort((a, b) => rank(b) - rank(a) || b.y - a.y)[0];
-    const shelf = (name, list, size) => `<section class="shelf"><h4>${name} <small>${list.filter((e) => won(e).length).length} of ${list.length}</small></h4><div>${list.map((e) => {
+    const shelf = (name, list, size, grand = '') => `<section class="shelf ${grand}" style="--w:${size + 8}px"><h4>${name} <small>${list.filter((e) => won(e).length).length} of ${list.length}</small></h4><div>${list.map((e) => {
       const w = won(e);
-      return `<button data-ev="${e.id}" class="${w.length ? 'won' : ''}">${trophy(e, size, !w.length)}<b>${esc(e.name)}</b><small>${w.length ? w.map((c) => c.y).join(', ') : 'Not yet'}</small></button>`;
+      return `<button ${e.t === 'year' ? `data-prize="${e.id}"` : `data-ev="${e.id}"`} class="${w.length ? 'won' : ''}">${trophy(e, size, !w.length)}<b>${esc(e.name)}</b><small>${w.length ? w.map((c) => c.y).join(', ') : 'Not yet'}</small></button>`;
     }).join('')}</div></section>`;
-    return `<div class="cr-room">${C.cups.length ? `<div class="cr-pride">${trophy(eventAt(pride.ev), 250, false, true)}<div><small>Pride of the Room</small><h1>${esc(eventAt(pride.ev).name)}</h1><p>${C.cups.filter((c) => c.ev === pride.ev).map((c) => c.y).join(', ')}</p><dl><div><dt>Trophies</dt><dd>${C.cups.length}</dd></div><div><dt>Majors</dt><dd>${C.cups.filter((c) => eventAt(c.ev).big === 'major').length}</dd></div><div><dt>Different Ones</dt><dd>${new Set(C.cups.map((c) => c.ev)).size} of ${ALL.length}</dd></div></dl></div></div>` : '<h1>The Trophy Room</h1><p>Empty shelves, for now. Every one of these is out there to be won.</p>'}
-      ${shelf('The Majors', MAJORS, 150)}${shelf('Meridian Tour', EVENTS.tour.filter((e) => e.big !== 'major'), 112)}${shelf('Foundry Tour', EVENTS.minor, 112)}${shelf('Amateur Circuit', EVENTS.am, 112)}</div>`;
+    return `<div class="cr-room">${C.cups.length ? `<div class="cr-pride">${trophy(eventAt(pride.ev), wide(360), false, true)}<div><small>Pride of the Room</small><h1>${esc(eventAt(pride.ev).name)}</h1><p>${C.cups.filter((c) => c.ev === pride.ev).map((c) => c.y).join(', ')}</p><dl><div><dt>Trophies</dt><dd>${C.cups.length}</dd></div><div><dt>Majors</dt><dd>${C.cups.filter((c) => eventAt(c.ev).big === 'major').length}</dd></div><div><dt>Different Ones</dt><dd>${new Set(C.cups.map((c) => c.ev)).size} of ${ALL.length}</dd></div></dl></div></div>` : '<h1>The Trophy Room</h1><p>Empty shelves, for now. Every one of these is out there to be won.</p>'}
+      ${shelf('The Majors', MAJORS, wide(250, 2), 'grand')}${shelf('The Season’s End, and Its Awards', [EVENTS.tour.find((e) => e.big === 'final'), ...AWARDS], wide(220, 2), 'grand')}${shelf('Meridian Tour', EVENTS.tour.filter((e) => e.big !== 'major' && e.big !== 'final'), wide(150, 2))}${shelf('Foundry Tour', EVENTS.minor, wide(132, 2))}${shelf('Amateur Circuit', EVENTS.am, wide(132, 2))}<button class="cr-full" data-sub="ranks:book" data-go="ranks">Open the Record Book</button></div>`;
   },
 
   event: () => {
@@ -561,6 +604,7 @@ const PAGES = {
       <div class="cr-stats">${[['Prize', R.money ? money(R.money) : R.credit ? `${money(R.credit)}<i>credit</i>` : '–'], ['Points', R.pts || '–'], ['World', W.you(C).w < 999 ? nth(W.you(C).w) : '–'], ['Prestige', R.pg >= 0.5 ? `<i>+${Math.round(R.pg)}</i>` : '–']].map(([n, v]) => `<div><small>${n}</small><b>${v}</b></div>`).join('')}</div>
       ${R.spon ? `<p>${esc(R.by)} paid you ${money(R.spon)}${R.won ? ', with the bonus for winning' : ''}.</p>` : ''}
       ${R.clash.length ? `<h4>Your Rivals</h4>${R.clash.map(([id, n, pl, out, ahead]) => `<div class="cr-also" data-who="${id}">${face(W.byId(C, id) || { look: 0 })}<span><b>${esc(n)}</b><small>${out ? 'Missed the cut' : `Finished ${nth(pl)}`}</small></span><small>${ahead ? 'He got you' : 'You got him'}</small></div>`).join('')}` : ''}
+      ${R.recs?.length ? `<h4>In the Record Book</h4><div class="cr-feats got">${R.recs.map(([k, v]) => `<div><span>${nameOf(k)}</span><b>${k === 'rnd' || k === 'tot' ? toPar(v) : v}</b></div>`).join('')}</div>` : ''}
       ${earned(o.got)}
       <h4>How It Finished</h4><table class="cr-table tight"><tbody>${R.top.map(([id, n, t], i) => `<tr class="${id === 0 ? 'you' : ''}" data-who="${id}"><td>${i + 1}</td><td>${esc(n)}</td><td>${par(t)}</td></tr>`).join('')}</tbody></table>
       <button class="cr-go" data-do="next">Continue</button></div>`;
@@ -571,11 +615,35 @@ const PAGES = {
     const moved = o.was !== o.now;
     return `<div class="cr-say">${mark(TOURS[me.t].mark, 84)}<h1>${o.year} Is Done</h1><p class="big">${o.turn ? `${nth(o.place)} on the Amateur list. The Foundry Tour will have you, if you want it.` : moved ? (me.t === 'tour' ? 'You’ve earned a Meridian Tour card.' : 'You’ve lost your card. It’s back to the Foundry Tour.') : `${nth(o.place)} on the ${TOURS[o.was].name} list. ${o.was === 'tour' ? 'You keep your card.' : o.was === 'minor' ? 'The top 20 went up.' : 'The top 10 can turn professional.'}`}</p>
       <div class="cr-stats"><div><small>Starts</small><b>${o.S.st}</b></div><div><small>Top 10s</small><b>${o.S.t10}</b></div><div><small>Wins</small><b>${C.cups.filter((c) => c.y === o.year).length}</b></div><div><small>Prize Money</small><b>${money(o.S.money)}</b></div></div>
-      ${earned(o.got)}${bigStories(C)[0] ? `<h4>The Story Going Into ${C.year}</h4>${tale(bigStories(C)[0])}` : ''}<h4>Around the Tours</h4><ul class="cr-news">${[o.best && `Player of the Year: ${o.best[1]}`, o.first && `Meridian points list: ${o.first[1]}`, o.fresh && `Rookie of the Year: ${o.fresh[1]}`, ...o.gone.map((g) => `${g[1]} retires: ${g[2]} win${g[2] === 1 ? '' : 's'}${g[3] ? `, ${g[3]} major${g[3] === 1 ? '' : 's'}` : ''}`), o.wonder && `One to watch: ${o.wonder[1]}, still a teenager`].filter(Boolean).map((s) => `<li>${esc(s)}</li>`).join('')}</ul>
+      ${o.aw ? awards(o.aw) : ''}${earned(o.got)}${bigStories(C)[0] ? `<h4>The Story Going Into ${C.year}</h4>${tale(bigStories(C)[0])}` : ''}<h4>Around the Tours</h4><ul class="cr-news">${[o.first && `Top of the Meridian points list: ${o.first[1]}`, ...o.gone.map((g) => `${g[1]} retires: ${g[2]} win${g[2] === 1 ? '' : 's'}${g[3] ? `, ${g[3]} major${g[3] === 1 ? '' : 's'}` : ''}`), o.wonder && `One to watch: ${o.wonder[1]}, still a teenager`].filter(Boolean).map((s) => `<li>${esc(s)}</li>`).join('')}</ul>
       ${o.ended ? `<p class="cr-note">Your deal with ${esc(o.ended)} is up.</p>` : ''}<p class="cr-note">You’re ${o.age} now.${o.age >= 40 ? ' The young ones are hitting it past you.' : ''}</p>
       ${o.turn ? '<button class="cr-go" data-do="pro">Turn Professional</button><button class="cr-quiet" data-do="next">Stay an Amateur</button>' : o.age >= 60 ? '<button class="cr-go" data-do="retire">Time to Call It a Career</button>' : `<button class="cr-go" data-do="next">Start ${C.year}</button>`}</div>`;
   },
 };
+const seg = (k) => `<div class="cr-seg">${[['pts', 'Season'], ['money', 'Money'], ['stats', 'Stats'], ['world', 'World'], ['pg', 'Prestige'], ['ever', 'Greatest Ever'], ['book', 'Record Book'], ['wins', 'Most Wins'], ['majors', 'Majors'], ['cash', 'Career Money']].map(([v, n]) => `<button data-sub="ranks:${v}" aria-pressed="${k === v}">${n}</button>`).join('')}</div>`;
+/** The record book: every record, who has it, and how near you are. */
+function theBook() {
+  const as = { n: (v) => v.toLocaleString('en-US'), money, par: toPar, avg: (v) => v.toFixed(2), age: (v) => `${v}`, shots: (v) => `${v}` };
+  const who = (p) => `${face(W.byId(C, p.id) || { look: 0 })}<span><b>${p.id ? esc(p.n) : 'You'}</b>`;
+  const row = (r) => `<div class="${r.p.id ? '' : 'mine'}" data-who="${r.p.id}"><h5>${r.name}</h5><strong>${as[r.as](r.v)}${{ shots: '<i>shots</i>', age: '<i>years old</i>' }[r.as] || ''}</strong><p>${who(r.p)}<small>${esc([r.ties ? `and ${r.ties} other${r.ties === 1 ? '' : 's'}` : '', r.when].filter(Boolean).join(' · '))}</small></span></p><em>${r.p.id ? (r.you == null ? 'You: not yet' : `You: ${as[r.as](r.you)}`) : 'Yours'}</em></div>`;
+  const won = (w, more) => (w ? `<td data-who="${w[0]}" class="${w[0] ? '' : 'you'}">${w[0] ? esc(w[1]) : 'You'}<small>${more(w)}</small></td>` : '<td>–</td>');
+  const s = (n, t) => `${n} ${t}${n === 1 ? '' : 's'}`;
+  const AW = C.aw || [];
+  return `<div class="cr-book">${book(C).map(([h, L]) => `<h4>${h}</h4><div class="recs">${L.map(row).join('')}</div>`).join('')}
+    <h4>The Awards</h4>${AW.length ? `<table class="cr-table tight awards"><thead><tr><th>Year</th>${AWARDS.map((a) => `<th>${a.name}</th>`).join('')}</tr></thead><tbody>${AW.slice(0, 25).map((a) => `<tr><td>${a.y}</td>${won(a.poy, (w) => `${s(w[2], 'win')}${w[3] ? `, ${s(w[3], 'major')}` : ''}`)}${won(a.roy, (w) => (w[2] ? s(w[2], 'win') : `${nth(w[3])} on the list`))}${won(a.mip, (w) => `${nth(w[2])} to ${nth(w[3])}`)}</tr>`).join('')}</tbody></table>` : '<p class="cr-note">The first ones are given out when this season’s done.</p>'}
+    <h4>Every Tournament</h4><table class="cr-table tight evs"><thead><tr><th></th><th>Tournament</th><th>Most Wins</th><th>Lowest Winner</th></tr></thead><tbody>${EVENTS.tour.slice().sort((a, b) => (b.big === 'major') - (a.big === 'major') || a.w - b.w).map((e) => {
+      const o = ofEvent(C, e.id);
+      return `<tr data-ev="${e.id}"><td>${trophy(e, 44)}</td><td>${esc(e.name)}<small>${places(e)}</small></td><td>${o.most ? `${o.most[1] ? esc(o.most[2]) : 'You'}<small>${s(o.most[0], 'win')}</small>` : '–'}</td><td>${o.low ? `${par(o.low[0])}<small>${o.low[1] ? esc(o.low[2]) : 'You'}, ${o.low[3]}</small>` : '–'}</td></tr>`;
+    }).join('')}</tbody></table></div>`;
+}
+/** The year's three awards, and who got them. */
+function awards(a) {
+  const why = { poy: (w) => `${w[2]} win${w[2] === 1 ? '' : 's'}${w[3] ? `, ${w[3]} major${w[3] === 1 ? '' : 's'}` : ''}`, roy: (w) => `${nth(w[3])} on the points list in his first season`, mip: (w) => `${nth(w[2])} in the world to ${nth(w[3])}` };
+  const got = AWARDS.filter((q) => a[q.id]?.[0] === 0);
+  return `${got.map((q) => `<div class="cr-prize">${trophy(q, wide(300), false, true)}<h2>${q.name}</h2><p>That’s you. ${why[q.id](a[q.id]).replace('his first', 'your first')}.</p></div>`).join('')}<h4>The ${a.y} Awards</h4><div class="cr-awards">${AWARDS.map((q) => (a[q.id] ? `<div data-who="${a[q.id][0]}" class="${a[q.id][0] ? '' : 'mine'}">${trophy(q, 120)}<small>${q.name}</small>${face(W.byId(C, a[q.id][0]) || { look: 0 }, 'big')}<b>${a[q.id][0] ? esc(a[q.id][1]) : 'You'}</b><small>${why[q.id](a[q.id]).replace('his first', a[q.id][0] ? 'his first' : 'your first')}</small></div>` : '')).join('')}</div>`;
+}
+/** As big as this, if there's the room. */
+const wide = (px, across = 1) => Math.round(Math.min(px, (innerWidth - 44) / across));
 /** Who's the best in the world, and why. */
 function oneCard() {
   const o = whyOne(C);
@@ -652,10 +720,42 @@ function post(m) {
 }
 /** Whatever's waiting for you when you get home. */
 function greet() {
-  if (!C || C.done || say || $('career').dataset.page !== 'home' || $('career').classList.contains('hidden') || document.querySelector('.cr-chapter')) return;
+  if (!C || C.done || say || $('career').dataset.page !== 'home' || $('career').classList.contains('hidden') || document.querySelector('.cr-chapter, .cr-vista')) return;
+  const fresh = Climb.reached(C);
+  if (fresh.length) {
+    save();
+    arrived = true;
+    return vista(fresh);
+  }
+  if (!arrived) return (arrived = true), vista([]);
   if (turnChapter()) return;
   const m = nextLetter(C);
   if (m) post(m);
+}
+let arrived = false; // (once a visit)
+/** The mountain, and nothing else: how high you are as you come in, or where you've just got to. */
+function vista(fresh) {
+  const me = W.you(C);
+  const c = fresh.at(-1);
+  const g = Climb.goalOf(C);
+  const next = g || Climb.ahead(C).sort((a, b) => b.at[0] / b.at[1] - a.at[0] / a.at[1])[0];
+  const el = document.createElement('div');
+  el.className = 'cr-vista';
+  const feet = Climb.height(C, me).toLocaleString('en-US');
+  el.innerHTML = `${Climb.mountain(C, face, { fresh, quiet: true })}<div class="tell"><small>${c ? `${c.T.name}${c.goal ? ' · Goal Reached, 3 Skill Points' : ''}` : `Week ${Math.min(C.week, WEEKS)}, ${C.year}`}</small><h1>${esc(c ? c.name : me.n)}</h1><p>${c ? (fresh.length > 1 ? `And ${fresh.slice(-4, -1).reverse().map((q) => q.name).join(', ')}${fresh.length > 4 ? ` and ${fresh.length - 4} more` : ''}. ` : '') + `You’re at ${feet} feet.` : `${feet} feet up. ${next ? `Next: ${next.name}. ${next.say}.` : 'There’s nothing above you now.'}`}</p><b>Tap to Carry On</b></div>`;
+  $('career').append(el);
+  let over = false;
+  const end = () => {
+    if (over) return;
+    over = true;
+    el.classList.add('out');
+    setTimeout(() => (el.remove(), draw(true)), 500);
+  };
+  el.addEventListener('click', (q) => (q.stopPropagation(), end()));
+  if (c) {
+    Climb.walk(el, fresh);
+    setTimeout(() => api.flourish?.(['w4', 'w5', 'w6', 'w7', 'm4', 'm5', 'm6', 'r5', 'r6', 'r7', 'n5', 'n6'].includes(c.id)), 900);
+  } else setTimeout(end, 6500);
 }
 /** A new chapter: its name, up big, over the place you're off to. */
 function turnChapter() {
@@ -670,7 +770,7 @@ function turnChapter() {
   const el = document.createElement('div');
   el.className = 'cr-chapter';
   el.style.setProperty('--pic', `url(${photo(e?.place || PLACE_OFF[ch.n % PLACE_OFF.length], 2)})`);
-  el.innerHTML = `<div><small>Chapter ${ch.n + 1}</small><h1>${ch.name}</h1><p>${ch.line}</p><b>Tap to Begin</b></div>`;
+  el.innerHTML = `<div><small>Your Story</small><h1>${ch.name}</h1><p>${ch.line}</p><b>Tap to Begin</b></div>`;
   $('career').append(el);
   el.addEventListener('click', (q) => {
     q.stopPropagation();
@@ -725,7 +825,8 @@ const AFTER = {
       if (f) $('crFig').replaceChildren(f);
     }, 30));
   },
-  golfer: () => Line.wire($('crBody')),
+  golfer: () => (Line.wire($('crBody')), cadFaces()),
+  caddie: cadFaces,
   new: () => {
     $('crName').addEventListener('input', (e) => (pick.first = e.target.value));
     $('crLast').addEventListener('input', (e) => (pick.last = e.target.value));
@@ -733,11 +834,25 @@ const AFTER = {
   },
 };
 
+/** The caddies' faces: pictures of them as they are, taken one at a time the first time they're wanted. */
+const cadPics = {};
+async function cadFaces() {
+  for (const el of document.querySelectorAll('#crBody [data-cad]')) {
+    const c = caddieOf(el.dataset.cad);
+    if (!cadPics[c.id]) {
+      await new Promise((ok) => setTimeout(ok, 30));
+      if (!el.isConnected) return;
+      cadPics[c.id] = api.portrait(c.look);
+    }
+    el.style.backgroundImage = `url(${cadPics[c.id]})`;
+  }
+}
+
 // ── Somebody, or a tournament, close up ──
 function card(html) {
   $('crCard').innerHTML = html ? `<div class="in" role="dialog"><button class="cr-x" data-do="shut" aria-label="Close">${ico('<path d="M6 6l12 12M18 6 6 18"/>')}</button>${html}</div>` : '';
   $('crCard').classList.toggle('hidden', !html);
-  if (html) paintCups($('crCard'), eventAt);
+  if (html) paintCups($('crCard'), cupAt);
 }
 function about(id) {
   const p = W.byId(C, id);
@@ -751,18 +866,24 @@ function about(id) {
     <button class="cr-full" data-stats="${id}">Full Stats</button>
     <p>${id ? `${TYPES[p.type].says}. ${story(p)}${p.wonder ? ' People have been talking about him since he was twelve.' : ''}` : 'That’s you.'}</p>
     ${h && id ? `<div class="cr-h2h"><span><small>You</small><b>${h.w}</b></span><em>${W.rivals(C)[0]?.p === p ? 'Main rival' : h.heat >= 5 ? 'Rival' : 'Head to head'}</em><span><small>Him</small><b>${h.l}</b></span></div>` : ''}
-    <div class="cr-grid">${[['World Rank', p.gone ? '–' : p.w < 999 ? p.w : '–'], ['Best Rank', K.hi || '–'], ['Meridian Wins', K.w], ['Majors', K.mj], ['Foundry Wins', K.mw], ['Top 10s', K.t10], ['Starts', K.st], ['Prize Money', money(K.money)], ['This Season', p.gone ? '–' : `${p.S.st} starts`], ['Season Best', p.S.best ? nth(p.S.best) : '–'], ['Player of the Year', K.poy], ['Greatness', W.legacy(p)]].map(([n, v]) => `<div><small>${n}</small><b>${v}</b></div>`).join('')}</div>
+    <div class="cr-grid">${[['World Rank', p.gone ? '–' : p.w < 999 ? p.w : '–'], ['Best Rank', K.hi || '–'], ['Meridian Wins', K.w], ['Majors', K.mj], ['Foundry Wins', K.mw], ['Top 10s', K.t10], ['Starts', K.st], ['Prize Money', money(K.money)], ['This Season', p.gone ? '–' : `${p.S.st} starts`], ['Season Best', p.S.best ? nth(p.S.best) : '–'], ['Player of the Year', K.poy], ...(K.roy ? [['Rookie of the Year', K.roy]] : []), ...(K.mip ? [['Most Improved', K.mip]] : []), ['Greatness', W.legacy(p)]].map(([n, v]) => `<div><small>${n}</small><b>${v}</b></div>`).join('')}</div>
     <div class="cr-skills small">${W.IDS.map((k, i) => `<div><b>${(SKILLS.find((s) => s.id === k) || { name: 'Stamina' }).name}</b>${bar(p.s[i])}<output>${Math.round(p.s[i])}</output>${id && !p.gone ? `<small class="${p.s[i] > me.s[i] ? 'over' : 'even'}">${p.s[i] > me.s[i] ? '▲' : '▼'}</small>` : ''}</div>`).join('')}</div>
     ${won.length ? `<h4>Trophies</h4><div class="cr-won">${won.map(([y, e]) => `<div>${trophy(e, 46)}<small>${esc(e.name)}<br>${y}</small></div>`).join('')}</div>` : ''}`);
+}
+/** One of the year's awards, close up, and who's had it. */
+function aboutPrize(k) {
+  const a = AWARDS.find((q) => q.id === k);
+  const mine = (C.prizes || []).filter((c) => c.k === k).map((c) => c.y);
+  card(`<div class="cr-say">${trophy(a, wide(320), false, true)}<h1>${a.name}</h1><p class="big">${a.says}</p>${mine.length ? `<p>Yours in ${mine.join(', ')}</p>` : ''}</div><h4>Who’s Had It</h4><table class="cr-table tight"><tbody>${(C.aw || []).filter((w) => w[k]).map((w) => `<tr data-who="${w[k][0]}" class="${w[k][0] ? '' : 'you'}"><td>${w.y}</td><td>${esc(w[k][1])}</td></tr>`).join('') || '<tr><td>Nobody yet</td></tr>'}</tbody></table>`);
 }
 function aboutEvent(id) {
   const e = eventAt(id);
   const mine = C.cups.filter((c) => c.ev === id);
-  card(`<div class="cr-say">${trophy(e, 230, false, true)}<h1>${esc(e.name)}</h1><p>${TOURS[e.t].name}${e.kind !== e.t ? ` · ${e.label}` : ''} · Week ${e.w}</p><p class="big">${esc(e.says)}</p>${mine.length ? `<p>Yours in ${mine.map((c) => c.y).join(', ')}</p>` : ''}</div>
+  card(`<div class="cr-say">${trophy(e, wide(320), false, true)}<h1>${esc(e.name)}</h1><p>${TOURS[e.t].name}${e.kind !== e.t ? ` · ${e.label}` : ''} · Week ${e.w}</p><p class="big">${esc(e.says)}</p>${mine.length ? `<p>Yours in ${mine.map((c) => c.y).join(', ')}</p>` : ''}</div>
     <img class="cr-pic" src="${photo(e.place)}" alt="${esc(places(e))}">
     <div class="cr-grid">${[['Where', places(e)], ['Purse', purseOf(e) ? money(purseOf(e)) : 'The title'], ...(purseOf(e) ? [['To the Winner', money(purseOf(e) * moneyShare(1))]] : []), ['Asks For', W.asksFor(e.place).map(skillName).join(', ')]].map(([n, v]) => `<div><small>${n}</small><b>${esc(v)}</b></div>`).join('')}${stars(e)}</div>
     ${W.waysIn(C, W.you(C), e).length ? `<h4>${W.barred(C, e) ? 'How to Get In' : 'You’re In'}</h4><ul class="cr-ways">${W.waysIn(C, W.you(C), e).map(([s, on]) => `<li class="${on ? 'on' : ''}">${s}</li>`).join('')}</ul><p class="cr-note">Any one of these will do.</p>` : ''}
-    <h4>Past Winners</h4><table class="cr-table tight"><tbody>${(C.champs[id] || []).map(([y, pid, n, d]) => `<tr data-who="${pid}" class="${pid === 0 ? 'you' : ''}"><td>${y}</td><td>${esc(n)}</td><td>${par(d)}</td></tr>`).join('') || '<tr><td>Nobody yet</td></tr>'}</tbody></table>`);
+    ${ofEvent(C, id).low ? `<p class="cr-note">Lowest winner: ${toPar(ofEvent(C, id).low[0])}, by ${ofEvent(C, id).low[1] ? esc(ofEvent(C, id).low[2]) : 'you'} in ${ofEvent(C, id).low[3]}.</p>` : ''}<h4>Past Winners</h4><table class="cr-table tight"><tbody>${(C.champs[id] || []).map(([y, pid, n, d]) => `<tr data-who="${pid}" class="${pid === 0 ? 'you' : ''}"><td>${y}</td><td>${esc(n)}</td><td>${par(d)}</td></tr>`).join('') || '<tr><td>Nobody yet</td></tr>'}</tbody></table>`);
 }
 
 // ── What a tap does ──
@@ -773,6 +894,7 @@ async function tap(e) {
   const d = b.dataset;
   api.sound?.();
   if (d.do === 'shut') return card(null);
+  if (d.do === 'music') return void (api.music?.(!api.music()), top());
   if (busy && d.do !== 'out') return;
   if (d.tab) {
     page = d.tab === 'home' && C.T ? 'event' : d.tab;
@@ -785,7 +907,23 @@ async function tap(e) {
     if (d.go) page = d.go;
     return draw();
   }
+  if (d.prize) return aboutPrize(d.prize);
   if (d.mail) return post(C.mail.find((m) => m.at === d.mail));
+  if (d.hire) {
+    const c = caddieOf(d.hire);
+    if (W.caddieShut(C, c)) return;
+    C.cad = c.id;
+    save();
+    api.cheer?.();
+    return draw(true);
+  }
+  if (d.camp) return card(Climb.aboutCamp(C, d.camp));
+  if (d.aim) {
+    Climb.aimFor(C, d.aim);
+    save();
+    card(null);
+    return draw(true);
+  }
   if (d.look) return lookTap(d);
   if (d.type || d.holes) {
     if (d.type) pick.type = d.type;
@@ -874,6 +1012,8 @@ async function tap(e) {
     },
     name: askName,
     look: askLook,
+    looksure: askLooked,
+    lookmore: () => askLook(true),
     looked: () => {
       Object.assign(C, { wear: L.wear, build: L.build });
       api.dress();
@@ -1053,7 +1193,7 @@ export function summary() {
 }
 
 const CSS = `
-#career { position: fixed; inset: 0; z-index: 45; display: grid; grid-template-rows: auto 1fr auto; background: #0c1611; color: var(--cream); font-size: 14.5px; line-height: 1.35; }
+#career { position: fixed; inset: 0; z-index: 45; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; background: #0c1611; color: var(--cream); font-size: 14.5px; line-height: 1.35; }
 #career.hidden { display: none; }
 #career * { box-sizing: border-box; }
 #career :is(h1, h2, h3, h4) { font-family: var(--cond); font-weight: 700; line-height: 1.05; margin: 0; text-wrap: balance; }
@@ -1080,19 +1220,21 @@ const CSS = `
 .duel canvas.you { right: 19%; z-index: 2; height: 94%; } .duel canvas.him { right: -7%; --flip: -1; animation-delay: 0.12s; } .duel.alone canvas.you { right: 4%; } @keyframes crin { from { opacity: 0; transform: translateX(calc(40px * var(--flip, 1))) scaleX(var(--flip, 1)); } to { transform: scaleX(var(--flip, 1)); } }
 .duel .tag { position: absolute; bottom: 20px; z-index: 3; text-align: center; pointer-events: auto; cursor: pointer; text-shadow: 0 2px 10px #000; } .duel .tag b { display: block; font: 800 italic 30px/1 var(--cond); text-transform: uppercase; } .duel .tag small { color: rgba(255,255,255,0.85) !important; } .duel .tag.you { right: 31%; } .duel .tag.him { right: 6%; }
 .cr-stats.five { grid-template-columns: repeat(5, 1fr); margin-bottom: 16px; } .cr-stats [data-go] { cursor: pointer; }
+.cr-line { margin: 0; color: var(--muted); font-size: 16px; line-height: 1.45; } .cr-line b { display: block; color: var(--cream); font: 700 24px/1.1 var(--cond); margin-bottom: 4px; }
 .cr-path > div { display: grid; grid-template-columns: 30px 1fr; gap: 12px; align-items: start; position: relative; padding: 5px 0; color: var(--muted); } .cr-path i { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font: 700 15px/1 var(--cond); font-style: normal; background: #1b2d23; position: relative; z-index: 1; } .cr-path > div:not(:last-child)::before { content: ''; position: absolute; left: 13px; top: 20px; bottom: -14px; width: 2px; background: #1b2d23; } .cr-path .done i { background: #7c6a2c; color: #fff; } .cr-path .done::before { background: #7c6a2c !important; } .cr-path b { font: 600 17px/28px var(--cond); } .cr-path .done b { color: var(--cream); } .cr-path .here { color: var(--cream); } .cr-path .here i { background: var(--flag); color: #1a1406; } .cr-path .here b { font-size: 23px; } .cr-path small { display: block; font-size: 14px !important; line-height: 1.4; } .cr-path .next { color: var(--flag) !important; margin-top: 4px; }
 .cr-pic { display: block; width: 100%; aspect-ratio: 16/8; object-fit: cover; border-radius: 10px; margin: 14px 0; } .cr-ways { list-style: none; margin: 0; padding: 0; } .cr-ways li { padding: 7px 0 7px 26px; position: relative; color: var(--muted); border-top: 1px solid rgba(255,255,255,0.08); } .cr-ways li::before { content: ''; position: absolute; left: 4px; top: 12px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--muted); box-sizing: border-box; } .cr-ways .on { color: var(--cream); } .cr-ways .on::before { background: var(--flag); border-color: var(--flag); }
 .cr-letter { padding: 26px 24px 20px; border-radius: 4px; text-align: center; background: #efe7d3; color: #2b2619; font: 17px/1.5 Georgia, 'Times New Roman', serif; box-shadow: 0 18px 40px rgba(0,0,0,0.5); } .cr-letter .trophy { margin: 0 auto 8px; } #career .cr-letter h2 { font: 600 24px/1.2 Georgia, serif; margin-bottom: 14px; } .cr-letter p { text-align: left; } .cr-letter .sign { text-align: right !important; font-style: italic; } .cr-letter.grand { background: #f6f4ec; border: 6px double #b99a4a; } .cr-letter.no { filter: saturate(0.5); } .cr-letter.loud { background: linear-gradient(160deg, #1446a0, #0a2a66); color: #fff; font: 600 20px/1.35 var(--cond); } #career .cr-letter.loud h2 { font: 800 italic 34px/1 var(--cond); text-transform: uppercase; }
 #crCard > .in:has(.cr-letter) .cr-go { margin: 16px auto 0; } #crCard > .in:has(.cr-letter) .cr-x { color: #6b6250; z-index: 1; top: 24px; right: 24px; }
 .cr-chapter { position: absolute; inset: 0; z-index: 6; display: grid; place-items: center; text-align: center; padding: 24px; cursor: pointer; background: linear-gradient(rgba(4,9,7,0.62), rgba(4,9,7,0.86)), var(--pic) center/cover; animation: crfade 0.5s both; transition: opacity 0.4s; } .cr-chapter.out { opacity: 0; } .cr-chapter small { display: block; font: 600 20px/1 var(--cond) !important; color: var(--flag) !important; animation: crup 0.7s 0.25s both; } #career .cr-chapter h1 { font: 800 italic clamp(44px, 9vw, 112px)/0.9 var(--cond); text-transform: uppercase; margin: 14px 0 18px; animation: crup 0.8s 0.4s both; } .cr-chapter p { font-size: 19px; line-height: 1.45; max-width: 44ch; margin: 0 auto; animation: crup 0.8s 0.9s both; } .cr-chapter b { display: inline-block; margin-top: 34px; font: 600 16px/1 var(--cond); color: rgba(255,255,255,0.7); animation: crfade 0.6s 1.7s both; } @keyframes crfade { from { opacity: 0; } }
+.cr-note-on[aria-pressed="true"] .off { display: none; } .cr-note-on[aria-pressed="false"] { opacity: .55; }
 @media (prefers-reduced-motion: reduce) { .duel canvas, .cr-chapter, .cr-chapter * { animation-duration: 0.01s !important; animation-delay: 0s !important; } }
 @media (max-width: 760px) { #crBody > .cr-cover { min-height: 0; padding-top: min(74vw, 42dvh); background: linear-gradient(0deg, #0c1611 0 34%, rgba(12,22,17,0.72) 56%, rgba(12,22,17,0) 78%), var(--pic) center top/auto 62% no-repeat #0c1611; } .cr-cover .say { width: auto; padding: 0 16px 12px; } .duel { bottom: auto; height: min(88vw, 50dvh); } .duel canvas, .duel canvas.you { height: 100%; } .duel canvas.you { right: auto; left: -14%; } .duel canvas.him { right: -14%; } .duel.alone canvas.you { left: 12%; } .duel .tag b { font-size: 22px; } .duel .tag { bottom: auto; top: 12px; } .duel .tag.you { right: auto; left: 14px; text-align: left; } .duel .tag.him { right: 14px; text-align: right; } .cr-cover .tell { font-size: 16px; } .cr-cover .bill b { font-size: 21px; } .cr-stats.five b { font-size: 21px; } .cr-stats.five small { font-size: 11.5px; } }
 @media (max-height: 460px) { #crBody > .cr-cover { min-height: calc(100dvh - 96px); } .cr-cover .say { padding-block: 12px; } #career .cr-cover h1 { font-size: 32px; } .cr-cover .tell { font-size: 14.5px; margin-top: 8px; } .cr-cover .jab { display: none; } .cr-cover .bill { margin-top: 10px; padding-block: 4px; } .cr-cover .bill .trophy { width: 40px !important; height: 40px !important; } }
 #crTabs { display: flex; background: #101d16; border-top: 1px solid rgba(255,255,255,0.08); padding-bottom: var(--safe-b); } #crTabs:empty { display: none; }
 #crTabs button { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 2px 7px; color: var(--muted); font: 600 13px/1 var(--cond); }
-#crTabs svg { width: 22px; height: 22px; } #crTabs [aria-selected="true"] { color: var(--flag); } #crTabs i { position: absolute; top: 7px; left: calc(50% + 11px); width: 8px; height: 8px; border-radius: 50%; background: var(--flag); }
+#crTabs svg { width: 22px; height: 22px; } @media (max-width: 430px) { #crTabs button { flex: 1 1 auto; min-width: 0; padding-inline: 0; font-size: 12px; } } #crTabs [aria-selected="true"] { color: var(--flag); } #crTabs i { position: absolute; top: 7px; left: calc(50% + 11px); width: 8px; height: 8px; border-radius: 50%; background: var(--flag); }
 .cf { display: inline-block; flex: none; width: 30px; height: 30px; margin-right: 9px; border-radius: 50%; vertical-align: middle; background: #22362c url(models/faces.jpg) 0 0 / 1600% 2000%; }
-.cf.me { background-size: cover; box-shadow: 0 0 0 2px var(--flag); } .cf.mid { width: 52px; height: 52px; } .cf.big { width: 92px; height: 92px; margin-right: 16px; }
+.cf.me.none { background: #2c4a3c; display: inline-flex; align-items: center; justify-content: center; font: italic 700 12px/1 var(--head, inherit); color: #fff; } .cr-mt .who .cf.none { display: flex; } .cf.me { background-size: cover; box-shadow: 0 0 0 2px var(--flag); } .cf.mid { width: 52px; height: 52px; } .cf.big { width: 92px; height: 92px; margin-right: 16px; }
 .cr-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 32px; align-items: start; } .cr-cols > section { min-width: 0; }
 #career h4 { font-size: 16px; margin: 20px 0 8px; } #career .cr-cols > section > h4:first-child { margin-top: 0; }
 .cr-note { color: var(--muted); font-size: 13.5px; max-width: 68ch; margin: 10px 0; } .cr-note.warn { color: #ffb35c; }
@@ -1121,7 +1263,7 @@ const CSS = `
 .cr-seg { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; } .cr-seg button { padding: 10px 14px; border-radius: 9px; background: rgba(255,255,255,0.07); color: var(--muted); font-weight: 600; font-size: 16px; line-height: 1; } .cr-seg button[aria-pressed="true"] { background: var(--cream); color: #14201a; } .cr-seg.small button { padding: 8px 12px; font-size: 15px; }
 .cr-cal { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 0 28px; } .cr-cal > div { display: flex; align-items: center; gap: 10px; padding: 8px; border-top: 1px solid rgba(255,255,255,0.08); cursor: pointer; } .cr-cal em { width: 20px; font: 600 15px/1 var(--cond); font-style: normal; color: var(--muted); text-align: right; } .cr-cal span { flex: 1; min-width: 0; } .cr-cal b { display: block; font: 600 17px/1.1 var(--cond); } .cr-cal > div > small { text-align: right; } .cr-cal .past:not(:hover) span { opacity: 0.6; } .cr-cal .now { background: rgba(255,200,60,0.12); border-radius: 8px; } .cr-cal .big b { color: #ffdf8e; } #career .won { color: var(--flag); }
 .cr-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; } .cr-table th { position: sticky; top: -16px; z-index: 1; background: #0c1611; text-align: right; font: 600 13px/1 var(--cond); color: var(--muted); padding: 9px 6px; } .cr-table td { text-align: right; padding: 6px; border-top: 1px solid rgba(255,255,255,0.07); } .cr-table :is(td, th):nth-child(-n+2) { text-align: left; } .cr-table :is(td, th):first-child { width: 42px; color: var(--muted); } .cr-table.tight :is(td, th) { text-align: left; width: auto; } .cr-table tr[data-who] { cursor: pointer; } .cr-table tr[data-who]:hover td { background: rgba(255,255,255,0.04); } .cr-table .you td { background: rgba(255,200,60,0.15); font-weight: 700; } .cr-table .pal td { background: rgba(255,255,255,0.05); } .cr-table .line td { text-align: center; color: #ffdf8e; font: 600 13px/1 var(--cond); padding: 7px; border-top: 1px dashed #ffdf8e; }
-#career .under { color: #ff8a7a; } #career .even { color: #7fd6a0; } #career .over { color: var(--cream); }
+#career .under { color: #7fe39a; } #career .even { color: var(--cream); } #career .over { color: #ffab9c; }
 .cr-me { display: flex; align-items: center; } .cr-me small { display: block; } .cr-me h2 { font-size: 28px; } .cr-ovr { display: flex; align-items: center; gap: 10px; margin-top: 8px; } .cr-ovr b { font: 700 42px/0.9 var(--cond); color: var(--flag); }
 .cr-ap { display: flex; align-items: center; gap: 12px; margin: 16px 0 6px; } .cr-ap > b { font: 700 38px/1 var(--cond); color: var(--flag); } .cr-ap small { display: block; }
 .cr-skills > div { display: grid; grid-template-columns: minmax(118px, 1.1fr) 1fr 58px 58px; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08); } .cr-skills b { font: 600 17px/1.1 var(--cond); display: block; } .cr-skills span > small { display: block; line-height: 1.2; } .cr-skills output { font: 700 19px/1 var(--cond); text-align: right; } .cr-skills output i { font-style: normal; font-size: 14px; color: var(--flag); margin-left: 3px; } .cr-skills button { padding: 7px 4px; border-radius: 9px; background: rgba(255,200,60,0.2); color: #ffdf8e; font-weight: 700; font-size: 17px; line-height: 1; } .cr-skills button small { display: block; font-size: 12px; margin-top: 2px; color: inherit; } .cr-skills button:disabled { background: rgba(255,255,255,0.06); color: var(--muted); }
@@ -1133,14 +1275,21 @@ const CSS = `
 #career[data-page="trophies"] #crBody { background: radial-gradient(120% 60% at 50% 0, #3a2618, transparent 70%), repeating-linear-gradient(90deg, #1d130c 0 118px, #140d08 118px 120px) #17100b; }
 canvas.trophy { opacity: 0; transition: opacity 0.35s; } canvas.trophy.in { opacity: 1; } canvas[data-spin] { cursor: grab; }
 .cr-pride { display: flex; align-items: center; gap: 22px; } .cr-pride > div { min-width: 0; } .cr-pride small { color: #bfa98a; } .cr-pride dl { display: flex; gap: 26px; margin: 18px 0 0; } .cr-pride dt { color: #bfa98a; font-size: 13px; } .cr-pride dd { margin: 2px 0 0; font: 700 26px/1 var(--cond); color: #ffe3ab; } @media (max-width: 560px) { .cr-pride { flex-direction: column; text-align: center; gap: 4px; } .cr-pride dl { justify-content: center; } } .cr-room h1 { font-size: 38px; color: #ffe3ab; } .cr-room p { color: #bfa98a; margin: 4px 0 0; }
-.shelf > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 26px 0; padding: 14px 0 0; } .shelf button { background: radial-gradient(closest-side at 50% 42%, rgba(255,205,130,0.11), transparent); display: flex; flex-direction: column; align-items: center; justify-content: end; color: #a8937a; padding: 0; text-align: center; } .shelf button::after { content: none; } .shelf .trophy { display: block; } .shelf .trophy { margin-bottom: -3px; } .shelf .won { background: radial-gradient(closest-side at 50% 42%, rgba(255,205,130,0.34), transparent); } .shelf b { width: 100%; border-top: 9px solid #4a3321; box-shadow: 0 -2px 0 #6d4c31; padding: 8px 5px 0; font: 600 15.5px/1.1 var(--cond); height: 54px; box-sizing: border-box; flex: none; } .shelf .won b { color: #ffe3ab; } .shelf h4 small { margin-left: 8px; }
+.shelf > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--w, 124px), 50%), 1fr)); gap: 26px 0; padding: 14px 0 0; } .shelf button { background: radial-gradient(closest-side at 50% 42%, rgba(255,205,130,0.11), transparent); display: flex; flex-direction: column; align-items: center; justify-content: end; color: #a8937a; padding: 0; text-align: center; } .shelf button::after { content: none; } .shelf .trophy { display: block; } .shelf .trophy { margin-bottom: -3px; } .shelf .won { background: radial-gradient(closest-side at 50% 42%, rgba(255,205,130,0.34), transparent); } .shelf b { width: 100%; border-top: 9px solid #4a3321; box-shadow: 0 -2px 0 #6d4c31; padding: 8px 5px 0; font: 600 15.5px/1.1 var(--cond); height: 54px; box-sizing: border-box; flex: none; } .shelf .won b { color: #ffe3ab; } .shelf h4 small { margin-left: 8px; }
+.shelf.grand > div { padding-top: 26px; gap: 34px 0; } .shelf.grand button { position: relative; background: none; } .shelf.grand button::before { content: ''; position: absolute; inset: -26px 6% 70px; background: linear-gradient(rgba(255,226,170,0.2), rgba(255,214,150,0.05) 80%, transparent); clip-path: polygon(42% 0, 58% 0, 100% 100%, 0 100%); opacity: 0.45; } .shelf.grand .won::before { opacity: 1; } .shelf.grand .trophy { position: relative; } .shelf.grand b { font-size: 18px; }
+.recs { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; } .recs > div { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: center; padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,0.055); cursor: pointer; } .recs h5 { margin: 0; font: 600 16px/1.1 var(--cond); color: var(--muted); } .recs strong { font: 700 30px/0.9 var(--cond); text-align: right; } .recs strong i { font: 500 13px/1 var(--sans); color: var(--muted); margin-left: 4px; } .recs p { margin: 0; display: flex; align-items: center; gap: 9px; min-width: 0; } .recs p b { display: block; font: 600 17px/1.1 var(--cond); } .recs p small { display: block; font-size: 12.5px; line-height: 1.2; } .recs em { font: 500 13px/1 var(--sans); color: var(--muted); text-align: right; } .recs .mine { background: rgba(255,200,60,0.14); } .recs .mine em, .recs .mine strong { color: var(--flag); }
+.cr-book td small { display: block; } .evs td:first-child { width: 48px; padding: 2px 0; } .evs .trophy { display: block; } .awards td, .evs td { vertical-align: middle; }
+.cr-awards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; } .cr-awards > div { display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; cursor: pointer; } .cr-awards b { font: 700 18px/1.1 var(--cond); } .cr-awards .mine b { color: var(--flag); } .cr-awards canvas { max-width: 100%; height: auto !important; aspect-ratio: 1; } .cr-prize h2 { margin: 4px 0 2px; font: 700 30px/1 var(--cond); color: #ffe3ab; } .cr-prize p { margin: 0 0 10px; }
+.cr-shop .elite { position: relative; background: linear-gradient(170deg, #2b2716, #17211a 46%); box-shadow: inset 0 0 0 1px rgba(216,184,92,0.5); } .cr-shop .elite.on { box-shadow: inset 0 0 0 2px var(--flag); } .cr-shop .rare { position: absolute; left: 10px; top: 10px; z-index: 1; padding: 3px 7px 4px; border-radius: 4px; background: #d8b85c; color: #17130a; font: 700 12.5px/1 var(--cond); } .cr-shop button.no small { display: block; margin-top: 3px; font: 500 12.5px/1 var(--sans); opacity: 0.85; }
 .cr-shop em, .cr-ask em, .cr-pick em { display: flex; align-items: center; gap: 4px; font: 600 13px/1 var(--cond); font-style: normal; color: color-mix(in srgb, var(--b) 70%, #fff); }
-.cr-looks { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); margin-bottom: 12px; } .cr-looks img { width: 100%; max-width: 190px; border-radius: 10px; display: block; margin: 0 auto 8px; }
-@media (min-width: 640px) { .cr-looks img { max-width: 280px; } .cr-looks { grid-template-columns: 240px minmax(0, 1fr); } }
-.cr-dice { display: block; margin: 0 auto; padding: 9px 16px; border-radius: 8px; background: rgba(255,255,255,0.1); color: inherit; font: 600 16px/1 var(--cond); }
-.cr-lk { margin-bottom: 7px; } .cr-lk small { display: block; color: var(--muted); font-size: 13px; margin-bottom: 4px; } .cr-lk small b { color: var(--cream); font-weight: 600; margin-left: 4px; }
-.cr-lk > div { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px; } .cr-lk button { flex: none; min-height: 34px; padding: 6px 11px; border-radius: 7px; background: rgba(255,255,255,0.07); border: 1.5px solid transparent; color: var(--cream); font: 600 15px/1 var(--cond); }
-.cr-lk button.dot { width: 34px; padding: 0; border-radius: 50%; background: var(--c); } .cr-lk button[aria-checked="true"] { border-color: var(--flag); box-shadow: 0 0 0 1.5px var(--flag); }
+#crCard > .in:has(.cr-facepage) { width: min(880px, 100%); } #crCard > .in:has(.cr-facepage.sure) { width: min(520px, 100%); }
+.cr-looks { display: grid; gap: 16px 24px; grid-template-columns: minmax(0, 1fr); margin-bottom: 12px; } @media (min-width: 700px) { .cr-looks { grid-template-columns: 300px minmax(0, 1fr); } .cr-looks > div:first-child { position: sticky; top: 0; align-self: start; } }
+.cr-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 420px; margin: 0 auto 10px; } .cr-pair figure { margin: 0; text-align: center; } .cr-pair img { width: 100%; border-radius: 10px; display: block; border: 2px solid transparent; } .cr-pair .new img { border-color: var(--flag); } .cr-pair .same img { opacity: 0.55; } .cr-pair figcaption { margin-top: 5px; font: 600 15px/1 var(--cond); color: var(--muted); } .cr-pair .new figcaption { color: var(--flag); }
+.cr-pair.one { grid-template-columns: minmax(0, 230px); justify-content: center; } .cr-try { display: flex; gap: 8px; justify-content: center; } .cr-try button { flex: 1; max-width: 200px; min-height: 40px; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.1); color: inherit; font: 600 16px/1 var(--cond); } .cr-try button:disabled, .cr-lookacts button:disabled { opacity: 0.4; }
+.cr-lk { margin-bottom: 11px; } .cr-lk small { display: flex; align-items: center; gap: 7px; min-height: 22px; color: var(--muted); font-size: 13px; margin-bottom: 4px; } .cr-lk small b { color: var(--cream); font-weight: 600; } .cr-lk small i { font-style: normal; font-size: 12px; opacity: 0.8; } .cr-lk .undo { min-height: 0; padding: 2px 6px; background: none; border: 0; color: var(--flag); font: 600 13.5px/1.2 var(--cond); text-decoration: underline; }
+.cr-lk > div { display: flex; flex-wrap: wrap; gap: 7px; padding: 2px; } .cr-lk > div button { min-height: 36px; padding: 6px 11px; border-radius: 7px; background: rgba(255,255,255,0.07); border: 1.5px solid transparent; color: var(--cream); font: 600 15px/1 var(--cond); }
+.cr-lk > div button.dot { width: 36px; padding: 0; border-radius: 50%; background: var(--c); } .cr-lk > div button.was { outline: 1.5px dashed rgba(255,255,255,0.55); outline-offset: 2px; } .cr-lk > div button[aria-checked="true"] { border-color: var(--flag); box-shadow: 0 0 0 1.5px var(--flag); }
+.cr-lookacts { position: sticky; bottom: -20px; margin: 0 -20px -20px; padding: 12px 20px 16px; background: #14231b; border-top: 1px solid rgba(255,255,255,0.1); } .cr-facepage ul { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 16px; }
 .pic { position: relative; } .pic i { display: block; width: 100%; aspect-ratio: 5 / 4; border-radius: inherit; background: url(models/store.webp) 0 0 / 800% auto; }
 .adds { display: flex; flex-direction: column; } .adds b { color: var(--flag); }
 .cr-gear { display: grid; grid-template-columns: minmax(200px, 300px) 1fr; gap: 28px; align-items: start; } .cr-gear h4:first-child { margin-top: 0 !important; } .cr-him { position: sticky; top: 0; } #crFig { aspect-ratio: 33 / 56; border-radius: 16px; overflow: hidden; background: #55675d; } #crFig canvas { width: 100%; height: 100%; display: block; }
@@ -1152,6 +1301,13 @@ canvas.trophy { opacity: 0; transition: opacity 0.35s; } canvas.trophy.in { opac
 .cr-how { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 26px; } .cr-how > div { display: grid; grid-template-columns: 34px 1fr; column-gap: 12px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.1); } .cr-how svg { grid-row: 1 / 3; width: 32px; height: 32px; color: var(--flag); } .cr-how b { font: 700 20px/1.1 var(--cond); } .cr-how p { margin: 4px 0 0; color: #cfd6cc; } @media (max-width: 620px) { .cr-how { grid-template-columns: 1fr; gap: 0; } .cr-how > div { padding: 9px 0; } }
 .cr-hard .realism { grid-column: 1 / -1; } .cr-hard em { font: 600 13px/1 var(--cond); font-style: normal; color: #1a1406; background: var(--flag); padding: 3px 7px; border-radius: 5px; margin-left: 6px; }
 @media (max-width: 760px) { .cr-gear { grid-template-columns: 1fr; gap: 14px; } .cr-him { position: relative; display: flex; justify-content: center; } #crFig { width: 190px; } .cr-him .cr-ovr { margin-left: 16px; } .cr-slots { grid-template-columns: 1fr 1fr; } }
+.cr-cads { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(430px, 100%), 1fr)); gap: 12px; }
+.cr-cad { display: flex; align-items: flex-start; gap: 14px; width: 100%; padding: 14px; text-align: left; border: 1px solid rgba(255,255,255,0.1); border-radius: 14px; background: rgba(255,255,255,0.035); color: inherit; } .cr-cad.on { border-color: var(--flag); }
+.cr-cad > i { flex: none; width: 84px; height: 84px; border-radius: 12px; background: #33443b center/cover; } .cr-cad > span { flex: 1; min-width: 0; } .cr-cad b { display: block; font: 600 20px/1.1 var(--cond); } .cr-cad p { margin: 6px 0 9px; font-size: 14.5px; line-height: 1.35; }
+.cr-cad small { color: var(--muted); font-size: 13px; line-height: 1.3; } .cr-cad > div { flex: none; width: 104px; text-align: right; } .cr-cad > div button { margin-top: 10px; padding: 9px 16px; font: 600 16px/1 var(--cond); color: #14241a; background: var(--flag); border-radius: 9px; }
+.cr-cad em { display: block; margin-top: 10px; font: 600 14px/1.2 var(--cond); font-style: normal; color: var(--flag); } .cr-cad em.no { color: var(--muted); } .cr-cad.shut > i { filter: grayscale(1) brightness(0.7); } button.cr-cad { align-items: center; margin-bottom: 12px; } button.cr-cad > i { width: 58px; height: 58px; } button.cr-cad em { margin: 0; }
+.cr-cads h5 { grid-column: 1 / -1; margin: 14px 0 2px; font-size: 13px; letter-spacing: .04em; color: #e9dcae; } .cr-cads h5:first-child { margin-top: 0; } .cr-cad u s.up { background: #58c878 !important; } .cr-with { display: block; margin-top: 8px; color: #a9c7ae; }
+.cr-cad .pips { display: grid; grid-template-columns: repeat(4, auto); gap: 4px 12px; justify-content: start; } .cr-cad .pips span { display: block; } .cr-cad u { display: flex; gap: 3px; margin-top: 3px; text-decoration: none; } .cr-cad s { width: 8px; height: 8px; border-radius: 50%; background: var(--flag); } .cr-cad s.no { background: rgba(255,255,255,0.14); }
 .cr-spon { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,0.08); } .cr-spon span { flex: 1; min-width: 0; } .cr-spon b { font: 600 18px/1.1 var(--cond); display: block; } .cr-spon small { display: block; } .cr-spon button { padding: 10px 18px; min-height: 44px; border-radius: 9px; background: var(--flag); color: #1a1406; font-weight: 700; font-size: 16px; }
 .cr-full { display: block; width: 100%; min-height: 44px; margin: 12px 0 4px; border-radius: 10px; background: rgba(255,255,255,0.14); color: var(--cream); font-weight: 700; font-size: 16px; } .cr-back { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 12px 0 4px; margin-bottom: 6px; color: var(--cream); font-weight: 600; } .cr-back svg { width: 22px; height: 22px; }
 .cr-figs > div { display: grid; grid-template-columns: 1fr auto 46px; column-gap: 10px; align-items: baseline; padding: 9px 0; border-top: 1px solid rgba(255,255,255,0.08); } .cr-figs span { font: 600 17px/1.1 var(--cond); } .cr-figs b { font: 700 20px/1 var(--cond); font-variant-numeric: tabular-nums; } .cr-figs small { text-align: right; } .cr-figs .cr-bar { grid-column: 1 / -1; height: 5px; margin-top: 7px; } .cr-wide { overflow-x: auto; } .cr-wide .cr-table { min-width: 460px; } .cr-wide .cr-table th { position: static; }
@@ -1162,7 +1318,7 @@ canvas.trophy { opacity: 0; transition: opacity 0.35s; } canvas.trophy.in { opac
 .cr-say { max-width: 560px !important; text-align: center; display: flex; flex-direction: column; align-items: center; } .cr-say h1 { font-size: 44px; margin-top: 8px; } .cr-say > p { margin: 6px 0; color: var(--muted); } .cr-say > p.big { font-size: 18px; color: var(--cream); } .cr-say > :is(h4, table, .cr-feats, .cr-stats, .cr-also, .cr-news) { width: 100%; text-align: left; } .cr-say > .cr-stats { margin-top: 14px; } .cr-say.won h1 { color: var(--flag); font-size: 58px; } .cr-say.won .trophy { filter: drop-shadow(0 0 40px rgba(255,205,110,0.5)); animation: crup 0.7s cubic-bezier(.2,.8,.2,1); } @keyframes crup { from { transform: translateY(26px) scale(0.85); opacity: 0; } } @media (prefers-reduced-motion: reduce) { .cr-say.won .trophy { animation: none; } }
 .cr-new { max-width: 720px !important; } .cr-hero h1 { font-size: clamp(36px, 7vw, 54px); margin: 12px 0 8px; } .cr-hero p { max-width: 62ch; margin: 0 0 18px; color: #cfd6cc; } .cr-hero .mark { margin-right: 10px; } .cr-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .cr-two label { display: flex; flex-direction: column; gap: 6px; font: 600 15px/1 var(--cond); } .cr-two input { min-width: 0; padding: 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.22); background: #16271e; color: var(--cream); font: 500 16px/1.2 inherit; }
 .cr-types { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; } .cr-types button { text-align: left; padding: 11px 13px; border-radius: 11px; background: #16271e; color: var(--cream); } .cr-types b { display: block; font-size: 18px; } .cr-types [aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--flag); } .cr-types small { font-family: var(--body, inherit); }
-#crCard { position: fixed; inset: 0; z-index: 2; display: grid; place-items: center; padding: 12px; background: rgba(4,9,6,0.7); } #crCard.hidden { display: none; } #crCard > .in { position: relative; width: min(520px, 100%); max-height: calc(100dvh - 24px); overflow-y: auto; padding: 20px; border-radius: 16px; background: #14231b; scrollbar-width: thin; } #crCard .cr-x { position: absolute; right: 8px; top: 8px; } #crCard p { margin: 12px 0; }
+#crCard { position: fixed; inset: 0; z-index: 2; display: grid; place-items: center; padding: 12px; background: rgba(4,9,6,0.7); } #crCard.hidden { display: none; } #crCard > .in { position: relative; width: min(520px, 100%); max-height: calc(100dvh - 24px); overflow-y: auto; padding: 20px; border-radius: 16px; background: #14231b; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.25) transparent; } #crCard .cr-x { position: absolute; right: 8px; top: 8px; } #crCard p { margin: 12px 0; }
 .cr-h2h { display: flex; justify-content: center; align-items: center; gap: 22px; margin: 12px 0 16px; text-align: center; } .cr-h2h b { display: block; font: 700 36px/1 var(--cond); } .cr-h2h em { font: 600 15px/1 var(--cond); font-style: normal; color: #ff9a6b; } .cr-won { display: flex; flex-wrap: wrap; gap: 10px; } .cr-won > div { display: flex; flex-direction: column; align-items: center; gap: 5px; width: 96px; text-align: center; line-height: 1.15; }
 @media (max-width: 760px) { .cr-cols { grid-template-columns: 1fr; } .cr-event .cr-cols > section:last-child { order: -1; } .cr-board { max-height: none; } .cr-tick h3 { font-size: 23px; } .cr-sum { gap: 11px; } .cr-two { grid-template-columns: 1fr; } .cf.big { width: 76px; height: 76px; } .cr-skills > div { grid-template-columns: minmax(108px, 1.3fr) 0.8fr 50px 50px; gap: 8px; } .cr-shop { grid-template-columns: 1fr 1fr; } .cr-types { grid-template-columns: 1fr 1fr; } #crTop > .mark { display: none; } }
 @media (max-height: 460px) { #crTop { padding-block: 3px; } #crTabs button { flex-direction: row; justify-content: center; padding: 7px 4px; gap: 6px; } #crTabs svg { width: 18px; height: 18px; } #crTabs i { left: auto; right: 8px; } .cr-x { height: 34px; } .cr-tick .t .trophy { width: 64px; height: 64px; } .cr-board { max-height: 64vh; } }

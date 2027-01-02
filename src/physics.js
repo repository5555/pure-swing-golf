@@ -86,125 +86,172 @@ function aero(S, sp) {
 const windFactor = (h) => Math.min(1.25, Math.max(0.5, Math.pow((Math.max(h, 0) + 0.5) / 10, 0.22)));
 
 /**
- * A ball meeting the hole, played out with real contact physics (all in metres, relative to the
- * green's surface). The ball is a sphere; the hole is a round opening in the green with a sharp rim,
- * straight walls and a bottom, and the flagstick (when it's in) a thin post in the middle.
- * Gravity acts on it (as on a rolling ball: 5/7 of its pull along whatever it's resting on), and every
- * contact pushes back along its normal. Nothing is scripted:
- *  - a ball whose centre passes over the hole drops onto the rim; slow enough, it falls in;
- *  - quick and off-centre, the rim's inward push is what curves it round the edge, and it climbs back
- *    out on a new line: a lip-out (and, very rarely, round and in);
- *  - quick through the middle, it falls across the hole and catches the far side: under the rim it's
- *    in, on the rim it pops up and on;
- *  - with the pin in, it can hit the stick and drop, or bounce off it.
- * p, v: the ball's centre (green surface at z = 0 here) and velocity; returns where it leaves the hole
- * (or that it's in). sample(t, p) records its path for playback (z below 0 while it dips).
+ * A ball meeting the hole, played out as what it is: a solid ball with its own spin, and a round hole with a turf edge, straight walls, a
+ * bottom, and the flagstick (when it's in) a thin post in the middle. All in metres, from the middle of the hole, the green's surface at 0.
+ * Every touch pushes back square to the surface, and rubs along it: friction that changes the ball's speed and its spin together, never more
+ * than the push allows. Gravity leans the way the green does. Nothing is scripted. What comes of it is what real ones do:
+ *  - dead weight at the edge tips over the lip and in; a hair short, it hangs there, the turf gives, and it drops late (or it stays out);
+ *  - through the middle it's caught up to about 1.6 m/s, and the further off the middle the slower it has to be (Penner's 2002 figures);
+ *  - quick and off-centre it runs round inside the rim, leaning on its spin, and comes out on a new line, or runs out of pace and goes down;
+ *  - quick through the middle it hits the back edge, pops up, and drops in or goes on over;
+ *  - with the pin in it can hit the stick and drop, or come back off it.
+ * p, v: the ball (its middle a ball's radius up, unless it's in the air: z, vz) and how fast. lean: the pull of the slope, m/s².
+ * Gives { holed, t (the moment it hits the bottom, or gets away), trace: [[t, x, y, z]…] all the way to lying still, p, v, touched (when it first
+ * met the edge), round (how far round the rim it rode, radians), low (how far down it got), pin (it hit the stick) }.
  */
-function meetCup(p, v, pin, t0, pinIn, sample) {
+export function meetCup(p, v, pin, t0, { pinIn = true, lean = null, z: z0 = R, vz: vz0 = 0 } = {}) {
   const Rc = PHYS.cupR;
   const D = 0.128; // down to the bottom of the cup
   const PR = 0.0096; // flagstick radius
   const g = 9.81;
-  const roll = SURF.green.roll;
   const dt = 1 / 4000;
+  const I = 0.4 * R * R; // (a solid ball's, for each kilo of it)
+  // (a slope's pull on a rolling ball is 5/7 of its pull on a sliding one: this is the sliding one, and the rolling's worked out below)
+  const gx = lean ? lean[0] * 1.4 : 0;
+  const gy = lean ? lean[1] * 1.4 : 0;
   let x = p[0] - pin[0];
   let y = p[1] - pin[1];
-  let z = R; // height of the ball's centre above the green
+  let z = z0;
   let vx = v[0];
   let vy = v[1];
-  let vz = 0;
-  const entry = { t: t0, vx, vy, x, y };
-  const dir0 = Math.atan2(vy, vx);
+  let vz = vz0;
+  // rolling as it comes: spin to match
+  let wx = -vy / R;
+  let wy = vx / R;
+  let wz = 0;
   let t = t0;
-  let next = t0 + PHYS.sampleDt;
-  let minZ = R;
+  let next = t0;
+  let low = R;
   let pinHit = false;
-  let support = null; // the normal of what it rested on last step
+  let touched = 0;
+  let round = 0;
+  let was = Math.atan2(y, x);
+  let still = 0;
+  let down = 0; // when it hit the bottom
+  let quiet = 0;
   const trace = [];
-  for (let i = 0; i < 4000 * 3; i++) {
-    // gravity: a ball resting on something rolls down it (5/7 of the pull along it); in the air, all of it
-    let ax = 0, ay = 0, az = -g;
-    if (support) {
-      const gn = -g * support[2];
-      const tx = -gn * support[0], ty = -gn * support[1], tz = -g - gn * support[2];
-      ax = (5 / 7) * tx;
-      ay = (5 / 7) * ty;
-      az = (5 / 7) * tz + gn * support[2];
-      // rolling resistance along the way it's going
-      const hs = Math.hypot(vx, vy);
-      if (hs > 1e-6) {
-        const k = Math.min(hs, roll * dt) / hs;
-        vx -= vx * k;
-        vy -= vy * k;
+  const into = (dist, nx, ny, nz, e, mu, kind) => {
+    const pen = R - dist;
+    if (pen <= 0) return false;
+    x += nx * pen;
+    y += ny * pen;
+    z += nz * pen;
+    const vn = vx * nx + vy * ny + vz * nz;
+    if (vn < 0) {
+      const J = -(1 + (vn < -0.22 ? e : 0)) * vn;
+      vx += J * nx;
+      vy += J * ny;
+      vz += J * nz;
+      // how fast the ball's skin is going across it, there where they touch (r = −R·n)
+      const sx = vx - R * (wy * nz - wz * ny);
+      const sy = vy - R * (wz * nx - wx * nz);
+      const sz = vz - R * (wx * ny - wy * nx);
+      const sn = sx * nx + sy * ny + sz * nz;
+      const tx = sx - sn * nx;
+      const ty = sy - sn * ny;
+      const tz = sz - sn * nz;
+      const slip = Math.hypot(tx, ty, tz);
+      if (slip > 1e-7) {
+        const F = Math.min(mu * J, slip / 3.5) / slip; // (no more than stops it slipping)
+        const [fx, fy, fz] = [-tx * F, -ty * F, -tz * F];
+        vx += fx;
+        vy += fy;
+        vz += fz;
+        const q = -R / I;
+        wx += q * (ny * fz - nz * fy);
+        wy += q * (nz * fx - nx * fz);
+        wz += q * (nx * fy - ny * fx);
       }
+      if (kind === 2) pinHit = true;
     }
-    vx += ax * dt;
-    vy += ay * dt;
-    vz += az * dt;
+    return true;
+  };
+  for (let i = 0; i < 4000 * 7; i++) {
+    if (t >= next) {
+      trace.push([t, x, y, z - R]);
+      next += 1 / 120;
+    }
+    vx += gx * dt;
+    vy += gy * dt;
+    vz -= g * dt;
     x += vx * dt;
     y += vy * dt;
     z += vz * dt;
-    // contacts: push the ball out of whatever it's sunk into, and take away the speed it had into it
-    support = null;
-    for (let pass = 0; pass < 2; pass++) {
-      const d = Math.hypot(x, y) || 1e-9;
-      const ux = x / d, uy = y / d;
-      const hits = [];
-      if (d >= Rc) hits.push([z, 0, 0, 1, 0.3]); // the green
-      else if (z >= 0) {
-        const er = d - Rc; // to the rim's edge
-        const dist = Math.hypot(er, z);
-        hits.push([dist, (er / dist) * ux, (er / dist) * uy, z / dist, 0.1]); // (the rim: a soft turf edge)
-      } else hits.push([Rc - d, -ux, -uy, 0, 0.35]); // the wall
-      hits.push([z + D, 0, 0, 1, 0.3]); // the bottom
-      if (pinIn) hits.push([d - PR, ux, uy, 0, 0.15, true]); // the flagstick (a dead knock: it gives)
-      for (const [dist, nx, ny, nz, e, isPin] of hits) {
-        const pen = R - dist;
-        if (pen <= 0) continue;
-        x += nx * pen;
-        y += ny * pen;
-        z += nz * pen;
-        const vn = vx * nx + vy * ny + vz * nz;
-        if (vn < 0) {
-          const k = (1 + (-vn > 0.25 ? e : 0)) * vn;
-          vx -= k * nx;
-          vy -= k * ny;
-          vz -= k * nz;
-          if (isPin) pinHit = true;
-          if (nz === 0) {
-            // a knock against the wall or the stick takes some pace off along it too
-            vx *= isPin ? 0.7 : 0.9;
-            vy *= isPin ? 0.7 : 0.9;
-          }
-        }
-        if (nz > 0.05 && (!support || nz > support[2])) support = [nx, ny, nz];
+    t += dt;
+    let d = Math.hypot(x, y) || 1e-9;
+    let ux = x / d;
+    let uy = y / d;
+    let held = 0; // what it's sat on: 1 the green, 2 the edge
+    if (d >= Rc && z > -0.3 * R) held = into(z, 0, 0, 1, 0.25, 0.4, 0) ? 1 : 0;
+    else if (z >= 0) {
+      const er = d - Rc;
+      const L = Math.hypot(er, z) || 1e-9;
+      if (into(L, (er / L) * ux, (er / L) * uy, z / L, 0.12, 0.35, 1)) {
+        held = 2;
+        touched ||= t;
+        const a = Math.atan2(y, x);
+        round += Math.atan2(Math.sin(a - was), Math.cos(a - was));
+      }
+    } else {
+      // (the liner's a shade narrower than the hole it's let into; not with the stick in, or the ball would stick too)
+      const wall = Rc - (pinIn ? 0 : 0.0019 * Math.min(1, -z / 0.0254));
+      if (into(wall - d, -ux, -uy, 0, 0.35, 0.22, 1)) touched ||= t;
+    }
+    was = Math.atan2(y, x);
+    if (pinIn) {
+      d = Math.hypot(x, y) || 1e-9;
+      ux = x / d;
+      uy = y / d;
+      if (into(d - PR, ux, uy, 0, 0.15, 0.25, 2)) touched ||= t;
+    }
+    if (into(z + D, 0, 0, 1, 0.22, 0.45, 0)) {
+      down ||= t;
+      // (the cup's floor and the pin's collar soon stop it)
+      const k = 1 - 9 * dt;
+      vx *= k;
+      vy *= k;
+      wx *= k;
+      wy *= k;
+      wz *= k;
+    }
+    low = Math.min(low, z);
+    const sp = Math.hypot(vx, vy, vz);
+    if (held) {
+      // the turf's drag on it, rolling. At the very edge there's less and less of it the longer the ball leans on it: grass bends over, and that's
+      // what lets one go that had stopped
+      if (sp < 0.03 && held === 2) still += dt;
+      const give = held === 2 ? Math.exp(-still / 0.35) : 1;
+      const hs = Math.hypot(vx, vy);
+      if (hs > 1e-9) {
+        const k = 1 - Math.min(hs, SURF.green.roll * give * dt) / hs;
+        vx *= k;
+        vy *= k;
+        vz = held === 2 ? vz * k : vz;
+        wx *= k;
+        wy *= k;
+      }
+      wz *= 1 - 2.5 * dt; // (a ball spinning like a top on grass soon isn't)
+    }
+    if (down) {
+      // lying still down there?
+      quiet = sp < 0.03 && z < -D + R * 1.02 ? quiet + dt : 0;
+      if (z > R * 0.2 && d > Rc) down = 0; // (…it came back out!)
+      else if (quiet > 0.05 || t - down > 1.6) {
+        trace.push([t, x, y, z - R]);
+        return { holed: true, t: down, trace, touched, round, low, pin: pinHit };
+      }
+    } else if (d > Rc + 0.0005 && z <= R + 2e-4 && Math.abs(vz) < 0.05 && held === 1) {
+      const gone = (x * vx + y * vy) / d;
+      // on its way, or stopped on the brink
+      if (gone > 0 || sp < 0.004) {
+        trace.push([t, x, y, 0]);
+        return { holed: false, t, trace, p: [pin[0] + x, pin[1] + y, 0], v: sp < 0.004 ? [0, 0, 0] : [vx, vy, 0], touched, round, low, pin: pinHit };
       }
     }
-    t += dt;
-    minZ = Math.min(minZ, z);
-    if (t >= next) {
-      trace.push([t, [pin[0] + x, pin[1] + y, z - R]]);
-      next += PHYS.sampleDt;
-    }
-    const d = Math.hypot(x, y);
-    // in: its centre is down below the rim (only a straight wall around it now, nothing to climb)
-    if (z < -0.15 * R && vz <= 0) {
-      // A plain drop goes to the game's own drop-in from where it reached the hole; one that rode
-      // the rim first plays that out, then drops from where it went over.
-      const turned = Math.abs(Math.atan2(Math.sin(Math.atan2(vy, vx) - dir0), Math.cos(Math.atan2(vy, vx) - dir0)));
-      if (turned < 0.5 && !pinHit) return { holed: true, t: entry.t, p: [pin[0] + entry.x, pin[1] + entry.y, 0], vx: entry.vx, vy: entry.vy };
-      for (const [tt, q] of trace) sample(tt, q);
-      return { holed: true, t, p: [pin[0] + x, pin[1] + y, z - R], vx, vy };
-    }
-    // out: back up on the green, on its way
-    if (d > Rc + 0.001 && z <= R + 1e-4 && Math.abs(vz) < 0.05) {
-      for (const [tt, q] of trace) sample(tt, q);
-      const turned = Math.abs(Math.atan2(Math.sin(Math.atan2(vy, vx) - dir0), Math.cos(Math.atan2(vy, vx) - dir0)));
-      return { holed: false, t, p: [pin[0] + x, pin[1] + y, 0], v: [vx, vy, 0], lip: minZ < R - 0.002 || turned > 0.1 || pinHit, lipT: t0 + 0.05, pin: pinHit };
-    }
   }
-  // (still rattling about after 3 s: it's in)
-  return { holed: true, t, p: [pin[0] + x, pin[1] + y, Math.min(0, z - R)], vx, vy };
+  // (seven seconds: whatever it's leaning on, it's in)
+  trace.push([t, x, y, Math.min(0, z - R)]);
+  return { holed: true, t, trace, touched, round, low, pin: pinHit };
 }
 
 /**
@@ -415,6 +462,27 @@ export function simulateShot(o) {
   let landed = false;
   let impacts = 0;
   const gdt = 1 / 480;
+  /** It's at the hole: play out what happens there, right to the bottom of it or away again. */
+  const atHole = (air = {}) => {
+    const r = meetCup(p, v, pin, t, { pinIn: o.pinIn !== false, lean: pull(p), ...air });
+    for (const [tt, x, y, z] of r.trace) push(tt, [pin[0] + x, pin[1] + y, z], true);
+    const clipped = r.low < R - 0.0012 || r.pin;
+    out.rim = { t: r.touched || t, end: r.t, round: Math.abs(r.round), holed: r.holed, pin: r.pin };
+    // (it's heard as it touches; what comes of it isn't said till it's come)
+    if (r.holed ? Math.abs(r.round) > 0.9 || r.pin : clipped) out.events.push({ t: r.touched || t, type: 'rim', round: Math.abs(r.round), pin: r.pin });
+    if (r.holed) {
+      out.events.push({ t: r.t, type: 'holed' });
+      out.end = r.t;
+      return r;
+    }
+    if (clipped) out.events.push({ t: r.t, type: 'lip', pin: r.pin, round: Math.abs(r.round) });
+    t = r.t;
+    nextSample = t + PHYS.sampleDt;
+    p = r.p;
+    v = r.v;
+    s = -Math.hypot(v[0], v[1]) / R; // rolling again
+    return r;
+  };
   for (let guard = 0; guard < 480 * 40; guard++) {
     const surf = o.surface(p[0] / YD, -p[1] / YD);
     if (!airborne && (surf === 'water' || surf === 'ob')) {
@@ -451,12 +519,14 @@ export function simulateShot(o) {
         }
         if (!landed) {
           landed = true;
-          out.events.push({ t, type: 'land', x: p[0] / YD, y: -p[1] / YD, surface: s2, speed: -v[2] });
-          if (Math.hypot(p[0] - pin[0], p[1] - pin[1]) < PHYS.cupR * 0.85 && -v[2] < 12) {
-            out.events.push({ t, type: 'holed' });
-            out.end = t;
-            push(t, [pin[0], pin[1], 0]);
-            return out;
+          out.events.push({ t, type: 'land', x: p[0] / YD, y: -p[1] / YD, surface: s2, speed: -v[2], vx: v[0], vy: -v[1], back: Math.max(0, s * R) });
+          // (slam-dunked: straight down the hole. Whether it stays there is the hole's business)
+          if (Math.hypot(p[0] - pin[0], p[1] - pin[1]) < PHYS.cupR && -v[2] < 12) {
+            const r = atHole({ z: R, vz: v[2] * 0.6 });
+            if (r.holed) return out;
+            airborne = false;
+            rolling = true;
+            continue;
           }
         } else if (-v[2] > 1) out.events.push({ t, type: 'bounce', surface: s2, speed: -v[2] });
         const sf = (o.firm && s2 === 'fairway' && SURF.links) || SURF[s2] || SURF.rough;
@@ -559,13 +629,6 @@ export function simulateShot(o) {
       const lazy = sand && sp < 0.4; // (hardly moving, and on ground that would hardly keep it so)
       if (sp <= dec || (lazy && (!acc || Math.hypot(acc[0], acc[1]) < SAND.lazy))) {
         const slopeA = acc ? Math.hypot(acc[0], acc[1]) : 0;
-        if (Math.hypot(p[0] - pin[0], p[1] - pin[1]) < PHYS.cupR) {
-          out.events.push({ t, type: 'holed' }); // died right over the hole
-          out.end = t + 0.15;
-          push(t, p);
-          push(t + 0.15, [pin[0], pin[1], 0]);
-          return out;
-        }
         if (!off && !(face && slopeA > drag) && slopeA < (sand ? SAND.lazy : sf.roll * (surf === 'green' ? 0.9 : 1.6))) {
           out.events.push({ t, type: 'rest' });
           out.end = t;
@@ -578,26 +641,13 @@ export function simulateShot(o) {
         v[0] *= (sp - dec) / sp;
         v[1] *= (sp - dec) / sp;
       }
-      p[0] += v[0] * gdt;
-      p[1] += v[1] * gdt;
-      // The hole: once the ball's centre is over it, play out what the hole does to it.
-      if (Math.hypot(p[0] - pin[0], p[1] - pin[1]) < PHYS.cupR) {
-        const r = meetCup(p, v, pin, t, o.pinIn !== false, (tt, q) => push(tt, q, true));
-        if (r.holed) {
-          // (the game drops it in from here: on along its line and down)
-          out.events.push({ t: r.t, type: 'holed', vx: r.vx, vy: r.vy });
-          out.end = r.t;
-          push(r.t, r.p, true);
-          return out;
-        }
-        t = r.t;
-        nextSample = t + PHYS.sampleDt;
-        p = r.p;
-        v = r.v;
-        s = -Math.hypot(v[0], v[1]) / R; // rolling again
-        if (r.lip) out.events.push({ t: r.lipT, type: 'lip', pin: r.pin });
+      // The hole: the moment its middle would be over the edge, what the hole does to it is played out.
+      if (Math.hypot(p[0] + v[0] * gdt - pin[0], p[1] + v[1] * gdt - pin[1]) < PHYS.cupR) {
+        if (atHole().holed) return out;
         continue;
       }
+      p[0] += v[0] * gdt;
+      p[1] += v[1] * gdt;
     }
     t += gdt;
     if (t >= nextSample) {

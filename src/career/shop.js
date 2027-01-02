@@ -1,9 +1,9 @@
 // The store: clubs, balls, clothes and shoes by makers who don't exist, what each adds to your game, and how it looks (the clubs as they're
 // drawn on the swing pad and in your hands, see STYLE in clubart.js; the clothes as he wears them, see OUTFIT in golfer.js).
 export const BRANDS = {
-  plain: { name: 'Pro Shop', logo: 'Flag', says: 'Whatever was in the bin by the till', tint: '#8a949c' },
+  plain: { name: 'Pro Shop', logo: 'Flag', says: 'Simple, reliable gear to start with', tint: '#8a949c' },
   brasswick: { name: 'Brasswick', logo: 'Lantern', says: 'Forged by hand since anybody can remember', tint: '#c79a4b' },
-  stormhale: { name: 'Stormhale', logo: 'Storm', says: 'Faster, louder, redder', tint: '#d5303a' },
+  stormhale: { name: 'Stormhale', logo: 'Storm', says: 'Built for speed off the tee', tint: '#d5303a' },
   ironwren: { name: 'Ironwren', logo: 'Bird', says: 'Small heads for good hands', tint: '#5fa08a' },
   corvane: { name: 'Corvane', logo: 'Raven', says: 'Black and gold, and priced like it', tint: '#d8b45a' },
   tidemark: { name: 'Tidemark', logo: 'Wave', says: 'Balls and gloves, and nothing else', tint: '#4b9fd0' },
@@ -43,6 +43,8 @@ export const ITEMS = [
   I('driver', 'd9', 'ironwren', 'Sparrowhawk', 9200, { shape: 6, strike: 3 }, driver('d9', '#2a2c2e', '#17191a', 'chevron', 'round', { matte: 1, line: '#9aa3ab' }), 'minor'),
   I('driver', 'd10', 'brasswick', 'Cooper', 88000, { steady: 7, strike: 6 }, driver('d10', '#2b211b', '#14100d', 'stripe', 'pear', { mark: 'line', line: '#8f7a4e', band: '#6f6047' }), 'tour'),
   I('driver', 'd11', 'ironwren', 'Greatwing', 105000, { steady: 9, power: 3, shape: 3 }, driver('d11', '#3b4044', '#22262a', 'back', 'wing', { matte: 1, line: '#c3c7ca', weight: '#8b9196' }), 'tour'),
+  I('driver', 'd12', 'brasswick', 'Walnut Burl', 1900000, { strike: 11, steady: 11, shape: 5 }, driver('d12', '#6a4026', '#22130b', 'back', 'pear', { grain: 'burl', line: '#b79a5c', weight: '#b79a5c', band: '#b79a5c', mark: 'line' }), 'w5'),
+  I('driver', 'd13', 'corvane', 'Meteorite', 7500000, { power: 17, strike: 10, steady: 9 }, driver('d13', '#5c6268', '#0b0c0e', 'front', 'long', { grain: 'star', line: '#c0a35a', weight: '#c0a35a', mark: 'line' }), 'slam'),
   I('woods', 'f0', 'plain', 'Steel Spoons', 0, {}, { wood: null }),
   I('woods', 'f1', 'brasswick', 'Hickory Lane', 210, { strike: 2 }, wood('f1', '#3a251b', '#170f0b', 'front', 'pear', { mark: 'line', line: '#a98f5e' })),
   I('woods', 'f2', 'stormhale', 'Gust', 230, { power: 2 }, wood('f2', '#22262b', '#14171a', 'stripe', 'square', { line: '#a3333a' })),
@@ -52,6 +54,8 @@ export const ITEMS = [
   I('woods', 'f6', 'ironwren', 'Chimney Swift', 240, { shape: 2 }, wood('f6', '#2a2c2e', '#17191a', 'chevron', 'round', { matte: 1, line: '#9aa3ab' })),
   I('woods', 'f7', 'brasswick', 'Hickory Ridge', 5600, { strike: 4, steady: 2 }, wood('f7', '#2b211b', '#14100d', 'stripe', 'pear', { mark: 'line', line: '#8f7a4e' }), 'minor'),
   I('woods', 'f8', 'ironwren', 'Longtail', 68000, { shape: 6, steady: 5 }, wood('f8', '#3b4044', '#22262a', 'back', 'wing', { matte: 1, line: '#c3c7ca' }), 'tour'),
+  I('woods', 'f9', 'corvane', 'Obsidian Spoons', 430000, { strike: 7, steady: 6, power: 4 }, wood('f9', '#101725', '#1b2438', 'chevron', 'long', { flake: 1, mark: 'line', line: '#a8966a', weight: '#a8966a' }), 'w3'),
+  I('woods', 'f10', 'brasswick', 'Walnut Burl Spoons', 1600000, { strike: 9, steady: 9, shape: 4 }, wood('f10', '#6a4026', '#22130b', 'back', 'pear', { grain: 'burl', line: '#b79a5c', weight: '#b79a5c', mark: 'line' }), 'm1'),
   I('irons', 'i0', 'plain', 'Hand-Me-Downs', 0, {}, { iron: null }),
   I('irons', 'i1', 'brasswick', 'Foreman', 450, { strike: 3 }, iron('i1', '#c6cacd', '#8f7a4e', 'tier', ['#3b3a36', '#c9b98f', 'Lantern', 'FOREMAN'], { tip: '#8f7a4e' })),
   I('irons', 'i2', 'stormhale', 'Squall', 480, { power: 3, strike: 1 }, iron('i2', '#9ba0a5', '#33383d', 'wide', ['#2a2e33', '#c9cdd0', 'Storm', 'SQUALL'], { tip: '#a3333a' })),
@@ -64,6 +68,9 @@ export const ITEMS = [
   I('irons', 'i9', 'corvane', 'Gunmetal', 12800, { strike: 4, short: 3, spin: 2 }, iron('i9', '#5b6064', '#2b2e31', 'tier', ['#2b2e31', '#c9cdd0', 'Raven', ''], {}), 'minor'),
   I('irons', 'i10', 'brasswick', 'Foreman Raw', 98000, { spin: 8, short: 4, shape: 4 }, iron('i10', '#8d8a84', '#4a463f', 'blade', ['', '#4a463f', 'Lantern', ''], { tip: '#8f7a4e' }), 'tour'),
   I('irons', 'i11', 'stormhale', 'Breaker Tour', 104000, { power: 7, strike: 6 }, iron('i11', '#d4d8da', '#33383d', 'wide', ['#33383d', '#e3e6e8', 'Storm', 'BREAKER'], { tip: '#33383d' }), 'tour'),
+  I('irons', 'i12', 'ironwren', 'Wren Damascus', 2600000, { strike: 11, shape: 10, spin: 11, short: 6 }, iron('i12', '#d2d6d9', '#3a3f43', 'blade', ['', '#2c3236', 'Bird', ''], { grain: 'folded', gloss: 1, tip: '#3a3f43' }), 'w5'),
+  I('irons', 'i13', 'brasswick', 'The Foreman’s Own', 4800000, { strike: 14, spin: 9, steady: 8, short: 7 }, iron('i13', '#b9a377', '#2a2115', 'tier', ['#2a2115', '#d8c48e', 'Lantern', 'HIS OWN'], { gloss: 1, tip: '#b9a377' }), 'm1'),
+  I('irons', 'i14', 'corvane', 'Meteorite', 9500000, { strike: 14, spin: 12, shape: 11, power: 7, short: 8 }, iron('i14', '#8c9298', '#c0a35a', 'hollow', ['', '#c0a35a', 'Raven', 'METEORITE'], { grain: 'star', shaft: '#0f1012', tip: '#c0a35a' }), 'slam'),
   I('putter', 'p0', 'plain', 'Rental Blade', 0, {}, { putter: 'blade', putt: null }),
   I('putter', 'p1', 'brasswick', 'Lamplighter', 260, { putt: 3 }, putt('p1', 'blade', '#9a8458', '#1a1410')),
   I('putter', 'p2', 'ironwren', 'Halfmoon', 290, { putt: 2, read: 3 }, putt('p2', 'mallet', '#d9dadb', '#33383d')),
@@ -76,6 +83,8 @@ export const ITEMS = [
   I('putter', 'p9', 'skerry', 'Harbor Wall', 8600, { putt: 5, steady: 3 }, putt('p9', 'mallet', '#4b555d', '#e4e6e7'), 'minor'),
   I('putter', 'p10', 'ironwren', 'Long Meadow', 96000, { read: 9, putt: 7 }, putt('p10', 'balanced', '#b8bcbf', '#1f4a3e'), 'tour'),
   I('putter', 'p11', 'brasswick', 'Candlewick', 86000, { putt: 11, short: 2 }, putt('p11', 'blade', '#3b3733', '#a98f5e'), 'tour'),
+  I('putter', 'p12', 'corvane', 'Last Light', 2400000, { putt: 17, read: 8, nerve: 6 }, putt('p12', 'balanced', '#101317', '#c0a35a'), 'm1'),
+  I('putter', 'p13', 'ironwren', 'Nightingale Damascus', 5200000, { putt: 20, read: 11, nerve: 8 }, { putter: 'blade', putt: { id: 'p13', main: '#d2d6d9', line: '#2c3236', grain: 'folded' } }, 'no1'),
   I('ball', 'b0', 'plain', 'Range Ball', 0, {}, ball('b0', '#f4f3ee', '#b0343a', '', 'RANGE', '', 'bands')),
   I('ball', 'b1', 'tidemark', 'Ebb', 60, { spin: 3 }, ball('b1', '#ffffff', '#2b6f9e', 'Wave', 'EBB', '1', 'side')),
   I('ball', 'b2', 'tidemark', 'Flood', 60, { power: 3 }, ball('b2', '#f4ec4a', '#1c2f52', 'Wave', 'FLOOD', '3', 'side')),
@@ -90,6 +99,7 @@ export const ITEMS = [
   I('ball', 'b11', 'hollis', 'Supper Club', 70, { putt: 2 }, ball('b11', '#ffffff', '#54466b', 'Pike', 'SUPPER CLUB', '2', 'side')),
   I('ball', 'b12', 'skerry', 'Undertow', 5200, { spin: 5, short: 2 }, ball('b12', '#ffffff', '#2c4a5c', 'Anchor', 'UNDERTOW', '8', 'rail'), 'minor'),
   I('ball', 'b13', 'ironwren', 'Skylark', 52000, { strike: 5, steady: 5 }, ball('b13', '#ffffff', '#33463f', 'Bird', 'SKYLARK', '5', ''), 'tour'),
+  I('ball', 'b14', 'tidemark', 'King Tide', 1200000, { power: 10, spin: 11, short: 8, putt: 4 }, ball('b14', '#ffffff', '#1b2c4a', 'Wave', 'KING TIDE', '1', 'rail'), 'w5'),
   I('glove', 'g0', 'plain', 'Last Year’s Glove', 0, {}, glove('#e3e1da')),
   I('glove', 'g1', 'tidemark', 'Second Skin', 40, { short: 1 }, glove('White', 'Plain', 'Black', 'Small', 'Wave', '#4a6577')),
   I('glove', 'g5', 'hollis', 'Saddle Tan', 55, { nerve: 1 }, glove('#c3a27c', 'Cuff', '#8a6a48')),
@@ -108,6 +118,7 @@ export const ITEMS = [
   I('glove', 'g15', 'stormhale', 'Lockdown', 24000, { power: 5, steady: 1 }, glove('#3a3d41', 'Knuckles', '#17181a', 'Large', 'Storm', '#e3e5e6'), 'tour'),
   I('glove', 'g16', 'ironwren', 'Plumage', 23000, { shape: 5, spin: 2 }, glove('White', 'Panel', '#8f9692', 'Large', 'Bird', '#4a5954'), 'tour'),
   I('glove', 'g17', 'corvane', 'The Last Glove', 140000, { steady: 5, short: 4, spin: 3 }, glove('#f2f0ea', 'Cuff', '#1b1c1e', 'Small', 'Raven', '#a8966a'), 'w3'),
+  I('glove', 'g18', 'ironwren', 'Falconer Royal', 620000, { steady: 7, shape: 6, spin: 5, short: 4 }, glove('#f4f2ec', 'Panel', '#c0a35a', 'Small', 'Bird', '#8d7535'), 'm1'),
   I('shoes', 's0', 'plain', 'School Shoes', 0, {}, shoe('Black')),
   I('shoes', 's5', 'hollis', 'Plain Whites', 120, { stamina: 2 }, shoe('White')),
   I('shoes', 's1', 'hollis', 'Saddle Oxford', 190, { steady: 1, stamina: 2 }, shoe('White', 'Saddle', '#1e1d1f', '#8a5a36')),
@@ -131,6 +142,8 @@ export const ITEMS = [
   I('shoes', 's20', 'skerry', 'Headland', 30000, { stamina: 9 }, mark(shoe('#6f767c', 'Toe', '#3f454a', '#22252a'), 'Small', 'Anchor', '#e3e5e6'), 'tour'),
   I('shoes', 's21', 'ironwren', 'Lightfoot', 33000, { steady: 6, shape: 3 }, mark(shoe('White', 'Heel', '#33463f', '#ffffff'), 'Small', 'Bird', '#33463f'), 'tour'),
   I('shoes', 's22', 'corvane', 'Gilt Edge White', 190000, { stamina: 8, nerve: 4, steady: 4 }, mark(shoe('White', 'Saddle', '#e0ddd4', '#ffffff'), 'Small', 'Raven', '#a8966a'), 'w3'),
+  I('shoes', 's23', 'brasswick', 'Cordwainer’s Last', 950000, { steady: 10, nerve: 6, stamina: 7 }, shoe('#5b2f1c', 'Wing', '#2a150c', '#a06a3c'), 'w5'),
+  I('shoes', 's24', 'corvane', 'Champion’s Walk', 2200000, { stamina: 13, steady: 7, power: 6, nerve: 5 }, mark(shoe('#f5f4f0', 'Wing', '#c0a35a', '#ffffff'), 'Small', 'Raven', '#a8966a'), 'm1'),
   I('top', 't0', 'plain', 'The Same Blue Polo', 0, {}, polo('Blue')),
   I('top', 't1', 'hollis', 'Clubhouse White', 90, { nerve: 1 }, polo('White')),
   I('top', 't2', 'hollis', 'Breton Polo', 110, { nerve: 1 }, polo('White', 'Classic', 'Navy')),
@@ -168,6 +181,11 @@ export const ITEMS = [
   I('top', 't37', 'hollis', 'Argyle Vest', 3200, { nerve: 2, putt: 2 }, vest('Heather', 'White', 'Argyle', 'Navy'), 'minor'),
   I('top', 't7', 'corvane', 'Midnight Vest', 38000, { nerve: 5, putt: 2 }, vest('Black', 'White'), 'tour'),
   I('top', 't38', 'brasswick', 'Winter Argyle', 41000, { nerve: 5, read: 3 }, vest('Cream', 'White', 'Argyle', 'Burgundy'), 'tour'),
+  I('top', 't39', 'hollis', 'Winter Silk Vest', 460000, { nerve: 7, putt: 4, read: 3 }, vest('#e9e5da', '#1d2230', 'Argyle', '#b79a5c'), 'w3'),
+  I('top', 't40', 'corvane', 'Gold Collar', 780000, { nerve: 8, putt: 4, strike: 3 }, polo('#14161b', 'Tipped', '#c0a35a', 'Small', 'Raven', '#c0a35a'), 'w5'),
+  I('top', 't41', 'hollis', 'Champion’s Quarter Zip', 1700000, { nerve: 10, putt: 5, stamina: 5 }, zip('#f3f1ea', '#1c3a2c', 'Small', 'Pike'), 'm1'),
+  I('top', 't42', 'corvane', 'The Grand Slam', 6000000, { nerve: 14, putt: 7, strike: 5, stamina: 5 }, polo('#f6f5f1', 'Yoke', '#b79a5c', 'Small', 'Raven', '#8d7535'), 'slam'),
+  I('top', 't43', 'stormhale', 'Player of the Year', 2500000, { nerve: 9, power: 7, strike: 4 }, polo('#7d1f27', 'Tipped', '#d8c48e', 'Large', 'Storm', '#d8c48e'), 'poy'),
   I('hat', 'h0', 'plain', 'Navy Cap', 0, {}, hat('Flag', 'Fitted', 'Navy')),
   I('hat', 'h1', 'hollis', 'White Cap', 30, {}, hat('Pike', 'Fitted', 'White')),
   I('hat', 'h2', 'skerry', 'Green Visor', 35, {}, hat('Anchor', 'Visor', 'Green')),
@@ -184,6 +202,8 @@ export const ITEMS = [
   I('hat', 'h13', 'skerry', 'Navy Visor', 440, { stamina: 1 }, hat('Anchor', 'Visor', 'Navy'), 'minor'),
   I('hat', 'h14', 'brasswick', 'Maroon Lamp', 8500, { strike: 2 }, hat('Lantern', 'Fitted', 'Maroon'), 'tour'),
   I('hat', 'h15', 'ironwren', 'Forest Wren', 8800, { shape: 2 }, hat('Bird', 'Adjustable', 'Green'), 'tour'),
+  I('hat', 'h16', 'corvane', 'The Gold Raven', 340000, { nerve: 5, putt: 2 }, hat('Raven', 'Fitted', '#8f7637'), 'w3'),
+  I('hat', 'h17', 'hollis', 'Champion’s Ivory', 1100000, { nerve: 7, putt: 3, read: 2 }, hat('Pike', 'Fitted', '#efe9d8'), 'm1'),
   I('slacks', 'l0', 'plain', 'Work Trousers', 0, {}, legs('Olive')),
   I('slacks', 'l1', 'hollis', 'Khaki', 80, {}, legs('Khaki')),
   I('slacks', 'l2', 'hollis', 'Navy', 80, {}, legs('Navy')),
@@ -202,6 +222,8 @@ export const ITEMS = [
   I('slacks', 'l15', 'hollis', 'Silver Flannel', 13000, { nerve: 3 }, legs('Silver', 'Straight'), 'tour'),
   I('slacks', 'l16', 'hollis', 'Burgundy', 12500, { nerve: 2, short: 1 }, legs('Burgundy'), 'tour'),
   I('slacks', 'l17', 'stormhale', 'Race Cut', 14000, { power: 3 }, legs('Powder Blue', 'Tapered'), 'tour'),
+  I('slacks', 'l18', 'hollis', 'Tailor’s Own', 310000, { nerve: 5, stamina: 4 }, legs('#31363f', 'Tapered'), 'w3'),
+  I('slacks', 'l19', 'hollis', 'Champion’s Cream', 900000, { nerve: 6, stamina: 6, short: 3 }, legs('#e8e0cb', 'Tapered'), 'm1'),
 ];
 /** What's worn has its picture in models/store.webp, 8 across, in this order (made by devtest/r12store.js). */
 export const ACROSS = 8;
@@ -221,10 +243,21 @@ export function addsUp(C, club) {
   }
   return b;
 }
+/** The best of it isn't only dear: you've to have done something. What, and whether you have. */
+const FEAT = {
+  m1: ['Win a major', (me) => me.K.mj >= 1],
+  m3: ['Win 3 majors', (me) => me.K.mj >= 3],
+  slam: ['Win all four majors', (me, C) => !!C.miles.slam],
+  no1: ['Be world number one', (me, C) => !!C.miles.w1],
+  poy: ['Be Player of the Year', (me) => me.K.poy >= 1],
+};
+/** Which shelf it's on, above all the rest: '' for most things. */
+export const eliteOf = (i) => ({ w3: 'Elite', w5: 'Elite', w10: 'Legend', m1: 'Champion', m3: 'Legend', slam: 'Grand Slam', no1: 'Number One', poy: 'Player of the Year' })[i.need] || '';
 /** '' if it's yours to buy, or what you've to do first. */
 export function locked(C, i) {
   const me = C.P[0];
   if (!i.need) return '';
+  if (FEAT[i.need]) return FEAT[i.need][1](me, C) ? '' : FEAT[i.need][0];
   if (i.need[0] === 'w') {
     const n = +i.need.slice(1);
     return me.K.w >= n ? '' : n === 1 ? 'Win on the Meridian Tour' : `Win ${n} times on the Meridian Tour`;

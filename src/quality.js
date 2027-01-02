@@ -17,6 +17,8 @@
  *  trees     yards within which trees are drawn in full 3D (further, as pictures)
  */
 export const LEVELS = {
+  // (everything there is, for a strong computer. Only ever chosen by hand)
+  ultra: { label: 'Ultra', ratio: 2, least: 0.8, samples: 4, keep: false, strips: 6, rest: 0, shadow: 2048, bloom: true, refl: 0.9, grass: 1.5, trees: 95 },
   high: { label: 'High', ratio: 1.75, least: 0.7, samples: 4, keep: false, strips: 6, rest: 0, shadow: 1024, bloom: true, refl: 0.5, grass: 1, trees: 45 },
   medium: { label: 'Medium', ratio: 1.5, least: 0.62, first: 0.9, samples: 4, keep: true, strips: 6, rest: 0, shadow: 1024, bloom: false, refl: 0.33, grass: 0.75, trees: 38 },
   low: { label: 'Low', ratio: 1.1, least: 0.5, first: 0.8, samples: 4, keep: true, strips: 10, rest: 0.1, shadow: 1024, bloom: false, refl: 0.22, grass: 0.45, trees: 26 },
@@ -27,7 +29,7 @@ export const LEVELS = {
 export const ORDER = ['basic', 'low', 'medium', 'high'];
 /** What Auto goes to when that's too slow: on a phone or tablet it's Phone after Low (and it stays there). */
 export const slower = (key) => (key === 'phone' ? null : key === 'low' && window.matchMedia?.('(pointer: coarse)').matches ? 'phone' : ORDER[ORDER.indexOf(key) - 1] || null);
-export const SETTINGS = { auto: 'Auto', high: 'High', medium: 'Medium', low: 'Low', phone: 'Phone (Fastest)' };
+export const SETTINGS = { auto: 'Auto', ultra: 'Ultra (Most Lifelike)', high: 'High', medium: 'Medium', low: 'Low', phone: 'Phone (Fastest)' };
 /** Is this a phone (or a small tablet)? A finger for a pointer, and a small screen. */
 /** …or an iPad, or anything else that's held and touched and is that big. */
 export const onTablet = () => !!window.matchMedia?.('(pointer: coarse)').matches && Math.min(screen.width, screen.height) >= 700;

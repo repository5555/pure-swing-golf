@@ -247,7 +247,7 @@ export class Aimer {
     else if (ok) this.drawMark(ctx, T, p, putt);
   }
 
-  /** From behind the ball: a small gold ring lying where it should land, and how far that is standing over it. */
+  /** From behind the ball: a small white and green ring lying where it should land, and how far that is standing over it. */
   drawMark(ctx, T, p, putt) {
     // (far off it'd be too small to see: never less than so many dots across)
     const px = window.innerHeight / (2 * Math.tan((this.view.camera.fov * Math.PI) / 360)) / p.far;
@@ -258,10 +258,14 @@ export class Aimer {
       ctx.shadowColor = 'rgba(0,0,0,0.6)';
       ctx.shadowBlur = 3;
       trace(ctx, pts, true);
-      ctx.fillStyle = 'rgba(255,214,64,0.28)';
+      ctx.fillStyle = 'rgba(40,214,112,0.42)';
       ctx.fill();
-      ctx.strokeStyle = GOLD;
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = GREEN;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.7;
       ctx.stroke();
       ctx.restore();
     }
@@ -323,8 +327,8 @@ export class Aimer {
     if (F) {
       // the light hanging from the flight down to the ground: how high it is at each point
       const l = ctx.createLinearGradient(0, Math.min(...air.map((q) => q.y)), 0, low[0].y);
-      l.addColorStop(0, 'rgba(255,222,110,0.34)');
-      l.addColorStop(1, 'rgba(255,222,110,0.02)');
+      l.addColorStop(0, 'rgba(120,240,165,0.3)');
+      l.addColorStop(1, 'rgba(120,240,165,0.02)');
       ctx.fillStyle = l;
       ctx.beginPath();
       air.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](q.x, q.y));
@@ -366,7 +370,7 @@ export class Aimer {
     const wide = this.hoop(T.x, T.y, spread);
     if (wide) {
       trace(ctx, wide, true);
-      ctx.fillStyle = 'rgba(255,214,64,0.2)';
+      ctx.fillStyle = 'rgba(40,214,112,0.26)';
       ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.9)';
       ctx.lineWidth = 1.6;
@@ -375,7 +379,7 @@ export class Aimer {
     const pulse = this.hoop(T.x, T.y, spread * (0.25 + 1.1 * beat));
     if (pulse) {
       trace(ctx, pulse, true);
-      ctx.strokeStyle = `rgba(255,214,64,${0.9 * (1 - beat)})`;
+      ctx.strokeStyle = `rgba(55,224,126,${0.95 * (1 - beat)})`;
       ctx.lineWidth = 2;
       ctx.stroke();
     }
@@ -396,7 +400,7 @@ export class Aimer {
       }
     }
     // the flight: thin where it's far away, and brightest where it's coming down
-    for (const [o, col, more] of [[0.5, '10,26,16', 3], [1, '255,226,120', 0]]) {
+    for (const [o, col, more] of [[0.5, '10,26,16', 3], [1, '190,255,212', 0]]) {
       for (let i = 1; i < air.length; i++) {
         const u = i / (air.length - 1);
         ctx.strokeStyle = `rgba(${col},${o * (0.45 + 0.55 * u)})`;
@@ -424,7 +428,7 @@ export class Aimer {
       const left = pin && G.mode !== 'range' ? dist(T.x, T.y, pin.x, pin.y) : 0;
       const up = Math.min(...(wide || [p]).map((q) => q.y)) - 20;
       say(ctx, putt ? this.beside() : `${Math.round(d)}`, p.x, up, putt ? 24 : 32, '#fff');
-      if (!putt && left > 12) say(ctx, `${Math.round(left)} left`, p.x, up - 25, 15, '#ffe08a');
+      if (!putt && left > 12) say(ctx, `${Math.round(left)} left`, p.x, up - 25, 15, '#a9f5c4');
     }
     for (const s of this.spots) {
       const q = this.spot(s.x, s.y, view.groundAt(s.x, s.y));
@@ -435,7 +439,7 @@ export class Aimer {
   }
 }
 
-const GOLD = '#ffd640';
+const GREEN = '#37e07e'; // (where it's meant to go: white and green, as good is green everywhere else)
 const trace = (ctx, pts, shut) => {
   ctx.beginPath();
   pts.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](q.x, q.y));

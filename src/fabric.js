@@ -31,8 +31,8 @@ const CREASED = (at, much) => `
             normal = normalize( normal + ${much} * ( along * lean.x + cross( normal, along ) * lean.y ) );
           }
           #endif`;
-const SEAM = [1.484, -0.62, 2.7, 0.25]; // where a zip's collar is sewn on: this high up him, this much lower for each metre forward, higher out to the sides, and up again round the back
-const CUT = `( ${SEAM[0].toFixed(3)} + ( ${SEAM[1].toFixed(3)} ) * max( 0.0, vRest.z ) + ${SEAM[3].toFixed(3)} * max( 0.0, - vRest.z ) + ${SEAM[2].toFixed(3)} * vRest.x * vRest.x - vRest.y )`; // (how far below it)
+const SEAM = [1.483, -0.62, 0.6, 0.25, 0.121]; // where a zip's collar is sewn on: this high up him, this much lower for each metre forward, steeply higher past this far out to the sides (the tops of his shoulders are nearly level), and up again round the back
+const CUT = `( ${SEAM[0].toFixed(3)} + ( ${SEAM[1].toFixed(3)} ) * max( 0.0, vRest.z ) + ${SEAM[3].toFixed(3)} * max( 0.0, - vRest.z ) + ${SEAM[2].toFixed(3)} * ( abs( vRest.x ) - ${SEAM[4].toFixed(3)} + sqrt( ( abs( vRest.x ) - ${SEAM[4].toFixed(3)} ) * ( abs( vRest.x ) - ${SEAM[4].toFixed(3)} ) + 0.0004 ) ) - vRest.y )`; // (how far below it)
 const LIMIT = 0.02; // the furthest anything trails (m)
 // How each fabric looks close up: threads per texture repeat's width, how deep they are, how soft its edges.
 const CLOTH = {
@@ -617,16 +617,6 @@ export class Fabric {
       const [x, y, z] = [F.getX(i), F.getY(i), F.getZ(i)];
       if (y < 1.545 && Math.hypot(x, z - mid(y)) < 0.082) pts.push([Math.atan2(x, z - mid(y)), y, Math.hypot(x, z - mid(y))]);
     }
-    const back = (a, y) => {
-      // (and how far out his back is, under the back of it)
-      let r = 0;
-      if (Math.cos(a) < -0.2)
-        for (let i = 0; i < F.count; i++) {
-          const [u, v] = [F.getX(i), F.getZ(i) - mid(y)];
-          if (v < 0.02 && Math.abs(F.getY(i) - y) < 0.006 && turn(Math.atan2(u, v), a) < 0.16) r = Math.max(r, Math.hypot(u, v));
-        }
-      return Math.min(r, 0.1);
-    };
     const neck = (a, y) => {
       let [s, n] = [0, 1e-9];
       for (const q of pts) {
@@ -638,9 +628,9 @@ export class Fabric {
     };
     // where the seam runs: the outermost the shirt comes along it, each way
     const ix = mesh.geometry.index;
-    const over = (i) => P.getY(i) - SEAM[0] - SEAM[1] * Math.max(0, P.getZ(i)) - SEAM[3] * Math.max(0, -P.getZ(i)) - SEAM[2] * P.getX(i) ** 2;
+    const over = (i) => P.getY(i) - SEAM[0] - SEAM[1] * Math.max(0, P.getZ(i)) - SEAM[3] * Math.max(0, -P.getZ(i)) - SEAM[2] * (Math.abs(P.getX(i)) - SEAM[4] + Math.hypot(Math.abs(P.getX(i)) - SEAM[4], 0.02));
     // (and the same again a little further down, for the part of it that's out of sight)
-    const [seam, under] = [0, -0.022].map((low) => {
+    const [seam, under] = [0, -0.03].map((low) => {
     const cuts = [];
     for (let i = 0; i < ix.count; i++) {
       const [u, v] = [ix.getX(i), ix.getX(i % 3 === 2 ? i - 2 : i + 1)];
@@ -665,7 +655,7 @@ export class Fabric {
     const open = this.uTop.value.x > 1.5;
     const apart = (t) => 0.56 * Math.max(0, (t - 0.07) / 0.93) ** 0.85;
     const pos = [];
-    const ROWS = [[0, 0, 0], [0.02, 0, 0], [0.04, 0, 0], [0.09, 0, 0], [0.16, 0, 0], [0.28, 0, 0], [0.45, 0, 0], [0.62, 0, 0], [0.78, 0, 0], [0.91, 0, 0], [0.98, 0.0006, 0], [1, 0.0022, 0], [0.985, 0.0042, 0], [0.9, 0.0048, 0], [0.7, 0.005, 0]];
+    const ROWS = [[0, 0, 0], [0.02, 0, 0], [0.04, 0, 0], [0.09, 0, 0], [0.16, 0, 0], [0.28, 0, 0], [0.45, 0, 0], [0.62, 0, 0], [0.78, 0, 0], [0.91, 0, 0], [0.98, 0.0006, 0], [1, 0.0022, 0], [0.985, 0.0042, 0], [0.9, 0.0048, 0], [0.7, 0.005, 0], [0.56, 0.018, 0], [0.48, 0.045, 0]]; // (and in to his neck, or looking down it you would see the grass)
     for (const [t, inner, out] of ROWS)
       for (let k = 0; k <= AROUND; k++) {
         // (worn open, it parts from the seam up, and its edges lean out a little)
@@ -679,12 +669,21 @@ export class Fabric {
         const r0 = s0[0] + (b0[0] - s0[0]) * deep;
         const y0 = s0[1] + (b0[1] - s0[1]) * deep;
         // (from a little way down inside the cut edge, in to his neck, and up)
-        const y = y0 - 0.0022 * (1 - Math.min(1, Math.max(0, t - 0.04) * 9)) + (top - y0) * Math.max(0, (t - 0.04) / 0.96) ** 1.15;
-        const near = loose + Math.max(0.055, neck(a, Math.min(y, 1.535)) + 0.0065 + 0.0015 * soft((t - 0.5) * 2));
-        const k2 = soft(Math.max(0, t - 0.04) * 1.6);
-        const r = (r0 - 0.0016) * (1 - k2) + near * k2 - inner + out;
-        const r2 = Math.max(r, t > 0.03 && t < 0.9 ? back(a, y) + 0.009 * soft((-0.2 - Math.cos(a)) / 0.3) - inner : 0);
-        pos.push(Math.sin(a) * r2, y, mid(y) * k2 + 0.01 * (1 - k2) + Math.cos(a) * r2);
+        // (it leaves the shirt the way the shirt was going, and sweeps up into his neck in one line: no fold, no ledge)
+        const u = Math.max(0, (t - 0.04) / 0.96);
+        const end = Math.max(0.055, neck(a, Math.min(top, 1.535)) + 0.008);
+        const way = [s0[0] - b0[0], s0[1] - b0[1]];
+        const long = Math.hypot(end - s0[0], top - s0[1]) * 1.05;
+        const lw = long / (Math.hypot(...way) || 1);
+        const [h0, h1, h2, h3] = [2 * u ** 3 - 3 * u * u + 1, u ** 3 - 2 * u * u + u, 3 * u * u - 2 * u ** 3, u ** 3 - u * u];
+        const sunk = (0.006 * deep * deep) / (Math.hypot(...way) || 1); // (the part of it under the shirt lies well under)
+        const y = h0 * y0 + h1 * way[1] * lw + h2 * top + h3 * long + way[0] * sunk;
+        const k2 = soft(u);
+        const close = neck(a, Math.min(y, 1.535)) + 0.0065 + 0.0015 * k2;
+        const line = h0 * r0 + h1 * way[0] * lw + h2 * end - way[1] * sunk;
+        const gap = line - close;
+        const r = (gap > 0.004 ? line : close + 0.004 * Math.exp((gap - 0.004) / 0.004)) * soft(u * 6) + line * (1 - soft(u * 6)) + loose - inner + out;
+        pos.push(Math.sin(a) * r, y, mid(y) * k2 + 0.01 * (1 - k2) + Math.cos(a) * r);
       }
     const list = [];
     for (let i = 0; i < P.count; i++) if (P.getY(i) > 1.36 && Math.abs(P.getX(i)) < 0.16) list.push(i);
@@ -761,6 +760,26 @@ export class Fabric {
     this.neck = neck;
     const mat = mesh.material;
     const was = mat.onBeforeCompile;
+    // (under a zip's collar his neck's drawn in a little, so the collar can lie close without his skin coming through it)
+    if (neck) {
+      const face = neck.material;
+      const had = face.onBeforeCompile;
+      face.onBeforeCompile = (sh, r) => {
+        had?.call(face, sh, r);
+        sh.uniforms.uTop = this.uTop;
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 uTop;').replace('#include <begin_vertex>', `#include <begin_vertex>
+          if ( uTop.x > 0.5 && position.y < 1.56 ) {
+            vec2 mid = vec2( 0.0, 0.004 + ( position.y - 1.48 ) * 0.12 );
+            vec2 way = position.xz - mid;
+            float fore = 0.5 + 0.5 * way.y / max( length( way ), 0.001 );
+            float low = smoothstep( -0.012, -0.036, position.y - 1.556 + 0.041 * smoothstep( 0.0, 1.0, fore * 1.15 - 0.1 ) );
+            transformed.xz = mix( transformed.xz, mid + way * ( uTop.x > 1.5 ? mix( 0.72, 1.0, smoothstep( 0.4, 0.7, fore ) ) : 0.72 ), low );
+          }`);
+      };
+      const named = face.customProgramCacheKey;
+      face.customProgramCacheKey = () => `${named ? named.call(face) : ''}-tucked`;
+      face.needsUpdate = true;
+    }
     const wrist = Math.abs(new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[mesh.skeleton.bones.findIndex((b) => b.name === 'mixamorigLeftHand')].clone().invert()).x) - 0.012;
     this.wrist = this.uWrist.value = wrist;
     mat.onBeforeCompile = (sh, r) => {
@@ -864,7 +883,7 @@ export class Fabric {
         sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float stripeAt;\nvarying float vStripe;\nvarying vec3 vRest;\nvarying vec2 vSewn;').replace('#include <begin_vertex>', 'vStripe = stripeAt;\nvRest = position;\nvSewn = aTuck.xy;\n#include <begin_vertex>').replace('#include <logdepthbuf_vertex>', `#include <logdepthbuf_vertex>
           float gives = aTuck.z < -7.5 ? -8.0 - aTuck.z : aTuck.z < -4.5 ? -5.0 - aTuck.z : -3.0 - aTuck.z;
           if ( aTuck.z < -2.5 && gives > 0.001 ) {
-            vec4 back = projectionMatrix * vec4( mvPosition.xy, mvPosition.z - ( aTuck.z < -4.5 ? 0.03 : 0.02 ) * gives, 1.0 );
+            vec4 back = projectionMatrix * vec4( mvPosition.xy, mvPosition.z - ( aTuck.z < -4.5 ? 0.03 : 0.007 ) * gives, 1.0 );
             gl_Position.z = back.z / back.w * gl_Position.w;
           }`).replace('#include <shadowmap_vertex>', `// (the foot of it lies just under the shirt, and isn't in its shade)
           #if defined( USE_SHADOWMAP )
@@ -902,7 +921,6 @@ export class Fabric {
           }
           float cutAt = ${CUT};
           if ( uTop.x > 0.5 && vTuck > -2.0 && ( vTuck < -0.5 || ( abs( vRest.x ) < 0.15 && cutAt < 0.0 ) ) ) discard;
-          if ( uTop.x > 0.5 && vTuck > -2.0 && abs( vRest.x ) < 0.15 ) diffuseColor.rgb *= 1.0 - 0.3 * ( 1.0 - smoothstep( 0.0004, 0.0016, abs( cutAt - 0.003 ) ) ); // (a row of stitching by the seam)
           if ( uTop.x > 0.5 && vTuck > -2.0 && vRest.y > 1.475 && length( vRest.xz - vec2( 0.0, 0.004 ) ) < 0.08 ) discard;
           if ( uTop.z > 0.5 ) {
             float across = abs( vRest.x );
@@ -961,6 +979,7 @@ export class Fabric {
             mapN.xy = mapN.xy * ( 1.0 - uFold.x - uFold.y ) + crease.xy * uFold.x + crease.zw * uFold.y;
             mapN.z = sqrt( max( 0.05, 1.0 - dot( mapN.xy, mapN.xy ) ) );
           }` : ''}
+          ${striped ? '// (round a zip\'s collar the polo\'s own creases and edges are smoothed away: it\'s one piece of cloth, up to his neck)\n          if ( uTop.x > 0.5 && abs( vRest.x ) < 0.19 ) mapN.xy *= vTuck < -2.0 ? 0.0 : mix( 1.0, smoothstep( 0.0, 0.055, cutAt ), 1.0 - smoothstep( 0.13, 0.19, abs( vRest.x ) ) );' : ''}
           mapN.xy = ( mapN.xy + ( thread.xy - 0.502 ) * 2.0 * uCloth.y ) * normalScale;
           normal = normalize( mix( tbn * mapN, normal, barely ) );${striped ? `
           float clothAt = step( vTuck, -2.0 ) * step( 0.2, abs( vRest.x ) );

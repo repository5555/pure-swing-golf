@@ -2,9 +2,11 @@
 // the pages are in pages.js, and the playing of a round in main.js.
 import { SKILLS } from '../skills.js';
 import { somebody, TYPES } from './people.js';
-import { TOURS, EVENTS, ALL, WEEKS, MAJORS, eventAt, inWeek, purseOf, rankOf, seasonPts, moneyShare, ptsShare, sizeOf, standsAt } from './calendar.js';
+import { TOURS, EVENTS, ALL, AWARDS, WEEKS, OLD_WEEKS, newWeek, MAJORS, eventAt, inWeek, purseOf, rankOf, seasonPts, moneyShare, ptsShare, sizeOf, standsAt } from './calendar.js';
 import { FEATS, MILES, feat } from './feats.js';
+import { note, begin, prizes } from './book.js';
 import { addsUp } from './shop.js';
+import { caddieOf, seasoned, TOGETHER } from '../caddies.js';
 import { count, makeUp, oneHole, endRound, none } from './stats.js';
 import { approach, tidy, pays, SPONSORS } from './sponsors.js';
 import { told, STYLES } from '../simulate.js';
@@ -24,6 +26,9 @@ const SUITS = {
   coast: { strike: 8, steady: 4 }, desert: LONG, links: SEA, skellan: SEA, prairie: { ...SEA, power: 3 }, cormorant: { strike: 5, nerve: 5, spin: 4 }, tern: { power: 5, craft: 5 }, conch: { strike: 6, craft: 5 },
   heron: { strike: 6, nerve: 8 }, thunder: { power: 7, nerve: 5 }, ever: { ...QUICK, power: 4 }, wex: { ...TIGHT, putt: 4 }, heath: { shape: 7, steady: 4, craft: 3 }, whistle: { strike: 5, short: 8 }, sands: { short: 6, spin: 5, read: 3 },
   alpine: LONG, cider: TIGHT, moss: { ...TIGHT, nerve: 3 }, gorge: { steady: 6, strike: 5, stamina: 4 }, kitsune: QUICK, olivar: { shape: 6, read: 5 }, loon: { strike: 7, nerve: 3 },
+  pecan: TIGHT, raven: { strike: 6, nerve: 5 }, luna: { putt: 8, strike: 4 }, kloof: { power: 5, strike: 5 }, valcigale: QUICK, longcloud: { ...SEA, nerve: 7 }, limpkin: { strike: 7, steady: 5 }, bluecut: { strike: 6, spin: 5 }, millrace: { ...QUICK, strike: 5 },
+  bellecygne: { ...QUICK, strike: 3 }, fogmantle: TIGHT, sombra: { shape: 5, strike: 5, read: 4 }, jade: { strike: 7, nerve: 6 }, corrie: { craft: 6, shape: 5 }, fetlock: { power: 7, putt: 4 }, quailvine: { read: 8, putt: 4 }, ironwharf: { nerve: 7, strike: 5 },
+  tarn: { power: 6, strike: 5 },
 };
 /** The skills a place asks for most, for telling people. */
 export const asksFor = (place) => Object.entries(SUITS[place] || {}).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => k);
@@ -51,7 +56,7 @@ const bell = (r) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(6.2832 * r());
 const from = (r, a) => a[Math.floor(r() * a.length)];
 
 const blankS = () => ({ st: 0, w: 0, mj: 0, t10: 0, cut: 0, money: 0, pts: 0, best: 0, rd: 0, sc: 0 });
-const blankK = () => ({ ...blankS(), mw: 0, aw: 0, ch: 0, poy: 0, no1: 0, hi: 0, yrs: 0 });
+const blankK = () => ({ ...blankS(), mw: 0, aw: 0, ch: 0, poy: 0, roy: 0, mip: 0, no1: 0, hi: 0, yrs: 0 });
 const ageOf = (C, p) => C.year - p.b;
 export { ageOf };
 export const you = (C) => C.P[0];
@@ -88,7 +93,7 @@ function age(C, p, r) {
 export function newCareer({ name, home, type = 'allround', level = 'realism', holes = 9, seed = 1 + Math.floor(Math.random() * 2e9), wear = null, build = 'Athletic' }) {
   const C = {
     v: 1, seed, rs: seed | 0, year: FIRST_YEAR - 14, week: 1, next: 1, P: [], old: [], news: [], h2h: {}, ap: 4, apAll: 4, feats: {}, miles: {}, bank: 150, own: [], on: {}, energy: 100,
-    inv: {}, hist: [], cups: [], T: null, level, holes, wear, build, mean: 74, rec: {}, champs: {}, log: [], months: 0,
+    cal: 2, inv: {}, hist: [], cups: [], prizes: [], bk: {}, evlo: {}, aw: [], T: null, level, holes, wear, build, mean: 74, rec: {}, champs: {}, log: [], months: 0,
   };
   C.taken = { names: new Set([name]), looks: new Set() };
   const r = () => roll(C);
@@ -131,17 +136,17 @@ const weekNo = (C) => (C.year - FIRST_YEAR) * WEEKS + C.week;
 export function rank(C) {
   const now = weekNo(C);
   for (const p of C.P) {
-    p.ev = p.ev.filter((e) => now - e[0] < 60);
+    p.ev = p.ev.filter((e) => now - e[0] < 84);
     let t = 0;
-    for (const [w, pts] of p.ev) t += pts * clamp((60 - (now - w)) / 48, 0, 1);
-    p.wr = t / Math.max(20, p.ev.length);
+    for (const [w, pts] of p.ev) t += pts * clamp((84 - (now - w)) / 67, 0, 1);
+    p.wr = t / Math.max(28, p.ev.length);
   }
   C.P.slice().sort((a, b) => b.wr - a.wr || a.id - b.id).forEach((p, i) => (p.w = p.wr > 0 ? i + 1 : 999));
 }
 export const tableOf = (C, t, by = 'pts') => C.P.filter((p) => p.t === t).sort((a, b) => b.S[by] - a.S[by] || b.K.money - a.K.money || a.id - b.id);
 export const placeIn = (C, p, t = p.t) => tableOf(C, t).indexOf(p) + 1;
 /** What he comes to, for the list of the greatest ever. */
-export const legacy = (p) => Math.round(p.K.mj * 30 + p.K.w * 7 + p.K.ch * 15 + p.K.poy * 12 + p.K.t10 * 0.6 + p.K.no1 * 0.25 + p.K.mw * 1 + p.K.aw * 0.5);
+export const legacy = (p) => Math.round(p.K.mj * 30 + p.K.w * 7 + p.K.ch * 15 + p.K.poy * 12 + p.K.t10 * 0.6 + p.K.no1 * 0.18 + p.K.mw * 1 + p.K.aw * 0.5);
 export const greatest = (C) => [...C.P, ...C.old].filter((p) => legacy(p) > 0 || p.id === 0).sort((a, b) => legacy(b) - legacy(a) || b.K.money - a.K.money);
 export const hot = (p) => (p.f < -1.05 ? 'hot' : p.f > 1.05 ? 'cold' : '');
 
@@ -151,6 +156,8 @@ export function skillsOf(C, club, base = false) {
   const me = you(C);
   const add = base ? {} : addsUp(C, club);
   const tired = tiredness(C);
+  const cad = base ? null : bagman(C);
+  if (cad) (add.read = (add.read || 0) + (cad.read - 1) * 1.5), (add.nerve = (add.nerve || 0) + (cad.calm - 1) * 1.5);
   return Object.fromEntries(IDS.map((id, i) => [id, clamp((me.s[i] + (add[id] || 0)) * (id === 'nerve' || id === 'read' ? 1 : 1 - tired), 0, 100)]));
 }
 export const tiredness = (C) => clamp((45 - C.energy) / 45, 0, 1) * 0.16;
@@ -166,6 +173,16 @@ export function rating(C, place) {
   const base = overall(s, place);
   const all = overall(s.map((v, i) => clamp(v + g[IDS[i]], 0, 99)), place);
   return { base, gear: all - base, all };
+}
+/** Whoever's on your bag, and as good as he's got with you. */
+export const bagman = (C) => seasoned(caddieOf(C.cad), C.cadw?.[C.cad]);
+/** '' if he'd carry for you, or what you've to do first. */
+export function caddieShut(C, c) {
+  const me = you(C);
+  if (c.fee && me.t === 'am') return 'Works for professionals';
+  if (c.needs?.wins && me.K.w < c.needs.wins) return `Win ${c.needs.wins} times on the Meridian Tour`;
+  if (c.needs?.rep && prestige(me) < c.needs.rep) return `Needs ${c.needs.rep} prestige`;
+  return c.fee > C.bank ? 'Not enough in the bank' : '';
 }
 /** What the next point of a skill costs. */
 export const costOf = (v, age = 20) => Math.round((v < 50 ? 1 : v < 60 ? 2 : v < 70 ? 3 : v < 78 ? 4 : v < 85 ? 6 : v < 91 ? 9 : 14) * (1 + Math.max(0, age - 32) * 0.1));
@@ -244,8 +261,9 @@ function fieldFor(C, e, r, mine) {
   if (e.big === 'final') list = tableOf(C, 'tour').slice(0, 30).filter((p) => p.id);
   else {
     // (the week before a major the best of them stay at home, whatever's on offer)
-    const keen = e.keep ? 0.99 : e.t === 'tour' ? 0.72 : 0.74;
-    list = C.P.filter((p) => p.id && p.t === e.t && r() < (e.kind === 'payday' && p.w <= 30 ? 0.35 : keen));
+    // (and nobody with any choice plays forty weeks a year)
+    const keen = (p) => (e.keep ? 0.99 : e.t !== 'tour' ? 0.74 : p.w <= 60 ? (e.big ? 0.8 : 0.48) : 0.8);
+    list = C.P.filter((p) => p.id && p.t === e.t && r() < (e.kind === 'payday' && p.w <= 30 ? 0.35 : keen(p)));
     if (e.keep) {
       const asked = list.filter((p) => letIn(C, p, e));
       // (not enough with a way in: the next best make up the numbers)
@@ -266,6 +284,8 @@ function fieldFor(C, e, r, mine) {
   }
   return list;
 }
+/** Ten under's been done. Every shot past that is twice as hard to find. */
+const low = (v) => (v < -9 ? -9 + (v + 9) * 0.5 : v);
 /** What he'd shoot over eighteen on average, to par. */
 function usual(C, p, e) {
   return (C.mean - overall(p.s, e.place)) * WORTH + (e.hard || 0) - (e.t === 'tour' ? 1.2 : 0.4) + p.f * 0.7;
@@ -330,22 +350,38 @@ function pay(C, e, list, holes = 18, r = () => roll(C)) {
   }
   afterEvent(C, e, list);
   const w = list[0].p;
+  const fell = note(C, e, list, holes);
+  for (const { p, rounds, out } of list.filter((q) => q.p.id === 0 && e.t === 'tour')) {
+    // (and the best of your own, to go next to them)
+    if (holes === 18) p.bl = Math.min(p.bl ?? 99, ...rounds);
+    if (w === p && !out) p.bg = Math.max(p.bg || 0, (list[1]?.total ?? list[0].total) - list[0].total), p.mw = Math.max(p.mw || 0, p.ws || 0);
+    p.mc = Math.max(p.mc || 0, p.cs || 0);
+  }
   (C.champs[e.id] ||= []).unshift([C.year, w.id, w.n, list[0].total]);
-  C.champs[e.id].splice(12);
+  C.champs[e.id].splice(25);
   // (winning one up there gets you a card there, whoever you are)
   if (e.t === 'tour') w.ex = Math.max(w.ex, C.year + (e.big === 'major' ? 5 : 2));
+  return fell;
 }
+/** A record's gone: it's news, if it's one people talk about. */
+function record(C, e, fell) {
+  for (const [k, p, v] of fell) if (['rnd', 'tot', 'youngmj', 'oldmj', 'run'].includes(k)) say(C, { rnd: `${p.n} shoots ${v < 0 ? `${-v} under` : v} at ${theName(e)}. Nobody’s ever gone lower up here.`, tot: `${p.n} finishes ${-v} under at ${theName(e)}, the lowest four rounds in the record book.`, youngmj: `${p.n} is the youngest major winner there’s ever been, at ${v}.`, oldmj: `${p.n}, ${v}, is the oldest major winner there’s ever been.`, run: `${p.n} has won ${v} in a row. Nobody’s done that before.` }[k], { who: p.id, big: true });
+}
+const theName = (e) => (/^The /.test(e.name) ? e.name : `the ${e.name}`);
 /** One that you're not in. */
 function playOut(C, e, r, quiet) {
   const list = fieldFor(C, e, r, false).map((p) => ({ p, rounds: [], total: 0, out: 0 }));
   const R = TOURS[e.t].rounds;
   for (let k = 0; k < R; k++) {
-    for (const q of list) if (!q.out) q.total += q.rounds[q.rounds.push(Math.round(usual(C, q.p, e) + bell(r) * 2.95)) - 1];
+    for (const q of list) if (!q.out) q.total += q.rounds[q.rounds.push(Math.round(low(usual(C, q.p, e) + bell(r) * 2.95))) - 1];
     if (k === 1 && R === 4 && e.big !== 'final') cutAt(list, 65);
   }
   const off = settle(list, r);
-  pay(C, e, list);
-  if (!quiet) report(C, e, list, off);
+  const fell = pay(C, e, list);
+  if (!quiet) {
+    report(C, e, list, off);
+    record(C, e, fell);
+  }
   return list;
 }
 function cutAt(list, n) {
@@ -468,6 +504,16 @@ export function enter(C, e) {
   const r = () => roll(C);
   const ids = fieldFor(C, e, r, true).map((p) => p.id);
   C.energy = clamp(C.energy - toll(C, e), 0, 100);
+  // (his week's wages, if you can find them)
+  const cad = caddieOf(C.cad);
+  if (cad.fee > C.bank) {
+    C.cad = 'kit';
+    say(C, `You can’t pay ${cad.name} this week, so Kit Dunwell is back on your bag.`, { me: 1 });
+  } else C.bank -= cad.fee;
+  // (another week together)
+  const weeks = ((C.cadw ||= {})[C.cad] = (C.cadw[C.cad] || 0) + 1);
+  const step = TOGETHER.findIndex(([w]) => w && w === weeks);
+  if (step > 0) say(C, `${weeks} weeks with ${caddieOf(C.cad).name} on the bag. He knows your game better now, and it shows.`, { me: 1 });
   C.T = { career: 1, five: 1, ev: e.id, name: e.name, event: sizeOf(e), place: e.place, tone: e.tone, stands: standsAt(e), ids, seed: 1 + Math.floor(r() * 2e9), round: 1, rounds: TOURS[e.t].rounds, rs: ids.map(() => []), out: ids.map(() => 0), mine: [], cards: [], scores: [], sim: [], partner: null, see: C.see || 'quick', course: '', level: C.level, got: [] };
   nextRound(C);
   return C.T;
@@ -578,20 +624,21 @@ function finish(C, e, missed, got) {
   const me = you(C);
   const r = () => roll(C);
   // (if you've gone home, the others play the weekend without you)
-  if (missed) for (let k = T.round; k < T.rounds; k++) T.rs.forEach((a, i) => !T.out[i] && a.push(Math.round(usual(C, byId(C, T.ids[i]), e) + LEVEL[C.level] + bell(r) * 2.95)));
+  if (missed) for (let k = T.round; k < T.rounds; k++) T.rs.forEach((a, i) => !T.out[i] && a.push(Math.round(low(usual(C, byId(C, T.ids[i]), e) + LEVEL[C.level] + bell(r) * 2.95))));
   const list = T.ids.map((id, k) => ({ p: byId(C, id), rounds: T.rs[k], total: sum(T.rs[k]), out: T.out[k] })).filter((q) => q.p);
   const mine = { p: me, rounds: T.mine, total: sum(T.mine), out: missed ? 1 : 0, x: T.x || none() };
   list.push(mine);
   const off = settle(list, r);
   const before = { ap: C.ap, t: me.t };
   const firstCard = me.t !== 'tour' && e.t === 'tour' && mine.place === 1;
-  pay(C, e, list, C.holes);
+  const fell = pay(C, e, list, C.holes);
   report(C, e, list, off);
   const won = !missed && mine.place === 1;
   // what you take home
   let cash = mine.money || 0;
   if (me.t === 'am' && !missed && mine.place <= 15) mine.credit = cash = Math.round((e.big ? 1000 : 700) * Math.max(0.12, ptsShare(mine.place)) / 10) * 10;
-  C.bank += cash;
+  const cut = you(C).t === 'am' ? 0 : Math.round(cash * caddieOf(C.cad).cut) / 100; // (your caddie's share)
+  C.bank += Math.round(cash - cut);
   const spon = pays(C, won);
   C.bank += spon;
   // what you've learned
@@ -635,7 +682,8 @@ function finish(C, e, missed, got) {
     me.t = 'tour';
     say(C, `${me.n} wins on the ${TOURS.tour.name} and walks straight into a card.`, { me: 1, big: true });
   }
-  const res = { spon, by: spon ? SPONSORS[C.spon.id].name : '', ev: e.id, name: e.name, t: e.t, y: C.year, w: C.week, place: P, tied: mine.tied, out: mine.out, total: mine.total, rounds: T.mine, money: mine.money || 0, credit: mine.credit || 0, pts: me.t === e.t ? mine.pts || 0 : 0, pg: Math.round((mine.pg || 0) * 10) / 10, big: !!e.big, off: !!off?.includes(0), won, field: list.length, top: list.slice(0, 5).map((q) => [q.p.id, q.p.n, q.total]), clash: clash.map((c) => [c.p.id, c.p.n, c.place, c.out, c.ahead]), ap: C.ap - before.ap, card: firstCard };
+  const res = { spon, by: spon ? SPONSORS[C.spon.id].name : '', ev: e.id, name: e.name, t: e.t, y: C.year, w: C.week, place: P, tied: mine.tied, out: mine.out, total: mine.total, rounds: T.mine, money: mine.money || 0, credit: mine.credit || 0, pts: me.t === e.t ? mine.pts || 0 : 0, pg: Math.round((mine.pg || 0) * 10) / 10, big: !!e.big, off: !!off?.includes(0), won, field: list.length, top: list.slice(0, 5).map((q) => [q.p.id, q.p.n, q.total]), clash: clash.map((c) => [c.p.id, c.p.n, c.place, c.out, c.ahead]), ap: C.ap - before.ap, card: firstCard, recs: fell.filter(([, p]) => p === me).map(([k, , v]) => [k, v]) };
+  record(C, e, fell);
   C.log.unshift(res);
   C.log.splice(60);
   C.T = null;
@@ -670,10 +718,12 @@ export function endSeason(C, quiet = false) {
   const minor = tableOf(C, 'minor');
   const am = tableOf(C, 'am');
   const rate = (p) => p.S.w * 3 + p.S.mj * 5 + p.S.pts / 700 + p.S.money / 4e6;
-  const best = tour.slice().sort((a, b) => rate(b) - rate(a))[0];
-  const fresh = tour.filter((p) => p.K.yrs === 0).sort((a, b) => b.S.pts - a.S.pts)[0];
+  const aw = prizes(C, tour, rate);
+  const { poy: best, roy: fresh, mip: rose } = aw.who;
   if (best) best.K.poy++;
-  Object.assign(out, { best: best && [best.id, best.n], fresh: fresh && [fresh.id, fresh.n], first: tour[0] && [tour[0].id, tour[0].n] });
+  for (const p of C.P) p.wl = p.w < 999 ? p.w : 400;
+  if (!quiet) for (const [k, p] of [['poy', best], ['roy', fresh], ['mip', rose]]) if (p) say(C, `${p.n} is the ${AWARDS.find((a) => a.id === k).name}.`, { who: p.id, big: k === 'poy' });
+  Object.assign(out, { aw: { y: aw.y, poy: aw.poy, roy: aw.roy, mip: aw.mip }, best: best && [best.id, best.n], fresh: fresh && [fresh.id, fresh.n], first: tour[0] && [tour[0].id, tour[0].n] });
   if (me) {
     const list = { tour, minor, am }[me.t];
     out.place = list.indexOf(me) + 1;
@@ -682,6 +732,8 @@ export function endSeason(C, quiet = false) {
     const got = [];
     if (me.t === 'tour' && out.place <= 100) award(C, 'keep', got);
     if (best === me) award(C, 'poy', got);
+    if (fresh === me) award(C, 'roy', got);
+    if (rose === me) award(C, 'mip', got);
     if (me.S.rd >= 12 && me.S.sc / me.S.rd < 0) award(C, 'avg', got);
     if (me.S.st >= 8 && me.S.cut === me.S.st && me.t !== 'am') award(C, 'nomiss', got);
     out.got = got;
@@ -811,12 +863,43 @@ export function unpack(s) {
   const C = JSON.parse(s);
   if (C?.v !== 1) return null;
   C.taken = { names: new Set([...C.P, ...C.old].map((p) => p.n)), looks: new Set(C.P.map((p) => p.look)) };
+  if (C.cal !== 2) longer(C);
   // (from before there was prestige, or a list of who's won what major)
   for (const p of C.P) {
     p.pg ??= Math.round(legacy(p) * 0.9);
     p.mjY ??= Math.max(0, ...MAJORS.flatMap((e) => (C.champs[e.id] || []).filter((c) => c[1] === p.id).map((c) => c[0]))) || undefined;
   }
+  // (from before there was a record book)
+  if (!C.bk) begin(C);
+  if (!C.prizes) {
+    const good = (h) => h.S.w * 3 + h.S.mj * 5 + h.S.pts / 700 + h.S.money / 4e6;
+    C.prizes = C.hist.filter((h) => h.t === 'tour').sort((a, b) => good(b) - good(a)).slice(0, you(C)?.K.poy || 0).map((h) => ({ k: 'poy', y: h.y }));
+  }
   return C;
+}
+/** A career from when there were thirty weeks in a season: everything that's dated moves to where its week is now. */
+function longer(C) {
+  const abs = (n) => {
+    const y = Math.floor((n - 1) / OLD_WEEKS);
+    return y * WEEKS + newWeek(n - y * OLD_WEEKS);
+  };
+  for (const p of C.P) {
+    p.ev = p.ev.map(([n, v]) => [abs(n), v]);
+    p.K.no1 = Math.round((p.K.no1 * WEEKS) / OLD_WEEKS);
+  }
+  for (const p of C.old) p.K.no1 = Math.round((p.K.no1 * WEEKS) / OLD_WEEKS);
+  for (const r of C.rk || []) r[1] = newWeek(r[1]);
+  for (const l of [C.log, C.news, C.mail || [], Object.values(C.miles)]) for (const q of l) if (q?.w) q.w = newWeek(q.w);
+  for (const S of C.sagas || []) {
+    S.at = abs(S.at);
+    S.wk = newWeek(S.wk);
+    for (const q of S.log || []) q[1] = newWeek(q[1]);
+  }
+  for (const k in C.told || {}) C.told[k] = abs(C.told[k]);
+  for (const o of C.offers || []) o.till = Math.floor(o.till / 100) * 100 + newWeek(Math.min(31, o.till % 100));
+  // (half way through one? then it's that one's week)
+  C.week = C.T ? eventAt(C.T.ev).w : newWeek(C.week);
+  C.cal = 2;
 }
 export function loadCareer() {
   try {

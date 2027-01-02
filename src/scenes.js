@@ -23,6 +23,7 @@ export const VIEWS = {
 export const FROM = {
   teeup: ['quarter', 'side', 'front', 'low'],
   teeup2: ['quarter', 'side', 'front', 'low'],
+  mend: ['side', 'quarter', 'front'],
   setup: ['behind', 'back', 'quarter'],
   setup2: ['behind', 'back', 'quarter'],
   read: ['overHole', 'line', 'front', 'quarter'],
@@ -178,6 +179,8 @@ export function wideOne({ off, end, from, tee, par }) {
 
 /** Before he hits one: { act, view, views } or null. s = { putt, from (yards), lie, often, always } */
 export function before(s, rnd = Math.random) {
+  // (a mark he's made in the green: he sees to it, more often than not the bigger it is)
+  if (s.mark && (s.always || rnd() < s.often * (0.75 + 0.9 * s.mark.deep))) return cast(['mend'], rnd, true);
   const acts = s.putt ? (s.from > 3.3 ? ['read', 'plumb'] : null) : s.from > 60 && s.lie === 'fairway' ? ['setup', 'setup2'] : null; // (in the trees there's nowhere for a camera)
   if (!acts) return null;
   return s.always || rnd() < s.often * (s.putt ? 0.5 : 0.25) ? cast(acts, rnd, true) : null;

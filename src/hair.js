@@ -50,6 +50,7 @@ export const BEARDS = {
 /** Hats, and the names of their meshes. */
 export const HATS = { Fitted: 'Cap', Adjustable: 'CapBack', Visor: 'Visor', None: null };
 const WHICH = { Fitted: 1, Adjustable: 2, Visor: 3, None: 0 };
+const _n = new THREE.Vector3();
 const MOST = 18; // layers, close up
 
 /** Strands side by side, as heights: R fine, G in locks. Fine across, long along, and it repeats. */
@@ -141,9 +142,10 @@ const FRAG = `#include <common>
   uniform vec2 uBeard;`;
 const STRAND = `#include <map_fragment>
   bool open = uHat > 1.5 && uHat < 2.5 && length( vec2( ( 3.14159 - atan( abs( vAt.x ), vAt.z ) ) / 0.66, vRim / 0.067 ) ) < 1.0; // (the gap at the back)
-  if ( uHat > 2.5 || uHat < 1.5 ? vUnder > 0.004 : vRim > 0.004 && ! open ) discard; // (under the hat: left out, or strands of it come through the cloth)
+  const float UNDER = PAINT; // (what's painted on his skin can go further in: no bare strip along the hat's edge)
+  if ( uHat > 2.5 || uHat < 1.5 ? vUnder > UNDER : vRim > UNDER && ! open ) discard; // (under the hat: left out, or strands of it come through the cloth)
   // combed down at the sides, back on top
-  vec2 side = vec2( atan( abs( vAt.x ), vAt.z ) * 0.085, vAt.y );
+  vec2 side = vec2( atan( vAt.x, vAt.z ) * 0.08842, vAt.y ); // (a whole number of times round him: no join down the back)
   vec2 over = vec2( vAt.x + vAt.z * 0.25, vAt.z );
   vec2 lie = vec2( 18.0, 7.0 );
   vec4 str = mix( texture2D( uStrands, side * lie ), texture2D( uStrands, over * lie ), smoothstep( 0.25, 0.75, vUp.y ) );
@@ -158,7 +160,7 @@ function grower(paint, set) {
     lightShader(sh);
     Object.assign(sh.uniforms, set);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', () => PARS).replace('#include <begin_vertex>', () => GROW.replace('LAYER', paint ? '0.0' : '( float( gl_InstanceID ) + 1.0 ) / uLayers'));
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', () => FRAG).replace('#include <map_fragment>', () => STRAND + (paint ? `
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', () => FRAG).replace('#include <map_fragment>', () => STRAND.replace('PAINT', paint ? '0.03' : '0.004') + (paint ? `
   diffuseColor.a = max( hairIn * min( 1.0, uHow.x ), beardIn * uHow.y * ( 0.75 + 0.5 * str.r ) );
   // (stubble on a fair-haired man is darker than his hair, or it can't be seen at all)
   float fair = smoothstep( 0.08, 0.35, dot( diffuseColor.rgb, vec3( 0.3, 0.6, 0.1 ) ) );
@@ -167,7 +169,7 @@ function grower(paint, set) {
   float tall = ( 0.62 * str.r + 0.38 * str.g - 0.5 ) * 1.5 + 0.5; // how far out this strand reaches
   float left = tall * 0.62 + 0.42 * grows - vUp.x * 0.92;
   diffuseColor.a = grows <= 0.02 ? 0.0 : clamp( 0.5 + left * 5.0 - ( 1.0 - grows ) * 2.6, 0.0, 1.0 );
-  diffuseColor.rgb *= mix( 0.32, 1.12, vUp.x ) * ( 0.62 + 0.76 * str.g ) * ( 0.8 + 0.4 * str.r );`));
+  diffuseColor.rgb *= mix( 0.5, 1.1, vUp.x ) * ( 0.84 + 0.32 * str.g ) * ( 0.72 + 0.56 * str.r );`));
   };
   m.customProgramCacheKey = () => `hair-${paint}`;
   lite(m);
@@ -212,6 +214,19 @@ export class Head {
     const g = new THREE.InstancedBufferGeometry();
     g.setIndex(patch.index);
     const { position: P, normal: N, uv1, uv2, uv3 } = patch.attributes;
+    // (two halves meet down the middle of him: the same way up along there on both, or it shows as a line)
+    const same = new Map();
+    for (let k = 0; k < P.count; k++) {
+      const key = [P.getX(k), P.getY(k), P.getZ(k)].map((v) => Math.round(v * 2500)).join();
+      same.has(key) ? same.get(key).push(k) : same.set(key, [k]);
+    }
+    for (const at of same.values()) {
+      const n = new THREE.Vector3();
+      for (const k of at) n.add(_n.fromBufferAttribute(N, k));
+      if (Math.abs(P.getX(at[0])) < 0.0015) n.x = 0;
+      n.normalize();
+      for (const k of at) N.setXYZ(k, n.x, n.y, n.z);
+    }
     g.setAttribute('position', P);
     g.setAttribute('normal', N);
     g.setAttribute('aGrown', uv1);
@@ -300,9 +315,10 @@ export class Head {
   }
 
   /** px: how many pixels a metre of him takes on screen; ahead: seen from in front. */
-  detail(px, ahead) {
+  detail(px, ahead, fine = 0.6) {
     this.base.visible = this.any && px > 25;
-    const n = Math.min(MOST, Math.max(3, Math.ceil(this.long * px * (LITE.on ? 0.4 : 0.9))));
+    const k = fine < 0.2 ? 0.5 : 0.55 + fine * 0.75; // (see visuals.js)
+    const n = Math.min(MOST, Math.max(LITE.on ? 4 : 7, Math.ceil(this.long * px * (LITE.on ? 0.6 : 1.5) * k)));
     this.hair.visible = this.long > 0 && px > 25;
     this.set.uLayers.value = n;
     this.hair.geometry.instanceCount = n;

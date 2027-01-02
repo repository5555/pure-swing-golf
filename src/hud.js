@@ -1,20 +1,14 @@
 // DOM overlay: hole card, wind, club picker, spin, shot report, toasts, overlays.
 import { LIE_NAMES } from './course.js';
-import { lieEffect, flightName } from './shot.js';
-import { TUNING, strikeColor } from './swing.js';
+import { lieEffect, flightName, GOLFER } from './shot.js';
+import { TUNING } from './swing.js';
 import { renderClub, BALL_R } from './clubart.js';
 import { HAND, putText, sideLetter } from './hand.js';
+import { PURE, pureAverage, toneOfScore, wordOf } from './pure.js';
+import { StrikeFilm, FlightFilm, PATH, FACE } from './strike.js';
 
+const $ = (id) => document.getElementById(id);
 const condFont = () => getComputedStyle(document.body).getPropertyValue('--cond');
-/** A soft studio backdrop: lighter behind the subject, falling off to the panel colour. */
-function studio(ctx, w, h, x = w / 2, y = h * 0.45) {
-  const g = ctx.createRadialGradient(x, y, 0, x, y, Math.max(w, h) * 0.75);
-  g.addColorStop(0, '#22332b');
-  g.addColorStop(0.55, '#121d18');
-  g.addColorStop(1, '#0a1310');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-}
 function arrowHead(ctx, x, y, ang, size) {
   ctx.beginPath();
   ctx.moveTo(x + Math.cos(ang) * size, y + Math.sin(ang) * size);
@@ -24,7 +18,6 @@ function arrowHead(ctx, x, y, ang, size) {
   ctx.fill();
 }
 
-const $ = (id) => document.getElementById(id);
 
 export function setHole(hole, holeCount) {
   $('holeEyebrow').textContent = 'Hole';
@@ -277,6 +270,11 @@ export function setLie(lie, club, slope, read = null) {
     cost.classList.remove('bad');
     return { name: LIE_NAMES[lie] || lie, cost: '', bad: false, slope: '' };
   }
+  if (GOLFER.splash && club.sand && lie === 'bunker') {
+    cost.textContent = 'Splash It Out';
+    cost.classList.remove('bad');
+    return { name: 'Hit the Line, Not the Ball', cost: '', bad: false, slope: slopeText(sl) };
+  }
   const pct = Math.round((1 - lieEffect(club, lie).carry) * 100);
   cost.textContent = pct <= 0 ? 'Full Distance' : `−${pct}% Distance`;
   cost.classList.toggle('bad', pct >= 15);
@@ -301,35 +299,35 @@ export function setSpin(s) {
 }
 
 const grade = (v) => (v >= 0.85 ? 'good' : v >= 0.55 ? 'ok' : 'bad');
-const C_PATH = '#4fb3ff';
-const C_FACE = '#ff8a3d';
+const film = new StrikeFilm($('repFilm'));
+const flight = new FlightFilm($('repTraj'));
 
 /** Fill in the result card at impact (it opens once the ball stops). */
-export function showReport(r, clubName, launch, shot, club) {
+export function showReport(r, clubName, launch, shot, club, { lie, pin } = {}) {
   const el = $('report');
   const shapeTxt = r.putter || r.shank ? r.shape : `${r.contactLabel === 'Pure' || r.contactLabel === 'Solid' ? '' : r.contactLabel + ' '}${r.shape}`;
   $('repShape').textContent = shapeTxt;
   const c = $('repContact');
   c.textContent = r.contactLabel;
   c.className = `pill ${grade(r.contact)}`;
-  $('repFlight').textContent = r.flight && r.flight !== 'Stock' ? r.flight : '';
+  $('repFlight').textContent = r.splash ? 'Splash' : r.flight && r.flight !== 'Stock' ? r.flight : '';
   $('repEyebrow').textContent = clubName;
   el.classList.add('hidden');
   el.classList.remove('pop');
 
-  // Pictures first: where it hit the face, the path and face, and the flight.
-  $('repFaceTxt').textContent = strikeTxt(r, club);
-  const pathTxt = Math.abs(r.path) < 0.5 ? 'Square' : `${Math.abs(r.path).toFixed(1)}° ${r.path > 0 ? 'In-Out' : 'Out-In'}`;
-  $('repPathTxt').innerHTML = r.putter ? '' : `<span style="color:${C_PATH}">${pathTxt}</span>`;
-  // Draw once the card has its size (it's laid out even while hidden).
-  redrawVis = () => {
-    drawImpact($('repFace'), r, club);
-    drawPathFace($('repPath'), r, club);
-    const flight = launch && launch.ballMph > 0 && shot && !r.putter;
-    $('repTrajWrap').style.display = flight ? '' : 'none';
-    if (flight) drawTrajectory($('repTraj'), shot, launch);
-  };
-  requestAnimationFrame(redrawVis);
+  // The film of it, and under that in words what it shows.
+  const turned = (v, a, b) => (Math.abs(v) < 0.5 ? 'Square' : `${Math.abs(v).toFixed(1)}° ${v > 0 ? a : b}`);
+  const how = (v, ok, bad) => (Math.abs(v) < ok ? 'good' : Math.abs(v) < bad ? 'ok' : 'bad');
+  $('repFacts').innerHTML = [
+    r.splash ? ['Into the Sand', r.entry < 0.3 ? 'Ball First' : `${(Math.round(r.entry * 2) / 2).toString().replace('.5', '½').replace(/^0/, '')} in Behind`, how(r.entry - 2, 0.6, 1.15), ''] : ['Strike', strikeTxt(r, club), r.shank ? 'bad' : how(r.strikeOff, 0.3, 0.7), ''],
+    ['Path', turned(r.path, 'In-Out', 'Out-In'), how(r.path, 3, 6), PATH],
+    ['Face', turned(r.face, 'Open', 'Closed'), how(r.face, 2, 4.5), FACE],
+  ].map(([k, v, g, dot]) => `<div><span>${dot ? `<i style="background:${dot}"></i>` : ''}${k}</span><b class="${g}">${v}</b></div>`).join('');
+  film.load(r, club, launch, lie);
+  const flew = launch && launch.ballMph > 0 && shot && !r.putter;
+  $('repTrajWrap').style.display = flew ? '' : 'none';
+  if (flew) flight.load(shot, launch, pin, r);
+  redrawVis = () => flew && flight.play();
 
   // Launch monitor numbers.
   const lm = $('repLaunch');
@@ -350,6 +348,18 @@ export function showReport(r, clubName, launch, shot, club) {
     lm.style.display = '';
   } else lm.style.display = 'none';
 
+  // the Pure Swing Score, in a ring: and what made it up, a bar for each part
+  const P = r.pure;
+  $('repPure').classList.toggle('hidden', !P);
+  if (P) {
+    $('repPure').className = P.tone;
+    $('repPure').style.setProperty('--k', P.score / 100);
+    $('repPureN').textContent = P.score;
+    $('repPureW').textContent = wordOf(P.score);
+    $('repPureAvg').textContent = P.best ? 'Your Best Yet' : PURE.round.length > 1 ? `Round ${pureAverage()} · Best ${PURE.best}` : `Best ${PURE.best}`;
+  }
+  $('repParts').innerHTML = P ? P.parts.map(([k, v, of]) => `<div class="${toneOfScore((v / of) * 100)}"><span>${k}</span><i style="--k:${(v / of).toFixed(3)}"></i><b>${Math.round(v)}<small>/${of}</small></b></div>`).join('') : '';
+
   // The swing itself, as meters against the ideal.
   const tempoPos = (t) => clamp01((Math.log(t) - Math.log(1)) / (Math.log(6) - Math.log(1)));
   const tol = Math.exp(0.4);
@@ -357,7 +367,6 @@ export function showReport(r, clubName, launch, shot, club) {
     meter('Power', `${Math.round(r.rawPower * 100)}%`, r.overswing > 0.03 ? 'bad' : 'good', clamp01(r.rawPower / 1.2), [(r.warnAt ?? 0.85) / 1.2, (r.redAt ?? 1) / 1.2], ['0%', '', 'Over']),
     meter('Tempo', `${r.tempo.toFixed(1)} : 1`, grade(r.tempoScore), tempoPos(r.tempo), [tempoPos(r.idealTempo / tol), tempoPos(r.idealTempo * tol)], ['Quick', `${r.idealTempo}:1`, 'Slow']),
     meter('Pace', `${Math.round(r.tD * 1000)} ms`, grade(r.paceScore), clamp01(0.5 + r.paceLn * 0.6), [0.5 - 0.25 * 0.6, 0.5 + 0.25 * 0.6], ['Slow', 'Smooth', 'Rushed']),
-    meter('Line', r.straightScore >= 0.85 ? 'Straight' : 'Wobbly', grade(r.straightScore), clamp01(r.straightScore), [0.85, 1], ['Wobbly', '', 'Straight']),
   ];
   $('repSwing').innerHTML = meters.join('');
 }
@@ -392,8 +401,6 @@ function meter(label, value, g, pos, zone, ends) {
 function faceMm(club) {
   return club?.putter ? 30 : club?.id === 'DR' ? 48 : club?.wood ? 40 : 32; // half the hitting area, mm
 }
-// Up/down on the face from the kind of strike: thin and topped catch it low, heavy and fat catch it high.
-const strikeHeight = (r) => ({ Thin: 0.5, Topped: 0.85, Heavy: -0.25, Chunked: -0.45 })[r.contactLabel] ?? 0;
 function strikeTxt(r, club) {
   if (r.shank) return 'Shank';
   if (r.strikeOff < 0.05) return 'Center';
@@ -402,258 +409,17 @@ function strikeTxt(r, club) {
   return `${mm} mm ${r.strikeSide}`;
 }
 
-function prep(c) {
-  const dpr = Math.min(window.devicePixelRatio || 1, 3);
-  const w = c.clientWidth || 160;
-  const h = c.clientHeight || 120;
-  c.width = Math.round(w * dpr);
-  c.height = Math.round(h * dpr);
-  const ctx = c.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return { ctx, w, h };
-}
-
-/** The club face front-on (heel left, toe right) with an impact-tape mark where the ball was struck. */
-function drawImpact(c, r, club) {
-  const { ctx, project, w, h, face: fc, pxPerM } = renderClub(c, {
-    club, view: 'face', loft: 0, pad: 0.12,
-    include: club?.putter ? [] : [[-0.07, 0.06, 0], [0.05, 0, 0]],
-    under: (ctx, project, w, h) => {
-      studio(ctx, w, h);
-      // contact shadow under the sole
-      const [sx, sy] = project(0, 0, -0.01);
-      const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, w * 0.42);
-      g.addColorStop(0, 'rgba(0,0,0,0.55)');
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
-      ctx.save();
-      ctx.translate(sx, sy);
-      ctx.scale(1, 0.14);
-      ctx.translate(-sx, -sy);
-      ctx.fillRect(0, sy - w * 0.42, w, w * 0.84);
-      ctx.restore();
-    },
-  });
-  // sweet spot
-  const [cx, cy] = project(fc.x, fc.y, 0.002);
-  const sw = ((r.sweet || TUNING.sweetSpot) / (r.reach || TUNING.strikeRadius)) * fc.hw * pxPerM;
-  ctx.strokeStyle = 'rgba(127,216,143,0.8)';
-  ctx.setLineDash([3, 3]);
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, sw, sw * 0.85, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  // the strike, in head space: toe is +x, thin is low on the face
-  let sx = fc.x + Math.max(-1.05, Math.min(1.05, -r.strikePx / (r.reach || TUNING.strikeRadius))) * fc.hw;
-  let sy = fc.y - strikeHeight(r) * fc.hh;
-  if (r.shank) {
-    sx = fc.x - fc.hw * 1.15;
-    sy = fc.y + fc.hh * 0.1;
-  }
-  const [px, py] = project(sx, sy, 0.003);
-  const br = Math.max(6, 0.0085 * pxPerM); // the patch the ball squashes onto the face
-  const col = strikeColor(r.shank ? 1 : r.strikeOff).join(',');
-  const g = ctx.createRadialGradient(px, py, 0, px, py, br * 1.6);
-  g.addColorStop(0, `rgba(${col},0.95)`);
-  g.addColorStop(0.45, `rgba(${col},0.75)`);
-  g.addColorStop(0.7, `rgba(${col},0.25)`);
-  g.addColorStop(1, `rgba(${col},0)`);
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(px, py, br * 1.6, 0, Math.PI * 2);
-  ctx.fill();
-  // dimple pattern stamped in the mark
-  ctx.fillStyle = 'rgba(10,19,16,0.35)';
-  for (let i = 0; i < 14; i++) {
-    const a = i * 2.4;
-    const d = br * 0.75 * Math.sqrt(i / 14);
-    ctx.beginPath();
-    ctx.arc(px + Math.cos(a) * d, py + Math.sin(a) * d * 0.9, Math.max(0.8, br * 0.09), 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(px - br - 4, py);
-  ctx.lineTo(px - br + 1, py);
-  ctx.moveTo(px + br - 1, py);
-  ctx.lineTo(px + br + 4, py);
-  ctx.stroke();
-  ctx.fillStyle = 'rgba(244,241,234,0.5)';
-  ctx.font = '600 11px ' + condFont();
-  ctx.textBaseline = 'bottom';
-  ctx.textAlign = 'left';
-  putText(ctx, 'Heel', 6, h - 4);
-  ctx.textAlign = 'right';
-  putText(ctx, 'Toe', w - 6, h - 4);
-}
-
-/** From above, target straight up: the head turned to its face angle, the club path through the ball. */
-function drawPathFace(c, r, club) {
-  const K = 2; // exaggerate the angles so a couple of degrees can be seen
-  const rad = (deg) => (deg * K * Math.PI) / 180;
-  const fx = face0(club);
-  const bz = BALL_R + 0.0025;
-  const back = 0.1;
-  const ahead = 0.13;
-  const pa = rad(r.path);
-  const { ctx, project, w } = renderClub(c, {
-    club, view: 'top', loft: r.loft ?? club?.loft ?? 0, face: r.face * K, ball: true, pad: 0.04,
-    include: [[fx - 0.04, 0, bz + ahead * 1.2], [fx + 0.04, 0, bz + ahead * 1.2]],
-    under: (ctx, project, w, h) => {
-      studio(ctx, w, h, w / 2, h * 0.6);
-      // target line
-      const [t0x, t0y] = project(fx, 0, bz - back * 1.2, true);
-      const [t1x, t1y] = project(fx, 0, bz + ahead * 1.2, true);
-      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-      ctx.setLineDash([3, 4]);
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(t0x, t0y);
-      ctx.lineTo(t1x, t1y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      // club path: a fading swoosh through the ball
-      const [p0x, p0y] = project(fx - Math.sin(pa) * back, 0, bz - Math.cos(pa) * back, true);
-      const [p1x, p1y] = project(fx + Math.sin(pa) * ahead * 0.8, 0, bz + Math.cos(pa) * ahead * 0.8, true);
-      const g = ctx.createLinearGradient(p0x, p0y, p1x, p1y);
-      g.addColorStop(0, 'rgba(79,179,255,0)');
-      g.addColorStop(0.5, 'rgba(79,179,255,0.55)');
-      g.addColorStop(1, 'rgba(79,179,255,1)');
-      ctx.strokeStyle = g;
-      ctx.lineCap = 'round';
-      ctx.lineWidth = 7;
-      ctx.beginPath();
-      ctx.moveTo(p0x, p0y);
-      ctx.lineTo(p1x, p1y);
-      ctx.stroke();
-      ctx.lineCap = 'butt';
-      ctx.fillStyle = C_PATH;
-      arrowHead(ctx, p1x, p1y, Math.atan2(p1y - p0y, p1x - p0x), 9);
-    },
-  });
-  // face direction out of the ball
-  const fa = rad(r.face);
-  const [b0x, b0y] = project(fx, BALL_R, bz, true);
-  const [f1x, f1y] = project(fx + Math.sin(fa) * ahead * 0.85, 0, bz + Math.cos(fa) * ahead * 0.85, true);
-  ctx.strokeStyle = C_FACE;
-  ctx.fillStyle = C_FACE;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(b0x, b0y);
-  ctx.lineTo(f1x, f1y);
-  ctx.stroke();
-  arrowHead(ctx, f1x, f1y, Math.atan2(f1y - b0y, f1x - b0x), 6);
-  ctx.font = '700 12px ' + condFont();
-  ctx.textBaseline = 'top';
-  ctx.textAlign = 'left';
-  const faceTxt = Math.abs(r.face) < 0.5 ? 'Face Square' : `Face ${Math.abs(r.face).toFixed(1)}° ${r.face > 0 ? 'Open' : 'Closed'}`;
-  ctx.fillStyle = C_FACE;
-  putText(ctx, faceTxt, 6, 5);
-  ctx.textAlign = 'right';
-  ctx.fillStyle = 'rgba(244,241,234,0.5)';
-  putText(ctx, 'Target ↑', w - 6, 5);
-}
-
-/** Side-on and overhead views of the flight, launch-monitor style. */
-function drawTrajectory(c, shot, launch) {
-  const { ctx, w, h } = prep(c);
-  const sim = shot.sim;
-  const hd = shot.heading;
-  const fx = Math.sin(hd);
-  const fy = -Math.cos(hd);
-  const along = [];
-  const side = [];
-  const up = [];
-  let landI = sim.x.length - 1;
-  for (let i = 0; i < sim.x.length; i++) {
-    const dx = sim.x[i] - shot.sx;
-    const dy = sim.y[i] - shot.sy;
-    along.push(dx * fx + dy * fy);
-    side.push((dx * -fy + dy * fx) * (HAND.left ? -1 : 1));
-    up.push(sim.z[i]);
-  }
-  for (let i = 1; i < up.length; i++)
-    if (up[i] <= 0.001 && up[i - 1] > 0.001) {
-      landI = i;
-      break;
-    }
-  const total = Math.max(...along, 10);
-  const span = Math.ceil((total * 1.08) / 50) * 50;
-  const padL = 8;
-  const padR = 10;
-  const sideH = h * 0.62;
-  const topY = sideH + 4;
-  const topH = h - topY - 4;
-  const X = (d) => padL + (d / span) * (w - padL - padR);
-  const apex = Math.max(...up, 5);
-  const hScale = Math.min((sideH - 22) / apex, ((w - padL - padR) / span) * 2.2);
-  const Y = (z) => sideH - 6 - z * hScale;
-  const maxSide = Math.max(10, ...side.map(Math.abs));
-  const S = (s) => topY + topH / 2 + (s / maxSide) * (topH / 2 - 4);
-  const font = getComputedStyle(document.body).getPropertyValue('--cond');
-  // grid
-  ctx.strokeStyle = 'rgba(255,255,255,0.07)';
-  ctx.fillStyle = 'rgba(244,241,234,0.4)';
-  ctx.font = '600 10.5px ' + font;
-  ctx.lineWidth = 1;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'bottom';
-  for (let d = 50; d < span; d += 50) {
-    ctx.beginPath();
-    ctx.moveTo(X(d), 14);
-    ctx.lineTo(X(d), h - 4);
-    ctx.stroke();
-    ctx.fillText(d, X(d), sideH - 7 + 12);
-  }
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-  ctx.beginPath();
-  ctx.moveTo(padL, sideH - 6);
-  ctx.lineTo(w - padR, sideH - 6);
-  ctx.moveTo(padL, S(0));
-  ctx.lineTo(w - padR, S(0));
-  ctx.stroke();
-  // the flight: in the air bright, on the ground dimmer
-  const line = (ys, from, to, color, width) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.beginPath();
-    for (let i = from; i <= to; i++) i === from ? ctx.moveTo(X(along[i]), ys(i)) : ctx.lineTo(X(along[i]), ys(i));
-    ctx.stroke();
+/** Its numbers run up to what they are. */
+function countUp(el) {
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  const all = [...el.querySelectorAll('b')].map((b) => [b.firstChild, +b.firstChild?.data]).filter(([n, v]) => n && v > 4);
+  const t0 = performance.now();
+  const tick = (now) => {
+    const k = Math.min(1, Math.max(0, now - t0) / 750);
+    for (const [n, v] of all) n.data = k < 1 ? Math.round(v * (1 - (1 - k) ** 3)) : v;
+    if (k < 1) requestAnimationFrame(tick);
   };
-  const last = along.length - 1;
-  ctx.shadowColor = 'rgba(242,194,48,0.6)';
-  ctx.shadowBlur = 6;
-  line((i) => Y(up[i]), 0, landI, '#f2c230', 2.5);
-  line((i) => S(side[i]), 0, landI, '#f2c230', 2.5);
-  ctx.shadowBlur = 0;
-  line((i) => Y(up[i]), landI, last, 'rgba(244,241,234,0.5)', 1.5);
-  line((i) => S(side[i]), landI, last, 'rgba(244,241,234,0.5)', 1.5);
-  // apex + landing + finish
-  const ai = up.indexOf(Math.max(...up));
-  const dot = (x, y, col) => {
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    ctx.arc(x, y, 3.5, 0, Math.PI * 2);
-    ctx.fill();
-  };
-  dot(X(along[ai]), Y(up[ai]), '#fff');
-  dot(X(along[landI]), Y(0), '#f2c230');
-  dot(X(along[last]), S(side[last]), '#fff');
-  ctx.fillStyle = '#f4f1ea';
-  ctx.font = '700 12px ' + font;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'bottom';
-  ctx.fillText(`Height ${Math.round(launch.apexYd)} y`, Math.min(w - 40, Math.max(40, X(along[ai]))), Y(up[ai]) - 5);
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillStyle = 'rgba(244,241,234,0.55)';
-  ctx.fillText('Side', padL, 4);
-  const off = side[last];
-  ctx.fillText('Top ·', padL, topY + 1);
-  ctx.fillStyle = '#f4f1ea';
-  ctx.fillText(Math.abs(off) < 0.5 ? 'On Line' : `${Math.round(Math.abs(off))} y ${off > 0 ? 'Right' : 'Left'}`, padL + ctx.measureText('Top · ').width, topY + 1);
+  tick(t0);
 }
 
 let resultPending = 0;
@@ -701,6 +467,10 @@ export function showResult({ banner = '', bad = false, eyebrow, outcome = [], ne
     el.classList.remove('hidden', 'pop');
     void el.offsetWidth;
     el.classList.add('pop');
+    film.play();
+    if (!statsHidden) redrawVis?.();
+    countUp($('repOutcome'));
+    countUp($('repPure'));
     $('repNext').focus({ preventScroll: true });
   };
   resultPending = setTimeout(resultShow, delay);
@@ -712,6 +482,7 @@ export const reportOpen = () => !!resultPending || !$('report').classList.contai
 export function hideReport() {
   clearTimeout(resultPending);
   resultPending = 0;
+  film.stop();
   $('report').classList.add('hidden');
 }
 
@@ -760,6 +531,20 @@ export function setMulligan(on) {
   $('mulligan').classList.toggle('hidden', !on);
 }
 
+let farTimer = 0;
+/** How far that went, by the ball, when there's no card to say so. at: where on the screen, or null (low in the middle). pure: its Pure Swing Score. */
+export function sayFar(far, unit, { at = null, pure = null, ms = 2300 } = {}) {
+  const el = $('farTag');
+  clearTimeout(farTimer);
+  if (far == null) return el.classList.remove('show');
+  el.innerHTML = `<b>${far}<small>${unit}</small></b>${pure ? `<span class="${pure.tone}">Pure Swing <i>${pure.score}</i></span>` : ''}`;
+  const [w, h] = [window.innerWidth, window.innerHeight];
+  el.style.left = `${Math.max(90, Math.min(w - 90, at ? at.x : w / 2))}px`;
+  el.style.top = `${Math.min(h * 0.86, !at ? h * 0.8 : at.y < 150 ? at.y + 122 : at.y - 26)}px`;
+  el.classList.add('show');
+  farTimer = setTimeout(() => el.classList.remove('show'), ms);
+}
+
 let toastTimer = 0;
 export function toast(text, kind = '', ms = 1800) {
   const el = $('toast');
@@ -784,9 +569,9 @@ export function scoreName(strokes, par) {
   return { '-3': 'Albatross!', '-2': 'Eagle!', '-1': 'Birdie!', 0: 'Par', 1: 'Bogey', 2: 'Double Bogey', 3: 'Triple Bogey' }[d] ?? `+${d}`;
 }
 
-export function showHoleDone({ hole, strokes, scores, holes, last }) {
+export function showHoleDone({ hole, strokes, scores, holes, last, single }) {
   $('doneTitle').textContent = scoreName(strokes, hole.par);
-  $('doneSub').textContent = `${strokes} stroke${strokes === 1 ? '' : 's'} on a par ${hole.par}`;
+  $('doneSub').textContent = `${strokes} stroke${strokes === 1 ? '' : 's'} on a par ${hole.par}${PURE.round.length ? ` · Pure Swing Average ${pureAverage()}` : ''}`;
   const rows = holes
     .map((h, i) => {
       const s = scores[i];
@@ -800,8 +585,10 @@ export function showHoleDone({ hole, strokes, scores, holes, last }) {
   const diff = total - parPlayed;
   $('doneCard').innerHTML = `<table><thead><tr><th>#</th><th>Hole</th><th>Par</th><th>Score</th></tr></thead><tbody>${rows}</tbody>
     <tfoot><tr><td></td><td>Total</td><td>${parPlayed}</td><td>${total} <small>(${diff === 0 ? 'E' : diff > 0 ? '+' + diff : diff})</small></td></tr></tfoot></table>`;
-  $('doneNext').textContent = last ? 'Play Again' : 'Next Hole';
-  $('doneMenu').classList.toggle('hidden', !last);
+  if (single) $('doneCard').innerHTML = `<p class="done-one">Hole ${hole.number}, ${hole.name}</p>`;
+  $('doneNext').textContent = single ? 'Play It Again' : last ? 'Play Again' : 'Next Hole';
+  $('doneMenu').textContent = single ? 'Pick Another Hole' : 'Main Menu';
+  $('doneMenu').classList.toggle('hidden', !last && !single);
   $('holeDone').classList.remove('hidden');
   $('doneCard').querySelector('.now')?.scrollIntoView({ block: 'center' }); // (eighteen of them don't all fit)
 }

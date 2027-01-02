@@ -2,6 +2,7 @@
 // leave on the ground. World units are yards (y up). Everything comes from small fixed pools that
 // are updated on the CPU each frame, so an effect costs almost nothing when nothing is happening.
 import * as THREE from 'three';
+import { LITE } from './lite.js';
 
 const GRAV = 10.7; // yd/s²
 const MAXP = 900; // particles: droplets, sand grains, grass clippings, dirt, dust, mist
@@ -37,6 +38,21 @@ varying float vAlpha;
 varying float vSoft;
 void main() {
   float d = length(gl_PointCoord - 0.5) * 2.0;
+  if (vSoft > 1.5) {
+    // a handful of sand in the air: a couple of hundred grains, thickest in the middle, thinning out as it spreads
+    vec2 q = gl_PointCoord * 34.0 + vSoft * 91.7;
+    vec2 c = floor(q);
+    vec3 h = fract(sin(vec3(dot(c, vec2(127.1, 311.7)), dot(c, vec2(269.5, 183.3)), dot(c, vec2(419.2, 371.9)))) * 43758.5453);
+    float in1 = 1.0 - smoothstep(0.05, 1.0, d);
+    float r = length(fract(q) - 0.25 - 0.5 * h.xy);
+    float g = step(h.z, in1 * in1 * (0.1 + 0.6 * vAlpha)) * (1.0 - smoothstep(0.3, 0.5, r));
+    float a = max(g * min(1.0, vAlpha * 1.5), in1 * in1 * vAlpha * 0.5);
+    if (a < 0.02) discard;
+    gl_FragColor = vec4(vTint * mix(0.94, 0.66 + 0.4 * h.x, g), a);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
   float a = vAlpha * (1.0 - smoothstep(mix(0.6, 0.0, vSoft), 1.0, d));
   if (a < 0.01) discard;
   gl_FragColor = vec4(vTint, a);
@@ -249,6 +265,7 @@ function divotGeometry(shape = 0) {
 
 export class Effects {
   constructor(scene) {
+    this.sandy();
     // particles
     const geo = new THREE.BufferGeometry();
     this.pos = new Float32Array(MAXP * 3);
@@ -493,6 +510,31 @@ export class Effects {
     g.setDrawRange(0, T.quads * 6);
   }
 
+  /** One of everything that's made as it's needed, to be got ready beforehand (and kept: what it's drawn with goes when the last of it does). */
+  samples() {
+    const all = new THREE.Group();
+    const kept = [this.group, this.marks];
+    this.group = all;
+    this.marks = [];
+    const p = new THREE.Vector3();
+    for (const k of Object.keys(this.markTex)) if (k !== 'groove') this.mark(k, p, 0, 1, 1, 0.9);
+    this.groove();
+    [this.group, this.marks] = kept;
+    return all;
+  }
+
+  /** A bit of turf too small to see, put in the picture for a moment: how its shadow's drawn can't be got ready any other way. */
+  async firstShadow(scene) {
+    const m = new THREE.InstancedMesh(this.chunks[0].geometry, this.chunks[0].material, 1);
+    m.setMatrixAt(0, new THREE.Matrix4().makeScale(1e-6, 1e-6, 1e-6));
+    m.castShadow = true;
+    m.frustumCulled = false;
+    scene.add(m);
+    await new Promise((ok) => setTimeout(ok, 700));
+    scene.remove(m);
+    m.dispose();
+  }
+
   groove() {
     const g = new THREE.BufferGeometry();
     for (const [name, n] of [['position', 3], ['uv', 2], ['color', 4]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(GROOVE * 2 * n), n));
@@ -580,6 +622,59 @@ export class Effects {
     this.mark(C.scar, scarAt, yaw, C.len * rnd(1.15, 1.6) * sz, C.wid * rnd(1.3, 1.75) * sz, kind === 'rough' ? 0.75 : 1);
   }
 
+  /** The color of the sand here (colors: from its dark to its light). */
+  sandy(colors) {
+    const key = colors ? colors.join() : '';
+    if (key === this.sandKey) return;
+    this.sandKey = key;
+    const of = (c, k) => new THREE.Color(c).multiplyScalar(k);
+    this.sands = colors ? [of(colors[0], 0.8), of(colors[0], 0.62), of(colors[1], 0.86), of(colors[0], 0.5)] : ['#c4a467', '#b08f55', '#d3b67c', '#9c7e4a'].map((c) => new THREE.Color(c));
+    this.sandDust = colors ? [of(colors[1], 0.97), of(colors[0], 0.97)] : [new THREE.Color('#e6d6ab'), new THREE.Color('#d9c799')];
+  }
+
+  /**
+   * A splash shot: the club goes in behind the ball (entry: how far, in inches) and throws out the sand it's lying on. The ball rides up on
+   * the front of it, in the thick of the plume, with a fan of it lower down hanging in the air behind. ball: { mph, up: degrees }.
+   */
+  splashOut(at, fwd, entry, ball, label) {
+    const k = LITE.on ? 0.5 : 1;
+    const f = fwd.clone().setY(0).normalize();
+    const r = new THREE.Vector3(-f.z, 0, f.x);
+    const S = Math.max(5, ball.mph * 0.489); // (yards a second)
+    const back = (entry / 36) * 1.2;
+    const clean = entry < 0.9;
+    const deep = Math.min(1.5, Math.max(0, entry - 2) / 1.6);
+    const grit = { tints: this.sands, floor: at.y, onFloor: 1, grav: 1 };
+    const way = (el, side, sp) => f.clone().multiplyScalar(Math.cos(el)).addScaledVector(UP, Math.sin(el)).addScaledVector(r, side).normalize().multiplyScalar(sp);
+    const D = Math.PI / 180;
+    const from = (q) => at.clone().addScaledVector(f, -back * q + 0.03).add(new THREE.Vector3(0, 0.02, 0));
+    const near = (spread) => (Math.random() + Math.random() + Math.random() - 1.5) * spread;
+    // what the ball rides on: going its way, nearly as fast, and dropping away behind it
+    const up = Math.min(68, Math.max(ball.up, 30) + 4) * D;
+    const hand = { tints: this.sandDust, grav: 0.8, floor: at.y, onFloor: 2, drag: 1.7, jitter: 0.04 }; // (handfuls of it: each a couple of hundred grains)
+    const some = (n, q, v, o) => {
+      for (let i = 0; i < n * k; i++) this.spray(1, from(q), v, { ...hand, soft: 2 + Math.random(), ...o });
+    };
+    if (!clean) {
+      some(40 * (1 + 0.3 * deep), 0.4, () => way(up + near(0.3), near(0.32), S * (0.96 - 0.55 * Math.random() ** 1.2)), { life: [0.5, 1], size: [0.2, 0.36], grow: [0.8, 1.3], alpha: [0.7, 1] });
+      for (const q of [0.1, 0.8]) this.spray(Math.round(60 * k * (1 + 0.4 * deep)), from(q), () => way(up + near(0.3), near(0.34), S * (0.98 - 0.5 * Math.random() ** 1.4) * (1 - 0.1 * q)), { ...grit, life: [0.9, 1.7], size: [0.008, 0.017], drag: 1.5, jitter: 0.05 });
+    }
+    some((clean ? 8 : 30) * (1 + 0.5 * deep), 0.5, () => way((clean ? rnd(10, 30) : rnd(26, 84)) * D, near(0.55), S * rnd(0.08, 0.4) + 0.8), { life: [0.5, 1.05], size: [0.2, 0.38], grow: [0.9, 1.5], alpha: [0.55, 0.9] });
+    some(10, 0, () => way(rnd(8, 30) * D, near(1.1), rnd(0.8, 2.2)), { life: [0.35, 0.65], size: [0.16, 0.26], grow: [0.5, 0.8], alpha: [0.45, 0.7] });
+    // the fan: wider and lower, hanging where he hit it
+    this.spray(Math.round((clean ? 40 : 90) * k * (1 + 0.5 * deep)), from(0.5), () => way((clean ? rnd(10, 34) : rnd(24, 82)) * D, near(1), S * rnd(0.12, 0.52) + 1), { ...grit, life: [0.7, 1.5], size: [0.008, 0.017], drag: 1.9, jitter: 0.07 });
+    // a skirt of it pushed out along the ground
+    this.spray(Math.round(46 * k), from(0), () => way(rnd(6, 26) * D, near(1.5), rnd(1, 3.4)), { ...grit, life: [0.5, 0.9], size: [0.008, 0.016], drag: 1.6, jitter: 0.06 });
+    // lumps
+    if (!clean) this.spray(Math.round(16 * k), from(0.5), () => way(up + near(0.5), near(0.6), S * rnd(0.3, 0.75)), { ...grit, life: [0.9, 1.5], size: [0.02, 0.036], drag: 0.8, jitter: 0.05 });
+    // and the fine stuff, as smoke: some going with the ball, some left hanging
+    const smoke = { soft: 1, puff: true, tints: this.sandDust, grav: 0.05, jitter: 0.06 };
+    if (!clean) this.spray(Math.round(13 * k), from(0.4), () => way(up + near(0.25), near(0.3), S * rnd(0.3, 0.72)), { ...smoke, life: [0.6, 1.2], size: [0.1, 0.18], grow: [0.45, 0.85], alpha: [0.3, 0.5], drag: 2.4 });
+    this.spray(Math.round((clean ? 5 : 15) * k), from(0.5), () => way(rnd(25, 85) * D, near(0.9), rnd(0.8, 2.8)), { ...smoke, life: [1.1, 2.2], size: [0.14, 0.26], grow: [0.6, 1.1], alpha: [0.26, 0.44], drag: 2.3 });
+    // the hole it leaves: long and shallow, from where it went in
+    this.mark('crater', at.clone().addScaledVector(f, 0.11 - back * 0.5), Math.atan2(f.x, f.z), (clean ? 0.24 : 0.46) + back, clean ? 0.14 : 0.27, 1);
+  }
+
   /**
    * Out of a bunker. kind: 'blast' (a proper splash shot: a fan of sand and a cloud of dust),
    * 'fat' (too much sand: a big eruption straight up), 'picked' (clipped clean: a low skim of sand).
@@ -595,7 +690,7 @@ export class Effects {
     const yaw = Math.atan2(f.x, f.z);
     const g = at.clone();
     const base = g.clone().add(new THREE.Vector3(0, 0.02, 0));
-    const sands = [new THREE.Color('#c4a467'), new THREE.Color('#b08f55'), new THREE.Color('#d3b67c'), new THREE.Color('#9c7e4a')];
+    const sands = this.sands;
     this.spray(C.n, base, () => {
       const el = THREE.MathUtils.degToRad(rnd(C.el[0], C.el[1]));
       const d = f.clone().multiplyScalar(Math.cos(el)).addScaledVector(UP, Math.sin(el)).addScaledVector(r, rnd(-C.side, C.side)).normalize();
@@ -610,7 +705,7 @@ export class Effects {
   /** A ball dropping into sand: a small puff where it lands. */
   sandLand(at, speed) {
     const k = Math.min(1.6, Math.max(0.5, speed / 10));
-    const sands = [new THREE.Color('#c4a467'), new THREE.Color('#b08f55'), new THREE.Color('#d3b67c')];
+    const sands = this.sands;
     this.spray(Math.round(22 * k), at.clone().add(new THREE.Vector3(0, 0.02, 0)), () => {
       const a = Math.random() * Math.PI * 2;
       return new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(rnd(0.5, 1.6) * k).addScaledVector(UP, rnd(1, 2.6) * k);

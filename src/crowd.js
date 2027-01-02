@@ -4,8 +4,10 @@
 // watch the ball and of their clapping, so a few thousand cost next to nothing.
 import * as THREE from 'three';
 import { mulberry32, dist } from './util.js';
-import { openGround, openMap } from './course.js';
-import { Folk, loadFolk, takePictures, LIT, FOLK, DOWN } from './folk.js';
+import { openGround, openMap, inStand } from './course.js';
+import { Folk, loadFolk, takePictures, LIT, FOLK, DOWN, HATS } from './folk.js';
+import { mannerOf, CROWDS } from './manner.js';
+import { Paddle } from './marshal.js';
 
 export const GALLERY = { grow: 'Fits the Moment', small: 'Small', medium: 'Medium', large: 'Large', huge: 'Huge', off: 'Off' };
 const SIZES = { small: 90, medium: 300, large: 750, huge: 1600 };
@@ -15,16 +17,34 @@ const FEW = 35; // whoever turns up for a beginner
 const ACROSS = FOLK;
 /** How real they are: how many of the nearest are drawn in full, with a bit less to them, and with less again, and how far off that goes on (yd). */
 export const REAL = { auto: 'Automatic', light: 'Light', good: 'Good', better: 'Better', best: 'Best' };
-const NEAR = { light: [0, 0, 0, 0], good: [6, 18, 40, 42], better: [14, 44, 110, 60], best: [60, 130, 260, 90] };
+const NEAR = { light: [0, 0, 0, 0], good: [8, 30, 80, 62], better: [20, 70, 230, 100], best: [70, 160, 420, 150] };
 const USUAL = { phone: 'good', basic: 'good', low: 'good', medium: 'good', high: 'better' };
 // (who's who: see devtest/folk.js, which makes them)
-const WHO = { man: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], woman: [14, 15, 16, 17, 18, 19, 20, 21, 22, 23], child: [24, 25, 26, 27], sat: [28, 29, 30], grass: [31, 32, 33], marshal: [34], press: [35] };
+const WHO = { man: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], woman: [14, 15, 16, 17, 18, 19, 20, 21, 22, 23], child: [24, 25, 26, 27], sat: [28, 29, 30], grass: [31, 32, 33], marshal: [34, 36], press: [35] };
+// (those in a cap, in a hat with a brim, in a visor, and with nothing on their heads)
+const HEADS = [[0, 1, 2, 3, 6, 7, 8, 11, 12, 18, 20], [4, 13, 16, 22], [10, 14], [5, 9, 15, 17, 19, 21, 23]];
 // What they wear: [colour, how common]. Plenty of white and navy, as there is, then everything else, none of it loud.
 const TOPS = { man: [['#e6e3da', 15], ['#26324d', 9], ['#a9c4dc', 7], ['#3f6ea5', 6], ['#8d2f34', 4], ['#2f5a45', 5], ['#33353a', 7], ['#9aa1a6', 6], ['#c9b48d', 4], ['#c77f5a', 2], ['#7fa08a', 4], ['#d8a7a0', 2], ['#5b4a6b', 1.5], ['#d9b65c', 1.5], ['#4f7f8c', 4]], woman: [['#e8e4db', 14], ['#26324d', 6], ['#e3b3b0', 5], ['#a8cbd8', 5], ['#b5414a', 4], ['#33353a', 6], ['#8fb29a', 4], ['#d7cbe0', 3], ['#3f7f86', 4], ['#e6cf94', 3], ['#c46a52', 2.5], ['#567bb0', 4]], marshal: [['#1f4a6e', 1]], press: [['#d9a93c', 1]] };
 const LOWS = { man: [['#c2ae88', 12], ['#2a3347', 9], ['#8b8f93', 7], ['#e6e2d8', 5], ['#3a3b3e', 7], ['#5f6a78', 5], ['#7d7656', 4], ['#a98f68', 4]], woman: [['#f0ede6', 9], ['#2a3347', 7], ['#c9b795', 6], ['#47566e', 6], ['#36373b', 6], ['#b98f92', 2], ['#8fa3b5', 3], ['#7a8a6c', 2]], marshal: [['#cbb994', 1]], press: [['#2b2d31', 1]] };
 const line = (c) => new THREE.Color(c);
 const DYES = {};
 for (const [k, T] of [['tops', TOPS], ['lows', LOWS]]) DYES[k] = Object.fromEntries(Object.entries(T).map(([who, list]) => [who, list.map(([c, n]) => [line(c), n])]));
+/** What's worn at a course: how likely each of them is, and the colours about. */
+const wardrobe = (land) => {
+  const C = CROWDS[mannerOf(land).crowd] || CROWDS.north;
+  if (C.ready) return C.ready;
+  const odds = {};
+  HEADS.forEach((list, k) => list.forEach((w) => (odds[w] = C.hats[k])));
+  const list = (own, all) => [...own.map(([c, n]) => [line(c), n * 1.6]), ...all.map(([c, n]) => [c, n * 0.3])];
+  const of = (kind, r) => {
+    const from = WHO[kind];
+    let k = r * from.reduce((a, w) => a + (odds[w] ?? 1), 0);
+    return from.find((w) => (k -= odds[w] ?? 1) <= 0) ?? from[0];
+  };
+  const tops = { man: list(C.tops, DYES.tops.man), woman: list(C.tops, DYES.tops.woman), press: DYES.tops.press };
+  const lows = { man: list(C.lows, DYES.lows.man), woman: list(C.lows, DYES.lows.woman), press: DYES.lows.press };
+  return (C.ready = { of, tops, lows, caps: C.caps.map(line) });
+};
 /** One of them, a shade lighter or darker, in one number (see unpack in the shader). r1, r2: 0 to 1. */
 const dye = (list, r1, r2) => {
   let k = r1 * list.reduce((a, q) => a + q[1], 0);
@@ -94,7 +114,8 @@ function peopleMaterial(light) {
       { uPic: { value: null }, uWay: { value: null }, uBall: { value: new THREE.Vector3() }, uSlow: { value: new THREE.Vector3() }, uIdle: { value: 1 }, uTime: { value: 0 }, uClap: { value: 0 }, uUp: { value: 0 }, uFilm: { value: 0 }, uFrom: { value: new THREE.Vector4(0, 0, 0, 1e4) } },
     ]),
     vertexShader: `${PERSON}${ACTS}
-      varying vec3 vTop; varying vec3 vLow; varying float vY; varying vec3 vSide;
+      uniform vec3 uHat[6];
+      varying vec3 vTop; varying vec3 vLow; varying vec3 vHat; varying float vY; varying vec3 vSide;
       vec3 unpack(float n) { vec3 c = vec3(floor(n / 65536.0), mod(floor(n / 256.0), 256.0), mod(n, 256.0)) / 255.0; return c * c; }
       varying vec2 vUv; varying float vLit;
       #include <fog_pars_vertex>
@@ -117,6 +138,7 @@ function peopleMaterial(light) {
         vSide = vec3(side, flip);
         vTop = unpack(aDye.x);
         vLow = unpack(aDye.y);
+        vHat = uHat[int(fract(s * 37.7) * 5.999)];
         vY = q.y * size.y;
         vec4 mvPosition = viewMatrix * vec4(at, 1.0);
         gl_Position = projectionMatrix * mvPosition * seen + vec4(0.0, 0.0, -2.0, 0.0) * (1.0 - seen);
@@ -124,7 +146,7 @@ function peopleMaterial(light) {
       }`,
     fragmentShader: `
       uniform sampler2D uPic; uniform sampler2D uWay;
-      varying vec2 vUv; varying float vLit; varying vec3 vTop; varying vec3 vLow; varying float vY; varying vec3 vSide;
+      varying vec2 vUv; varying float vLit; varying vec3 vTop; varying vec3 vLow; varying vec3 vHat; varying float vY; varying vec3 vSide;
       #include <common>
       #include <fog_pars_fragment>
       ${LIT}
@@ -135,10 +157,12 @@ function peopleMaterial(light) {
         float by = 1.0 / max(t.a, 0.1);
         vec3 c = t.rgb * by;
         c *= c;
+        vec3 c0 = c;
         vec4 w = texture2D(uWay, vUv) * by;
         // (what they're wearing is a plain grey: dyed here)
         float cloth = clamp(w.b + w.a, 0.0, 1.0);
         c = mix(c, c * (vTop * w.b + vLow * w.a) / max(0.42 * (w.b + w.a), 0.001), cloth);
+        c = mix(c, c0 * vHat / 0.42, smoothstep(0.6, 0.9, min(w.b, w.a)));
         // which way that bit of them faces, and the light on it
         vec2 n = w.rg * 2.0 - 1.0;
         n.x *= vSide.z;
@@ -151,7 +175,7 @@ function peopleMaterial(light) {
         #include <fog_fragment>
       }`,
   });
-  Object.assign(m.uniforms, light);
+  Object.assign(m.uniforms, light, { uHat: { value: HATS } });
   return m;
 }
 
@@ -343,7 +367,8 @@ export function lineUp(hole, H, most, sun = { x: -18, y: 30, z: -12 }) {
   const open = {};
   const fits = (x, y, r) => (open[r] ??= openMap(hole, r))(x, y) && dry(x, y);
   const { w, h } = hole.bounds;
-  const inside = (x, y) => x > -14 && y > -14 && x < w + 14 && y < h + 14;
+  // (on the property, and not under a grandstand or with a wall of one in front of them)
+  const inside = (x, y) => x > -14 && y > -14 && x < w + 14 && y < h + 14 && !(hole.standsUp && inStand(hole, x, y, 2.2));
 
   /**
    * Can you see from here? to: [x, y, how far down it you can be] …, any one of them will do. null: no, there's a hill in the way, or it's all up above
@@ -549,22 +574,21 @@ export function lineUp(hole, H, most, sun = { x: -18, y: 30, z: -12 }) {
     for (let d = 2; d < 30; d += 3) for (const t of cells.get(Math.floor((x + sx * d) / 4) + ',' + Math.floor((y + sz * d) / 4)) || []) if (t.h > 6 && Math.abs((t.x - x) * sz - (t.y - y) * sx) < (t.r || 2) * 0.7 && t.h > d * rise + 2) return true;
     return false;
   };
-  let marshals = 0;
   let press = 0;
+  const worn = wardrobe(hole.land);
   out.forEach((p, i) => {
     p.y = H(p.x, p.z);
     p.seed = rnd();
     // (children and chairs at the front where there's something to see; the rest as they come)
     const k = rnd();
-    const kind = p.r === 0 && i > 12 && marshals < 4 && k < 0.03 ? 'marshal' : p.r === 0 && i > 60 && press < 5 && k > 0.96 ? 'press' : p.r < 2 && k < (p.r ? 0.16 : 0.44) ? (k < 0.1 ? 'child' : p.r === 0 && k > 0.22 ? 'grass' : 'sat') : rnd() < 0.56 ? 'man' : 'woman';
-    marshals += kind === 'marshal';
+    const kind = p.r === 0 && i > 60 && press < 5 && k > 0.96 ? 'press' : p.r < 2 && k < (p.r ? 0.16 : 0.44) ? (k < 0.1 ? 'child' : p.r === 0 && k > 0.22 ? 'grass' : 'sat') : rnd() < 0.56 ? 'man' : 'woman';
     press += kind === 'press';
-    p.who = WHO[kind][Math.floor(rnd() * WHO[kind].length)];
+    p.who = worn.of(kind, rnd());
     const she = kind === 'woman' || p.who === 24 || p.who === 25 || p.who === 29 || p.who === 32;
     p.tall = (kind === 'child' ? 0.84 + rnd() * 0.2 : 0.96 + rnd() * 0.09) * (1 / 0.9144) * 0.96;
-    const of = kind === 'marshal' || kind === 'press' ? kind : she ? 'woman' : 'man';
-    p.top = dye(DYES.tops[of], rnd(), rnd());
-    p.low = dye(DYES.lows[of], rnd(), rnd());
+    const of = kind === 'press' ? kind : she ? 'woman' : 'man';
+    p.top = dye(worn.tops[of], rnd(), rnd());
+    p.low = dye(worn.lows[of], rnd(), rnd());
     p.lit = shaded(p.x, p.z) ? 0.1 + rnd() * 0.1 : 1;
   });
   return { people: out, ropes, close };
@@ -613,6 +637,8 @@ export class Gallery {
   async setHole(hole, H) {
     this.hole = hole;
     this.H = H;
+    this.marshal = null;
+    if (this.paddle) this.paddle.group.visible = false;
     this.group.visible = false;
     this.people = this.all = null;
     this.count = 0;
@@ -628,6 +654,11 @@ export class Gallery {
     await new Promise((ok) => setTimeout(ok, 60));
     if (this.hole !== hole || this.size === 'off') return;
     if (!this.mesh) this.make();
+    // (out they come only once the graphics card's ready for them, or everything would wait while it was)
+    await (this.drawn ??= this.warm?.(this.group));
+    if (this.hole !== hole || this.size === 'off') return;
+    wardrobe(hole.land).caps.forEach((c, i) => HATS[i].set(c.r, c.g, c.b));
+    this.paddle.dress(mannerOf(hole.land).quiet);
     const { people, ropes, close } = lineUp(hole, H, Math.round(MOST * this.cap * 1.7), this.sun);
     this.all = people;
     this.sitters = this.seat();
@@ -640,6 +671,7 @@ export class Gallery {
   seat() {
     if (!this.seats) return [];
     const rnd = mulberry32(this.hole.seed * 17 + 3);
+    const worn = wardrobe(this.hole.land);
     const list = this.seats.map(([x, y, z, fx, fz]) => [x, y, z, rnd() + Math.max(0, dist(x, z, this.hole.pin.x, this.hole.pin.y) - 60) / 160, fx, fz]).sort((a, b) => a[3] - b[3]);
     list.length = Math.min(list.length, Math.round(SEATS * this.cap));
     return list.map(([x, y, z]) => {
@@ -647,10 +679,10 @@ export class Gallery {
       const sat = rnd() < 0.7;
       return {
         x, y, z, r: 9, rank: 0, seated: true, seed: rnd(), lit: 1,
-        who: sat ? (she ? 29 : rnd() < 0.5 ? 28 : 30) : she ? WHO.woman[Math.floor(rnd() * 10)] : WHO.man[Math.floor(rnd() * 14)],
+        who: sat ? (she ? 29 : rnd() < 0.5 ? 28 : 30) : worn.of(she ? 'woman' : 'man', rnd()),
         tall: (0.96 + rnd() * 0.09) * 1.05,
-        top: dye(DYES.tops[she ? 'woman' : 'man'], rnd(), rnd()),
-        low: dye(DYES.lows[she ? 'woman' : 'man'], rnd(), rnd()),
+        top: dye(worn.tops[she ? 'woman' : 'man'], rnd(), rnd()),
+        low: dye(worn.lows[she ? 'woman' : 'man'], rnd(), rnd()),
       };
     });
   }
@@ -659,8 +691,9 @@ export class Gallery {
     const half = this.cap < 0.5;
     const all = await loadFolk(half);
     this.pics = await takePictures(this.renderer, all, half ? [32, 80] : [48, 120], () => new Promise((ok) => setTimeout(ok, 16)));
-    const folk = new Folk(all, { ...this.light, uTime: this.time });
-    this.group.add(folk.group);
+    const folk = new Folk(all, { ...this.light, uTime: this.time, uHat: { value: HATS } });
+    this.paddle = new Paddle();
+    this.group.add(folk.group, this.paddle.group);
     return folk;
   }
 
@@ -722,6 +755,8 @@ export class Gallery {
       for (let i = 0; i < l.length; i += EVERY) {
         quad([l[i], 0], [l[i], 0.98], 0.028, 1);
         const j = Math.min(l.length - 1, i + EVERY);
+        // (and one to finish on)
+        if (j === l.length - 1 && j > i && j < i + EVERY + 1) quad([l[j], 0], [l[j], 0.98], 0.028, 1);
         // (it sags a little between them)
         for (let k = i; k < j; k += 3) {
           const e = Math.min(j, k + 3);
@@ -851,10 +886,52 @@ export class Gallery {
       this.place(p, i, nx, openGround(this.hole, nx, nz, 0.4) && this.H(x, z) - y < 1.3 + Math.max(0, s) * 0.05 ? y : -60, nz);
       this.moved.push(i);
     });
-    this.at.needsUpdate = this.who.needsUpdate = true;
+    this.post(x, z, fx, fz);
+    this.at.needsUpdate = this.who.needsUpdate = this.dye.needsUpdate = true;
     this.brollies();
     this.rope.material.uniforms.uGate.value.set(x, z, fx, fz);
     this.rope.material.uniforms.uFar.value = Math.min(45, far);
+  }
+
+  /** One of those at the front, near you and where you can see them, is the marshal: in the course's colours, with the paddle. */
+  post(x, z, fx, fz) {
+    const was = this.marshal;
+    if (was) {
+      Object.assign(was, was.own);
+      was.marshal = false;
+      const i = this.people.indexOf(was);
+      if (i >= 0) this.dress(was, i);
+    }
+    this.marshal = null;
+    let best = 45;
+    let who = -1;
+    const moved = new Set(this.moved);
+    this.people.forEach((p, i) => {
+      if (p.r !== 0 || p.seated || moved.has(i) || p.now[1] < -50) return;
+      const s = (p.x - x) * fx + (p.z - z) * fz;
+      const o = Math.abs((p.x - x) * -fz + (p.z - z) * fx);
+      // (up ahead and to one side, near enough to read)
+      const k = Math.abs(Math.hypot(s, o) - 14) + (s < 3 ? 14 : 0) + Math.max(0, o / (s + 6) - 0.48) * 40;
+      if (k < best) [best, who] = [k, i];
+    });
+    if (who < 0) return;
+    const p = (this.marshal = this.people[who]);
+    const C = mannerOf(this.hole.land).caddie;
+    p.own = { who: p.who, top: p.top, low: p.low, seed: p.seed, tall: p.tall };
+    p.marshal = true;
+    p.in = null;
+    p.who = WHO.marshal[['stadium', 'party', 'resort', 'country'].includes(mannerOf(this.hole.land).crowd) ? Math.floor(p.seed * 1e3) % 2 : 0];
+    p.top = dye([[line(C.kit === 'boiler' ? C.trim : C.colour), 1]], 0, 0.5);
+    p.low = dye([[line('#c8b994'), 1]], 0, 0.5);
+    p.tall = 1.06;
+    p.seed = (Math.floor(p.seed * 37) + 0.08) / 37.7; // (the staff's cap: the first of them)
+    this.dress(p, who);
+  }
+  dress(p, i) {
+    this.who.setX(i, p.who);
+    this.who.setY(i, p.tall);
+    this.at.setW(i, p.seed);
+    this.dye.setXY(i, p.top, p.low);
   }
 
   /** What they make of it: { clap, up: how many of them (0 to 1), at: where, reach: how far off they can tell, time: how long (s) }. */
@@ -897,7 +974,7 @@ export class Gallery {
   crowdIn(dt, ball, u) {
     const { folk, camera, people } = this;
     if (!folk || !people) return;
-    const [full, mid, rest, far] = NEAR[this.real === 'auto' ? USUAL[this.level] || 'better' : this.real] || NEAR.good;
+    const [full, mid, rest, far] = this.near3d || NEAR[this.real === 'auto' ? USUAL[this.level] || 'better' : this.real] || NEAR.good;
     const c = camera.position;
     const f = (this.fwd ??= new THREE.Vector3()).set(0, 0, -1).applyQuaternion(camera.quaternion);
     const zoom = Math.tan(((camera.fov || 40) * Math.PI) / 360) / 0.364; // (a long lens brings them nearer)
@@ -943,6 +1020,7 @@ export class Gallery {
     const from = u.uFrom.value;
     const v = (this.v ??= new Float32Array(14));
     folk.begin();
+    if (this.paddle) this.paddle.group.visible = false;
     this.round.length = 0;
     for (const i of this.inside) {
       const p = people[i];
@@ -1002,6 +1080,26 @@ export class Gallery {
       v[11] = q.film * room * (1 - q.clap) * (1 - q.dread);
       v[12] = p.top;
       v[13] = p.low;
+      if (p.marshal) {
+        // (the paddle: up while there's a shot to be played, down by the leg the rest of the time)
+        q.sign = (q.sign ?? 0) + ((this.hushed ? 1 : 0) - (q.sign ?? 0)) * Math.min(1, dt * 4.5);
+        const e = q.sign * q.sign * (3 - 2 * q.sign);
+        v[6] *= 0.25;
+        v[8] = 1 - e;
+        v[9] = v[10] = v[11] = 0;
+        v[1] = y;
+        p.lod = Math.min(p.lod, 1);
+        const held = folk.figs[p.who].held;
+        if (held) {
+          const s = p.seed * 61;
+          const hand = [0, 1, 2].map((c) => held[0][c] * e + held[1][c] * (1 - e));
+          const Y = hand[1] / 1.75;
+          const X = hand[0] + Math.sin(t * (0.33 + 0.22 * (s % 1)) + s) * 0.03 * (Math.sin(Math.min(Y, 1) * 2.6) + 0.15 * Y);
+          const Z = hand[2] + Math.sin(t * 0.41 + s * 1.7) * 0.012 * Y;
+          const [cs, sn] = [Math.cos(q.face), Math.sin(q.face)];
+          this.paddle.hold(x + (X * cs + Z * sn) * p.tall, y + hand[1] * p.tall, z + (Z * cs - X * sn) * p.tall, q.face, e);
+        }
+      }
       folk.add(p.who, p.lod, v);
       // (their shadow's still a picture of them)
       this.doing.setXY(i, q.face, q.up > 0.5 ? 3 : q.clap > 0.5 ? (shut > 0.5 ? 2 : 1) : q.film > 0.5 ? 4 : 0);

@@ -452,6 +452,7 @@ export class Trellis extends THREE.Group {
   }
 }
 
+const LEAF_TURN = new THREE.Matrix4();
 export class Tree extends THREE.Group {
   /**
    * @type {RNG}
@@ -493,8 +494,10 @@ export class Tree extends THREE.Group {
    * Loads a preset tree from JSON 
    * @param {string} preset 
    */
-  loadPreset(name) {
+  loadPreset(name, grow = true) {
     const json = loadPreset(name);
+    // (its options only, when they're to be changed before it's grown)
+    if (!grow) return void this.options.copy(json);
     this.loadFromJson(json);
   }
 
@@ -891,19 +894,19 @@ export class Tree extends THREE.Group {
     const W = leafSize;
     const L = leafSize;
 
+    const m = LEAF_TURN.makeRotationFromEuler(orientation).elements;
     const createLeaf = (rotation) => {
-      // Create quad vertices
+      // Create quad vertices: across is x (or z, for the card the other way round), up is y
+      const k = W / 2;
+      const [ax, ay, az] = rotation ? [-k * m[8], -k * m[9], -k * m[10]] : [k * m[0], k * m[1], k * m[2]];
+      const [ux, uy, uz] = [L * m[4], L * m[5], L * m[6]];
+      const { x: ox, y: oy, z: oz } = origin;
       const v = [
-        new THREE.Vector3(-W / 2, L, 0),
-        new THREE.Vector3(-W / 2, 0, 0),
-        new THREE.Vector3(W / 2, 0, 0),
-        new THREE.Vector3(W / 2, L, 0),
-      ].map((v) =>
-        v
-          .applyEuler(new THREE.Euler(0, rotation, 0))
-          .applyEuler(orientation)
-          .add(origin),
-      );
+        { x: ox - ax + ux, y: oy - ay + uy, z: oz - az + uz },
+        { x: ox - ax, y: oy - ay, z: oz - az },
+        { x: ox + ax, y: oy + ay, z: oz + az },
+        { x: ox + ax + ux, y: oy + ay + uy, z: oz + az + uz },
+      ];
 
       this.leaves.verts.push(
         v[0].x,
@@ -920,7 +923,7 @@ export class Tree extends THREE.Group {
         v[3].z,
       );
 
-      const n = new THREE.Vector3(0, 0, 1).applyEuler(orientation);
+      const n = { x: m[8], y: m[9], z: m[10] };
       this.leaves.normals.push(
         n.x,
         n.y,

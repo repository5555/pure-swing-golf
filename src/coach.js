@@ -1,6 +1,6 @@
 // What a swing did and what to do about it, in plain words. It works from the numbers the swing pad gives (analyzeSwing in
 // swing.js), so what it says is what really made the ball do that.
-import { TUNING, METER, callName } from './swing.js';
+import { TUNING, METER, callName, inches } from './swing.js';
 import { HAND, handed } from './hand.js';
 
 const secs = (t) => `${t.toFixed(2)} s`;
@@ -64,7 +64,7 @@ function talk(r, { curve = r.curveDeg } = {}) {
   const pure = r.contactLabel === 'Pure';
   const strikeG = pure ? 'good' : r.contactLabel === 'Solid' ? 'good' : r.contact > 0.55 && !r.shank ? 'ok' : 'bad';
   const side = r.strikeOff >= 0.15 && !r.shank && !['Toe', 'Heel'].includes(r.contactLabel) ? `, a bit off the ${r.strikeSide.toLowerCase()}` : '';
-  const rows = [['Strike', HOW[r.contactLabel] + side, side ? 'ok' : strikeG], ['Speed', `${spd} · ${secs(r.tD)}`, spdG], ['Path', pth, pthG]];
+  const rows = r.splash ? [['Into the Sand', r.entry < 0.3 ? 'Hit the ball first' : `${inches(r.entry)} behind`, Math.abs(r.entry - 2) < 0.6 ? 'good' : Math.abs(r.entry - 2) < 1.1 ? 'ok' : 'bad'], ['Speed', `${spd} · ${secs(r.tD)}`, spdG], ['Path', pth, pthG]] : [['Strike', HOW[r.contactLabel] + side, side ? 'ok' : strikeG], ['Speed', `${spd} · ${secs(r.tD)}`, spdG], ['Path', pth, pthG]];
   if (r.putter) return { rows, ...puttWords(r) };
   if (!r.shank) rows.push(['Ball', bendOf(curve), Math.abs(curve) < 1.5 ? 'good' : Math.abs(curve) < 5 ? 'ok' : 'bad']);
   return { rows, ...words(r, curve) };
@@ -88,6 +88,9 @@ export function missed(r) {
   return `You came down through the gate, but swung out to the ${side(r.exitOff)} of the mark.`;
 }
 
+/** What a splash shot's poor strike did to it. */
+const sandDid = (r) => (r.entry < 0.3 ? 'the club hit the ball before the sand and sent it low and hot' : r.entry < 1.1 ? `the club went in only ${inches(r.entry)} behind the ball, and caught it too clean` : `the club went in ${inches(r.entry)} behind the ball, and the sand soaked it up`);
+
 function words(r, curve) {
   if (r.shank)
     return r.strikePx > 0
@@ -102,7 +105,7 @@ function words(r, curve) {
   }
   // hit badly: whatever cost it the most
   const worst = Object.entries(r.losses).sort((a, b) => b[1] - a[1])[0][0];
-  const does = DOES[r.contactLabel];
+  const does = DOES[r.contactLabel] && (r.splash ? sandDid(r) : DOES[r.contactLabel]);
   if (does) {
     if (worst === 'over') return { why: `You pulled back ${past(r)}, so ${does}.`, fix: `${STOP(r)} Past it, everything else has to be just right.` };
     if (r.zone === 'past') return { why: `You swung out past the ${r.fingerAngle > 0 ? 'draw' : 'fade'} side, so ${does}.`, fix: 'Swing out a little less to the side.' };
@@ -115,6 +118,10 @@ function words(r, curve) {
       ? { why: `Your backswing was rushed, so ${does}.`, fix: 'Pull back slower: about three times as long going back as coming down.' }
       : { why: `Your backswing was very slow for how fast you came down, so ${does}.`, fix: 'Keep it flowing: about three times as long going back as coming down.' };
   }
+  if (r.splash)
+    return Math.abs(r.entry - 2) < 0.5
+      ? { why: `The club went in ${inches(r.entry)} behind the ball, right on the line, and the sand threw it out. That’s the shot.`, fix: '' }
+      : { why: `The club went in ${inches(r.entry)} behind the ball. ${r.entry < 2 ? 'Less sand, so it came out quicker.' : 'More sand, so it came out softer and shorter.'}`, fix: `Go in at the line, two inches behind. ${TARGET(r)}` };
   // hit well enough. A shot that was called: was that it?
   if (r.call) {
     const name = callName(r.call).toLowerCase();

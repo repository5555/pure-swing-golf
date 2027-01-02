@@ -81,7 +81,7 @@ export class GrassField {
     this.wind = { value: new THREE.Vector2(0.3, 0.1) };
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { uRoot: this.root, uTime: this.time, uWind: this.wind, uShade: shared.uShade, uSurfBox: shared.uSurfBox, uContact: shared.uContact });
+      Object.assign(sh.uniforms, { uRoot: this.root, uTime: this.time, uWind: this.wind, uShade: shared.uShade, uSurfBox: shared.uSurfBox, uContact: shared.uContact, uSole: shared.uSole, uSoleOn: shared.uSoleOn });
       sh.vertexShader = sh.vertexShader
         .replace(
           '#include <common>',
@@ -110,7 +110,7 @@ export class GrassField {
           }`
         );
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying float vH; varying vec2 vMap;\nuniform sampler2D uShade; uniform vec4 uSurfBox; uniform float uRoot; uniform vec3 uContact;')
+        .replace('#include <common>', '#include <common>\nvarying float vH; varying vec2 vMap;\nuniform sampler2D uShade; uniform vec4 uSurfBox; uniform float uRoot; uniform vec3 uContact;\nuniform vec4 uSole[2];\nuniform vec2 uSoleOn;')
         // lit like the ground under it from either side (no flipping the normal on a blade's back)
         .replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;')
         .replace(
@@ -119,7 +119,15 @@ export class GrassField {
           diffuseColor.rgb *= mix(uRoot, 1.12, sqrt(vH)); // shaded at the root, catching the light at the tip
           vec2 shAo = texture2D(uShade, (vMap - uSurfBox.xy) / uSurfBox.zw).rg;
           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.36, 0.41, 0.5), shAo.r) * (1.0 - 0.5 * shAo.g);
-          diffuseColor.rgb *= 1.0 - uContact.z * (1.0 - smoothstep(0.1, 0.75, distance(vMap, uContact.xy)));`
+          float nearHim = distance(vMap, uContact.xy);
+          if (nearHim < 1.4) {
+            diffuseColor.rgb *= 1.0 - uContact.z * (1.0 - smoothstep(0.1, 0.75, nearHim));
+            for (int i = 0; i < 2; i ++) {
+              vec2 a = uSole[i].xy, ab = uSole[i].zw - a;
+              float d = distance(vMap, a + ab * clamp(dot(vMap - a, ab) / max(1e-4, dot(ab, ab)), 0.0, 1.0));
+              diffuseColor.rgb *= 1.0 - 0.82 * (i == 0 ? uSoleOn.x : uSoleOn.y) * (1.0 - smoothstep(0.045, 0.17, d));
+            }
+          }`
         );
     };
     this.mesh = new THREE.Mesh(g, mat);

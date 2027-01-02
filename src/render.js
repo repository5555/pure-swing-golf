@@ -2,7 +2,7 @@
 // moves over it. Trees, flag, ball and aim guides are drawn live each frame.
 import { mulberry32, fwd, clamp } from './util.js';
 import { valueNoise } from './course.js';
-import { LANDS, arid } from './lands.js';
+import { LANDS, arid, eachRow } from './lands.js';
 import { LITE } from './lite.js';
 import { putText } from './hand.js';
 
@@ -302,7 +302,7 @@ function paintLinks(g, hole, S, [ox, oy, wYd, hYd]) {
     const y = -M + rnd() * H;
     const r = 2.5 + rnd() * rnd() * 27;
     const c = rnd() < 0.07 ? '#705a4c' : tones[Math.floor(rnd() * tones.length)];
-    const a = 0.3 + rnd() * 0.42;
+    const a = (0.3 + rnd() * 0.42) * Math.min(1, 0.1 + (r - 2.5) / 9); // (the small ones only just there: they look like rings otherwise)
     const flat = 0.5 + rnd() * 0.5;
     const turn = rnd() * 3.14;
     if (!seen(x, y, r) || hole.coastDist(x, y) < 27 + r * 0.6) continue;
@@ -437,6 +437,54 @@ export function coastLayers(hole, ox, oy, wYd, hYd) {
   return out;
 }
 
+/**
+ * Each pond's bed, and the mud at its edge, where the water really gets to (the bank above that is grass, like the rest): a picture of each at
+ * three dots a yard, worked out once a hole. Null until the lie of the land's known.
+ */
+const bedCache = new WeakMap();
+function pondBeds(hole) {
+  const T = hole.terrain;
+  if (!T?.waterLevelAt) return null;
+  if (bedCache.has(hole)) return bedCache.get(hole);
+  const Q = 3;
+  const all = hole.water.map((wd, i) => {
+    if (hole.walls?.some((q) => q.pond === i)) return null;
+    const pts = hole.waterEdges?.[i]?.pts || wd.river;
+    if (!pts) return null;
+    const pad = wd.river ? Math.max(...[].concat(wd.width)) + 3 : 3;
+    const [x0, y0] = [0, 1].map((k) => Math.floor(Math.min(...pts.map((p) => p[k])) - pad));
+    const [x1, y1] = [0, 1].map((k) => Math.ceil(Math.max(...pts.map((p) => p[k])) + pad));
+    const c = document.createElement('canvas');
+    c.width = (x1 - x0) * Q;
+    c.height = (y1 - y0) * Q;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    // (where it could be wet at all: its outline and a step outside it)
+    g.setTransform(Q, 0, 0, Q, -x0 * Q, -y0 * Q);
+    g.lineWidth = 2.4;
+    g.fill(hole.waterPaths[i]);
+    g.stroke(hole.waterPaths[i]);
+    const im = g.getImageData(0, 0, c.width, c.height);
+    const d = im.data;
+    for (let j = 0, o = 0; j < c.height; j++)
+      for (let k = 0; k < c.width; k++, o += 4) {
+        if (!d[o + 3]) continue;
+        const [x, y] = [x0 + (k + 0.5) / Q, y0 + (j + 0.5) / Q];
+        const level = T.waterLevelAt(x, y);
+        const up = (level == null ? 0.2 : T.meshAt(x, y) - level) + (valueNoise(x / 0.9, y / 0.9, 77) - 0.5) * 0.16 + (valueNoise(x / 4, y / 4, 79) - 0.5) * 0.14;
+        // (from the bottom up: the bed, mud, and grass growing down to it)
+        const deep = Math.min(1, Math.max(0, (0.02 - up) / 0.3));
+        d[o] = 78 - 34 * deep;
+        d[o + 1] = 76 - 18 * deep;
+        d[o + 2] = 48 - 10 * deep;
+        d[o + 3] *= Math.min(1, Math.max(0, (0.3 - up) / 0.2)) * 0.96;
+      }
+    g.putImageData(im, 0, 0);
+    return { c, x0, y0, w: x1 - x0, h: y1 - y0 };
+  });
+  bedCache.set(hole, all);
+  return all;
+}
+
 export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
   const c = document.createElement('canvas');
   c.width = Math.ceil(wYd * S);
@@ -486,6 +534,36 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
     g.filter = 'blur(' + Math.max(0.5, S * 0.8) + 'px)';
     g.drawImage(deepRough(hole), 0, 0, Math.ceil(w), Math.ceil(h));
     g.filter = 'none';
+    g.restore();
+  }
+  // (the lawn round a building, kept like the rest of the place)
+  if (hole.landmark) {
+    const m = hole.landmark;
+    g.save();
+    g.translate(m.x, m.y);
+    g.rotate(-m.facing);
+    g.filter = 'blur(' + Math.max(1, S * 4) + 'px)';
+    g.fillStyle = C.rough;
+    g.beginPath();
+    g.roundRect(-m.r - 12, -20, (m.r + 12) * 2, 54, 16);
+    g.fill();
+    g.restore();
+  }
+  // (the ground under what's planted in lines: its colour, so a field still shows when the plants are too far off to draw)
+  if (land?.rows && !hole.range) {
+    const R = land.rows;
+    g.save();
+    for (const [wide, tones] of [[R.gap * 1.02, R.soil && [R.soil]], [R.gap * (R.soil ? 0.66 : 1.02), R.paint]])
+      if (tones)
+        eachRow(hole, (x, y, k, turn) => {
+          if (x < ox - 3 || y < oy - 3 || x > ox + wYd + 3 || y > oy + hYd + 3) return;
+          g.fillStyle = tones[k % tones.length];
+          g.translate(x, y);
+          g.rotate(turn);
+          g.fillRect(-1.15, -wide / 2, 2.3, wide);
+          g.rotate(-turn);
+          g.translate(-x, -y);
+        }, 2.1);
     g.restore();
   }
 
@@ -648,29 +726,36 @@ export function paintGround(hole, S, ox, oy, wYd, hYd, noise, opts = {}) {
   });
 
   // Water: bank, depth gradient, inner shadow, glints.
+  // (the banks first, all of them: where a stream runs into a pond there's none between the two)
+  const beds = opts.bed && hole.water?.length ? pondBeds(hole) : null;
+  g.save();
+  g.lineJoin = 'round';
+  hole.waterPaths.forEach((wp, i) => {
+    if (beds?.[i]) return;
+    const held = hole.walls?.find((q) => q.pond === i);
+    if (opts.bed && held) return; // (a walled pond has no muddy edge: the grass runs right up to the boards)
+    g.strokeStyle = opts.bed ? 'rgba(52,70,38,0.9)' : held ? (held.kind === 'wood' ? '#7c5b3c' : '#a39c8e') : C.bank;
+    g.lineWidth = opts.bed ? 2.4 : held ? 1.5 : 2.6;
+    g.stroke(wp);
+  });
+  g.restore();
   hole.waterPaths.forEach((wp, i) => {
     const wd = hole.water[i];
     if (opts.bed) {
       // 3D view: the pond's bed and wet margin (the water itself is a separate surface)
+      const b = beds?.[i];
       g.save();
-      g.lineJoin = 'round';
-      // (a walled pond has no muddy edge: the grass runs right up to the boards)
-      if (!hole.walls?.some((q) => q.pond === i)) {
-        g.strokeStyle = 'rgba(52,70,38,0.9)';
-        g.lineWidth = 2.4;
-        g.stroke(wp);
+      g.imageSmoothingEnabled = true;
+      if (b) g.drawImage(b.c, b.x0, b.y0, b.w, b.h);
+      else {
+        g.fillStyle = '#2c3a26';
+        g.fill(wp);
       }
-      g.fillStyle = '#2c3a26';
-      g.fill(wp);
       g.restore();
       return;
     }
     g.save();
     g.lineJoin = 'round';
-    const held = hole.walls?.find((q) => q.pond === i);
-    g.strokeStyle = held ? (held.kind === 'wood' ? '#7c5b3c' : '#a39c8e') : C.bank;
-    g.lineWidth = held ? 1.5 : 2.6;
-    g.stroke(wp);
     const big = Math.max(wd.rx, wd.ry);
     const wg = g.createRadialGradient(wd.cx, wd.cy, 0, wd.cx, wd.cy, big);
     wg.addColorStop(0, C.waterDeep);
@@ -937,13 +1022,16 @@ export class Renderer {
     } else {
       const pulse = 1 + Math.sin(now / 300) * 0.08;
       const r = Math.max(3, L * 0.035) * pulse;
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-      ctx.lineWidth = 2 * px;
       ctx.beginPath();
       ctx.ellipse(tx, ty, r, r * 0.9, G.aim, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.fillStyle = 'rgba(40,214,112,0.42)';
       ctx.fill();
+      ctx.strokeStyle = '#37e07e';
+      ctx.lineWidth = 4.5 * px;
+      ctx.stroke();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.8 * px;
+      ctx.stroke();
       ctx.fillStyle = 'rgba(255,255,255,0.95)';
       ctx.beginPath();
       ctx.arc(tx, ty, 2.5 * px, 0, Math.PI * 2);
@@ -987,7 +1075,7 @@ export class Renderer {
       const uy = (pin.y - ty) / rest;
       ctx.setLineDash([1.5 * px, 5 * px]);
       ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(255,214,90,0.85)';
+      ctx.strokeStyle = 'rgba(169,245,196,0.9)';
       ctx.lineWidth = 2 * px;
       ctx.beginPath();
       ctx.moveTo(tx + ux * r, ty + uy * r);
@@ -1004,7 +1092,7 @@ export class Renderer {
     ctx.restore();
   }
 
-  /** A small yardage label (yellow for distances to the flag), drawn the same size whatever the zoom. */
+  /** A small yardage label (pale green for distances to the flag), drawn the same size whatever the zoom. */
   tag(ctx, x, y, text, px, gold) {
     // (in screen pixels: crisp text at any zoom)
     const p = ctx.getTransform().transformPoint(new DOMPoint(x, y));
@@ -1018,7 +1106,7 @@ export class Renderer {
     ctx.beginPath();
     ctx.roundRect(p.x - w / 2, p.y - h / 2, w, h, h / 2);
     ctx.fill();
-    ctx.fillStyle = gold ? '#ffd65a' : '#fff';
+    ctx.fillStyle = gold ? '#a9f5c4' : '#fff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     putText(ctx, text, p.x, p.y + 1 * d);

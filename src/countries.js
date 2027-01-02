@@ -4,6 +4,7 @@
 //   shore: where a hole's by the sea: sand or cliffs (how high) · wood: how thick the trees stand (1 is a proper wood)
 //   trees, under, flowers: [plant, how common, from and to how tall (yd), how wide next to that]
 //   mow: how the fairways are cut: bands, cross (a criss-cross), diamond, halves (one half up, one half back)
+import { FURTHER } from './countries2.js';
 const RED = [1.75, 0.98, 0.66];
 export const COUNTRIES = {
   heron: {
@@ -291,4 +292,5 @@ export const COUNTRIES = {
     flowers: [['bougain', 4, 1, 1.8, 0.8], ['agave', 2, 0.6, 1, 0.7]],
     ridges: [{ r: 720, lo: 12, hi: 70, haze: 0.4, col: 0x9a6246, mesa: 0.5 }, { r: 1050, lo: 80, hi: 300, haze: 0.6, col: 0x7c5a72, mesa: 0.25, spur: 2.4, sharp: 1 }],
   },
+  ...FURTHER,
 };

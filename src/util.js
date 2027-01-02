@@ -76,15 +76,20 @@ export function nearBox(path, x, y, pad = 0) {
   return !b || (x >= b[0] - pad && x <= b[2] + pad && y >= b[1] - pad && y <= b[3] + pad);
 }
 
-/** Wobbly ellipse outline (bunkers, ponds, greens). */
-export function blobPoints({ cx, cy, rx, ry, rot = 0, seed = 1, wobble = 0.14, n = 11 }) {
+/** Wobbly ellipse outline (bunkers, ponds, greens). bays: how far the shore comes in, in a place or two (a pond's no perfect oval; it never goes further out). */
+export function blobPoints({ cx, cy, rx, ry, rot = 0, seed = 1, wobble = 0.14, bays = 0, n = bays ? 16 : 11 }) {
   const rnd = mulberry32(seed * 977 + 13);
   const pts = [];
   const c = Math.cos(rot);
   const s = Math.sin(rot);
+  bays *= Math.min(1, Math.max(0.25, (1.7 * Math.min(rx, ry)) / Math.max(rx, ry))); // (a long thin one only a little)
+  const from = bays ? mulberry32(seed * 311 + 7) : null;
+  const inlets = bays ? [[from() * 6.283, bays, 0.5 + from() * 0.3]] : [];
+  if (bays) inlets.push([inlets[0][0] + 1.9 + from() * 2.2, bays * (0.45 + 0.4 * from()), 0.5 + from() * 0.35]);
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2;
-    const k = 1 + (rnd() * 2 - 1) * wobble;
+    let k = 1 + (rnd() * 2 - 1) * wobble * (bays ? 0.55 : 1);
+    for (const [at, deep, wide] of inlets) k *= 1 - deep * Math.exp(-((Math.atan2(Math.sin(a - at), Math.cos(a - at)) / wide) ** 2));
     const x = Math.cos(a) * rx * k;
     const y = Math.sin(a) * ry * k;
     pts.push([cx + x * c - y * s, cy + x * s + y * c]);
